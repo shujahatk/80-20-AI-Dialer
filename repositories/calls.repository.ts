@@ -483,7 +483,7 @@ export class CallsRepository {
         return inserted as CallTranscriptRow;
       }
 
-      // 2. If unique constraint violation on call_session_id (23505), append turn to existing row
+      // 2. If unique constraint violation on call_session_id (23505), resolve idempotently and concurrency-safely
       if (insertRes?.error?.code === '23505' || insertRes?.error?.message?.includes('unique constraint')) {
         const { data: existing } = await this.supabase
           .from('call_transcripts')
@@ -493,20 +493,31 @@ export class CallsRepository {
 
         if (existing) {
           const existingBody = existing.body || '';
-          const newBody = existingBody.includes(transcriptBody)
-            ? existingBody
-            : existingBody
-            ? `${existingBody}\n${transcriptBody}`
-            : transcriptBody;
+          let newBody = existingBody;
+          if (transcriptBody) {
+            if (!existingBody) {
+              newBody = transcriptBody;
+            } else if (existingBody.includes(transcriptBody)) {
+              newBody = existingBody;
+            } else if (transcriptBody.includes(existingBody)) {
+              newBody = transcriptBody;
+            } else {
+              newBody = `${existingBody}\n${transcriptBody}`;
+            }
+          }
 
-          const updateRes: any = await this.supabase
-            .from('call_transcripts')
-            .update({ body: newBody } as any)
-            .eq('id', existing.id)
-            .select();
+          if (newBody !== existingBody) {
+            const updateRes: any = await this.supabase
+              .from('call_transcripts')
+              .update({ body: newBody } as any)
+              .eq('id', existing.id)
+              .select();
 
-          const updated = Array.isArray(updateRes?.data) ? updateRes.data[0] : updateRes?.data;
-          if (updated) return updated as CallTranscriptRow;
+            const updated = Array.isArray(updateRes?.data) ? updateRes.data[0] : updateRes?.data;
+            if (updated) return updated as CallTranscriptRow;
+          }
+
+          return existing as CallTranscriptRow;
         }
       }
     } catch (err: any) {

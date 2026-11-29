@@ -662,20 +662,19 @@ export class RetellWebhookService {
 
     // 6. Ingest transcript turns into call_transcripts if not already ingested
     try {
-      if (call.transcript_object && call.transcript_object.length > 0) {
-        const transcripts = RetellMapper.mapRetellTranscriptToRM(call.transcript_object, callId);
-        for (const t of transcripts) {
-          await this.callsRepo.saveTranscriptSegment({
-            organization_id: organizationId,
-            call_session_id: callId,
-            body: `${t.speaker}: ${t.text}`,
-          });
-        }
-      } else if (call.transcript) {
+      if (call.transcript) {
         await this.callsRepo.saveTranscriptSegment({
           organization_id: organizationId,
           call_session_id: callId,
           body: call.transcript,
+        });
+      } else if (call.transcript_object && call.transcript_object.length > 0) {
+        const transcripts = RetellMapper.mapRetellTranscriptToRM(call.transcript_object, callId);
+        const fullText = transcripts.map(t => `${t.speaker}: ${t.text}`).join('\n');
+        await this.callsRepo.saveTranscriptSegment({
+          organization_id: organizationId,
+          call_session_id: callId,
+          body: fullText,
         });
       }
     } catch (tErr) {
