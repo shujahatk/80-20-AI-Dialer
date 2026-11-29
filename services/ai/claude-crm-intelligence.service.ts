@@ -86,6 +86,9 @@ export type ClaudeCrmAnalysisResult = z.infer<typeof claudeCrmAnalysisSchema> & 
   modelUsed: string;
   processingStatus: 'completed' | 'fallback_completed' | 'operational_non_connected';
   analysisError?: string | null;
+  tokenUsage?: { inputTokens: number; outputTokens: number } | null;
+  requestTimestamp?: string;
+  responseTimestamp?: string;
 };
 
 export const claudePersonalizedEmailSchema = z.object({
@@ -97,7 +100,13 @@ export const claudePersonalizedEmailSchema = z.object({
 export type ClaudePersonalizedEmailResult = z.infer<typeof claudePersonalizedEmailSchema>;
 
 export interface ClaudeCompletionClient {
-  completeJson(params: { system: string; user: string; maxTokens?: number }): Promise<string>;
+  completeJson(params: { system: string; user: string; maxTokens?: number }): Promise<
+    | string
+    | {
+        text: string;
+        usage?: { inputTokens: number; outputTokens: number };
+      }
+  >;
 }
 
 const UNAUTHORIZED_COMMITMENT_PATTERNS = [
@@ -187,7 +196,13 @@ export class ClaudeCrmIntelligenceService {
           if (!block || block.type !== 'text' || !block.text.trim()) {
             throw new Error('Claude returned an empty response');
           }
-          return block.text;
+          return {
+            text: block.text,
+            usage: {
+              inputTokens: msg.usage?.input_tokens ?? 0,
+              outputTokens: msg.usage?.output_tokens ?? 0,
+            },
+          };
         },
       };
     } catch {
@@ -373,11 +388,15 @@ export class ClaudeCrmIntelligenceService {
         try {
           const systemPrompt = this.buildAnalysisSystemPrompt(input);
           const userPrompt = this.buildAnalysisUserPrompt(input, fullTranscript, technicalStatus);
-          const rawJson = await client.completeJson({
+          const reqTime = new Date().toISOString();
+          const rawResult = await client.completeJson({
             system: systemPrompt,
             user: userPrompt,
             maxTokens: 1200,
           });
+          const respTime = new Date().toISOString();
+          const rawJson = typeof rawResult === 'string' ? rawResult : rawResult.text;
+          const tokenUsage = typeof rawResult === 'object' && rawResult ? rawResult.usage : null;
 
           const parsedAnalysis = this.parseAndValidateClaudeAnalysis(
             rawJson,
@@ -385,6 +404,9 @@ export class ClaudeCrmIntelligenceService {
             technicalStatus,
             deterministicEval
           );
+          parsedAnalysis.tokenUsage = tokenUsage;
+          parsedAnalysis.requestTimestamp = reqTime;
+          parsedAnalysis.responseTimestamp = respTime;
 
           const mergedEval = this.mergeClaudeIntoQualificationEval(
             parsedAnalysis,
@@ -844,7 +866,8 @@ export class ClaudeCrmIntelligenceService {
           maxTokens: 700,
         });
 
-        const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/, '').trim();
+        const rawText = typeof raw === 'string' ? raw : raw.text;
+        const cleaned = rawText.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/, '').trim();
         const parsed = claudePersonalizedEmailSchema.safeParse(JSON.parse(cleaned));
         if (parsed.success && !containsUnauthorizedCommitment(parsed.data.textBody)) {
           return parsed.data;

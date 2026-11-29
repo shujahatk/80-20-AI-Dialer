@@ -13,6 +13,7 @@ import { CallsRepository } from '@/repositories/calls.repository';
 import { LeadsRepository } from '@/repositories/leads.repository';
 import { CampaignsRepository, unpackCampaignInstructions } from '@/repositories/campaigns.repository';
 import { CallbacksRepository } from '@/repositories/callbacks.repository';
+import { CampaignsService } from '@/services/campaigns/campaigns.service';
 import { evaluateCampaignPostCallQualification } from '@/services/campaigns/campaign-qualification.service';
 import { claudeCrmIntelligenceService } from '@/services/ai/claude-crm-intelligence.service';
 import { scheduleFollowUp } from '@/services/email/run-follow-up';
@@ -33,12 +34,14 @@ export class RetellWebhookService {
   private leadsRepo: LeadsRepository;
   private campaignsRepo: CampaignsRepository;
   private callbacksRepo: CallbacksRepository;
+  private campaignsService: CampaignsService;
 
   constructor(private readonly supabase: SupabaseClient<Database>) {
     this.callsRepo = new CallsRepository(supabase);
     this.leadsRepo = new LeadsRepository(supabase);
     this.campaignsRepo = new CampaignsRepository(supabase);
     this.callbacksRepo = new CallbacksRepository(supabase);
+    this.campaignsService = new CampaignsService(supabase);
   }
 
   /**
@@ -697,6 +700,9 @@ export class RetellWebhookService {
         claude_model: claudeAnalysis.modelUsed,
         used_claude: usedClaude,
         analysis_source: claudeAnalysis.analysisSource,
+        token_usage: (claudeAnalysis as any).tokenUsage || null,
+        request_timestamp: (claudeAnalysis as any).requestTimestamp || null,
+        response_timestamp: (claudeAnalysis as any).responseTimestamp || null,
         qualification: {
           outcome: qualificationEval.outcome,
           isQualified: qualificationEval.isQualified,
@@ -816,6 +822,19 @@ export class RetellWebhookService {
             outcome: qualificationEval.outcome.toLowerCase(),
             qualificationOutcome: qualificationEval.outcome,
           });
+        }
+
+        // 9b. Autonomous event-driven chained dispatch: if campaign is running, immediately advance queue to next waiting lead
+        try {
+          if (campaignRow?.status === 'running') {
+            await this.campaignsService.dispatchCampaignLead(
+              effectiveCampaignId,
+              `webhook_chain_${callId}`,
+              organizationId
+            );
+          }
+        } catch (chainErr) {
+          console.warn('[RetellWebhookService] Chained dispatch non-blocking notice:', chainErr);
         }
 
         // 10. Trigger Resend follow-up email pipeline when campaign email automation is enabled.

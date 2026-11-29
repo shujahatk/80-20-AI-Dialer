@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/campaigns/cron",
-      "schedule": "0 9 * * *"
+      "schedule": "* * * * *"
     }
   ]
 }
