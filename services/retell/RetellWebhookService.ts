@@ -179,10 +179,12 @@ export class RetellWebhookService {
       switch (event) {
         case 'call_started': {
           if (callId && organizationId) {
+            const startIso = call.start_timestamp ? new Date(call.start_timestamp).toISOString() : new Date().toISOString();
             await this.callsRepo.update(callId, organizationId, {
               status: 'in_progress',
               retell_call_id: retellCallId,
-              started_at: call.start_timestamp ? new Date(call.start_timestamp).toISOString() : new Date().toISOString(),
+              started_at: startIso,
+              connected_at: startIso,
             });
 
             await this.callsRepo.logEvent({
@@ -203,7 +205,6 @@ export class RetellWebhookService {
         case 'call_ended': {
           if (callId && organizationId) {
             const mappedFields = RetellMapper.mapRetellCallToRMCallFields(call);
-            const durationSec = call.duration_ms ? Math.round(call.duration_ms / 1000) : (mappedFields.duration_seconds ?? null);
 
             let terminalStatus = mappedFields.status;
             if (terminalStatus === 'queued' || terminalStatus === 'in_progress') {
@@ -212,11 +213,21 @@ export class RetellWebhookService {
                 : 'completed';
             }
 
+            const isNonConnected =
+              terminalStatus === 'no_answer' ||
+              terminalStatus === 'busy' ||
+              terminalStatus === 'failed' ||
+              terminalStatus === 'cancelled' ||
+              ['dial_no_answer', 'dial_busy', 'dial_failed', 'user_no_answer'].includes(call.disconnection_reason || '');
+
+            const durationSec = isNonConnected ? 0 : (call.duration_ms ? Math.round(call.duration_ms / 1000) : (mappedFields.duration_seconds ?? 0));
+
             await this.callsRepo.update(callId, organizationId, {
               status: terminalStatus,
               ended_at: call.end_timestamp ? new Date(call.end_timestamp).toISOString() : new Date().toISOString(),
               duration_seconds: durationSec,
               disconnection_reason: call.disconnection_reason || null,
+              ...(isNonConnected ? { connected_at: null } : {}),
             });
 
             // If recording URL is available, save recording entry matching remote schema
@@ -327,8 +338,8 @@ export class RetellWebhookService {
                 const finalDisposition = reason.includes('voicemail') || reason.includes('machine')
                   ? 'voicemail'
                   : reason.includes('fail')
-                  ? 'failed'
-                  : 'completed';
+                    ? 'failed'
+                    : 'completed';
                 await this.campaignsRepo.completeLeadByContext({
                   campaignId: effectiveCampaignIdForEnded,
                   leadId: effectiveLeadIdForEnded,
@@ -567,30 +578,30 @@ export class RetellWebhookService {
       callStatus: call.call_status,
       leadContext: leadRow
         ? {
-            id: leadRow.id,
-            name: leadRow.name || leadRow.full_name || null,
-            company: leadRow.company || leadRow.company_name || null,
-            title: leadRow.title || leadRow.job_title || null,
-            email: leadRow.email || null,
-            phone: leadRow.phone || null,
-            city: leadRow.city || null,
-            product: leadRow.product || null,
-          }
+          id: leadRow.id,
+          name: leadRow.name || leadRow.full_name || null,
+          company: leadRow.company || leadRow.company_name || null,
+          title: leadRow.title || leadRow.job_title || null,
+          email: leadRow.email || null,
+          phone: leadRow.phone || null,
+          city: leadRow.city || null,
+          product: leadRow.product || null,
+        }
         : undefined,
       campaignContext: campaignRow
         ? {
-            id: campaignRow.id,
-            name: campaignRow.name,
-            desiredOutcome:
-              (campaignRow as any).desiredOutcome ||
-              (campaignCriteria as any)?.desiredOutcome ||
-              null,
-            qualificationCriteria: campaignCriteria,
-            requiredCommercialInfo:
-              (campaignRow as any).requiredCommercialInfo ||
-              unpackCampaignInstructions(campaignRow.email_instructions).requiredCommercialInfo ||
-              null,
-          }
+          id: campaignRow.id,
+          name: campaignRow.name,
+          desiredOutcome:
+            (campaignRow as any).desiredOutcome ||
+            (campaignCriteria as any)?.desiredOutcome ||
+            null,
+          qualificationCriteria: campaignCriteria,
+          requiredCommercialInfo:
+            (campaignRow as any).requiredCommercialInfo ||
+            unpackCampaignInstructions(campaignRow.email_instructions).requiredCommercialInfo ||
+            null,
+        }
         : undefined,
     });
 

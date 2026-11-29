@@ -31,7 +31,7 @@ function emptyLead(campaign: CampaignRecord | null): Lead {
     email: '',
     timezone: '',
     localTime: '',
-    campaignId: campaign?.id || 'direct',
+    campaignId: campaign?.id || undefined,
     campaignName: campaign?.name || 'Direct outbound',
     status: 'new',
     tags: [],
@@ -42,6 +42,8 @@ function emptyLead(campaign: CampaignRecord | null): Lead {
 
 function toWorkstationLead(row: QueueLead | undefined, campaign: CampaignRecord | null): Lead {
   if (!row?.id) return emptyLead(campaign);
+  const rowCampId = row.campaign_id ? String(row.campaign_id) : undefined;
+  const rowCampName = (row as any).campaign_name ? String((row as any).campaign_name) : undefined;
   return {
     id: String(row.id),
     name: String(row.full_name || row.name || ''),
@@ -51,8 +53,8 @@ function toWorkstationLead(row: QueueLead | undefined, campaign: CampaignRecord 
     email: String(row.email || ''),
     timezone: String(row.timezone || ''),
     localTime: '',
-    campaignId: campaign?.id || 'direct',
-    campaignName: campaign?.name || 'Direct outbound',
+    campaignId: campaign?.id || rowCampId,
+    campaignName: campaign?.name || rowCampName || 'Direct outbound',
     status: (String(row.status || 'new') as LeadStatus),
     tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
     attempts: Number(row.attempts || 0),
@@ -85,10 +87,13 @@ function WorkstationCockpit() {
   const dialParam = searchParams.get('dial');
   const leadIdParam = searchParams.get('leadId');
   const autodialParam = searchParams.get('autodial');
+  const campaignIdParam = searchParams.get('campaignId');
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [leads, setLeads] = useState<QueueLead[]>([]);
   const [currentLeadIndex, setCurrentLeadIndex] = useState(0);
   const [activeCampaign, setActiveCampaign] = useState<CampaignRecord | null>(null);
+  const [availableCampaigns, setAvailableCampaigns] = useState<CampaignRecord[]>([]);
+  const [campaignProgress, setCampaignProgress] = useState<any>(null);
   const hasAutoDialedRef = React.useRef(false);
 
   const {
@@ -155,7 +160,8 @@ function WorkstationCockpit() {
 
             if (autodialParam === 'true' && !hasAutoDialedRef.current && row.status !== 'dnc') {
               hasAutoDialedRef.current = true;
-              startCall(row.id, activeCampaign?.id, String(row.phone_e164 || row.phone || '')).catch(console.error);
+              const targetCampId = activeCampaign?.id || (row.campaign_id ? String(row.campaign_id) : undefined);
+              startCall(row.id, targetCampId, String(row.phone_e164 || row.phone || '')).catch(console.error);
             }
             return;
           }
@@ -187,7 +193,7 @@ function WorkstationCockpit() {
 
         if (autodialParam === 'true' && !hasAutoDialedRef.current) {
           hasAutoDialedRef.current = true;
-          startCall(adHocLead.id as string, activeCampaign?.id, String(adHocLead.phone_e164 || adHocLead.phone || '')).catch(console.error);
+          startCall(adHocLead.id as string, undefined, String(adHocLead.phone_e164 || adHocLead.phone || '')).catch(console.error);
         }
       }
     }
@@ -230,8 +236,8 @@ function WorkstationCockpit() {
     async function loadWorkspace() {
       try {
         const [leadsRes, campRes] = await Promise.all([
-          authenticatedFetch('/api/leads?limit=10'),
-          authenticatedFetch('/api/campaigns?limit=1'),
+          authenticatedFetch('/api/leads?limit=25'),
+          authenticatedFetch('/api/campaigns?limit=50'),
         ]);
         const leadsData = await leadsRes.json();
         const campData = await campRes.json();
@@ -239,15 +245,49 @@ function WorkstationCockpit() {
         if (leadsData.success && Array.isArray(leadsData.data) && leadsData.data.length > 0) {
           setLeads(leadsData.data);
         }
-        if (campData.success && Array.isArray(campData.data) && campData.data.length > 0) {
-          setActiveCampaign(campData.data[0]);
+        if (campData.success && Array.isArray(campData.data)) {
+          setAvailableCampaigns(campData.data);
+          if (campaignIdParam) {
+            const found = campData.data.find((c: any) => c.id === campaignIdParam);
+            if (found) setActiveCampaign(found);
+          } else if (!leadIdParam && !dialParam) {
+            const runningCamp = campData.data.find((c: any) => c.status === 'running');
+            if (runningCamp) setActiveCampaign(runningCamp);
+          }
         }
       } catch (err) {
         console.warn('Notice: Workstation offline fallback loaded', err);
       }
     }
     loadWorkspace();
-  }, []);
+  }, [campaignIdParam, leadIdParam, dialParam]);
+
+  // Periodically refresh active campaign metrics
+  useEffect(() => {
+    if (!activeCampaign?.id) {
+      setCampaignProgress(null);
+      return;
+    }
+
+    let isSubscribed = true;
+    async function pollProgress() {
+      try {
+        const res = await authenticatedFetch(`/api/campaigns/${activeCampaign.id}`);
+        const data = await res.json();
+        if (data.success && data.data && isSubscribed) {
+          const c = data.data;
+          setCampaignProgress(c.metrics || c.progress || null);
+        }
+      } catch {}
+    }
+
+    pollProgress();
+    const interval = setInterval(pollProgress, 5000);
+    return () => {
+      isSubscribed = false;
+      clearInterval(interval);
+    };
+  }, [activeCampaign?.id]);
 
   const isCallActive =
     callState === 'connected' ||
@@ -260,7 +300,20 @@ function WorkstationCockpit() {
       {/* 1. TOP DIAGNOSTICS & TELEMETRY STRIP */}
       <AcousticTelemetryBar
         callState={callState}
-        campaignName={activeCampaign?.name || 'Direct outbound'}
+        campaignName={activeCampaign?.name || 'Direct Outbound'}
+        campaignStatus={activeCampaign?.status}
+        campaignProgress={campaignProgress}
+        availableCampaigns={availableCampaigns.map((c) => ({ id: c.id, name: c.name, status: c.status }))}
+        selectedCampaignId={activeCampaign?.id || null}
+        onSelectCampaign={(selectedId) => {
+          if (!selectedId) {
+            setActiveCampaign(null);
+            setCampaignProgress(null);
+          } else {
+            const match = availableCampaigns.find((c) => c.id === selectedId);
+            if (match) setActiveCampaign(match);
+          }
+        }}
         leadName={currentLead.id ? currentLead.name : undefined}
         statusLabel={statusLabel}
         onToggleDiagnostics={() => setShowDiagnostics((prev) => !prev)}
@@ -347,10 +400,12 @@ function WorkstationCockpit() {
 
           <CallControlsBar
             embedded
+            isAutonomousCampaign={activeCampaign?.status === 'running'}
             onStartCall={async () => {
               if (!currentLead.id || currentLead.status === 'dnc') return;
               try {
-                await startCall(currentLead.id, activeCampaign?.id, currentLead.phone ? String(currentLead.phone) : undefined);
+                const targetCampId = activeCampaign?.id || (currentLead.campaignId && currentLead.campaignId !== 'direct' ? currentLead.campaignId : undefined);
+                await startCall(currentLead.id, targetCampId, currentLead.phone ? String(currentLead.phone) : undefined);
               } catch {
                 // error is captured in useTelephony errorMessage state
               }

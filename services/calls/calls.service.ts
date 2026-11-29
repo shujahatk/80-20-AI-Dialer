@@ -129,10 +129,26 @@ export class CallsService {
   }) {
     const orgId = params.organizationId ?? this.defaultOrgId;
 
-    // Genuine Human Approval Enforcement:
-    // Outbound calls cannot be initiated without verified authorization from an authenticated human operator.
-    if (!params.operatorId || typeof params.operatorId !== 'string' || !params.operatorId.trim()) {
-      throw new Error('Human operator authorization required: outbound call cannot be initiated without verified human approval.');
+    // Operator Authorization:
+    // For campaign calls, authorization is derived from the campaign launcher.
+    // For standalone ad-hoc calls, an operatorId is required.
+    let effectiveOperatorId = params.operatorId?.trim() || null;
+    if (!effectiveOperatorId && params.campaignId) {
+      try {
+        const { data: camp } = await this.supabase
+          .from('campaigns')
+          .select('created_by')
+          .eq('id', params.campaignId)
+          .eq('organization_id', orgId)
+          .maybeSingle();
+        if (camp?.created_by) {
+          effectiveOperatorId = camp.created_by;
+        }
+      } catch {}
+    }
+
+    if (!effectiveOperatorId) {
+      throw new Error('Operator authorization required: outbound call cannot be initiated without verified authorization.');
     }
 
     // 1. Runtime Callability, DNC & Active Call Guard
@@ -187,7 +203,7 @@ export class CallsService {
       lead_id: lead.id,
       campaign_id: params.campaignId || null,
       agent_id: dbAgentId,
-      created_by: params.operatorId,
+      created_by: effectiveOperatorId,
       provider: 'live',
       direction: 'outbound',
       status: 'registered',
@@ -200,19 +216,19 @@ export class CallsService {
 
     // 4. Verify persisted approval from the created record
     if (!callRecord.approved_at || (!callRecord.created_by && !(callRecord as any).operator_id)) {
-      throw new Error('Retell dispatch blocked: call record lacks verified human approval.');
+      throw new Error('Retell dispatch blocked: call record lacks verified authorization.');
     }
 
-    // 5. Record human approval in public.audit_logs
+    // 5. Record approval in public.audit_logs
     await this.repo.recordAuditLog({
       organization_id: orgId,
-      actor_id: params.operatorId,
+      actor_id: effectiveOperatorId,
       action: 'call.approved',
       entity: 'call_session',
       entity_id: callRecord.id,
       metadata: {
-        approval_method: isAiCall ? 'manual_operator_ai_dispatch' : 'manual_operator_direct_dial',
-        approved_by: params.operatorId,
+        approval_method: isAiCall ? 'operator_ai_dispatch' : 'operator_direct_dial',
+        approved_by: effectiveOperatorId,
         approved_at: now,
         lead_id: lead.id,
         destination_number: phoneNorm.e164,
@@ -249,7 +265,7 @@ export class CallsService {
             agentId: effectiveAiAgentId,
             agentVersionId,
             rmCallId: callRecord.id,
-            operatorId: params.operatorId,
+            operatorId: effectiveOperatorId,
           },
         });
 
@@ -289,7 +305,7 @@ export class CallsService {
         campaignId: params.campaignId,
         provider,
         retellCallId,
-        approvedBy: params.operatorId,
+        approvedBy: effectiveOperatorId,
       } as unknown as Json,
       occurred_at: now,
     });

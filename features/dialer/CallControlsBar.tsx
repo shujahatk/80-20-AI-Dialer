@@ -15,6 +15,7 @@ interface CallControlsBarProps {
   onOutcomeSelect?: (outcome: string) => void;
   onSendDtmf?: (digit: string) => void;
   isCallActive?: boolean;
+  isAutonomousCampaign?: boolean;
   embedded?: boolean;
 }
 
@@ -29,6 +30,7 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
   onOutcomeSelect,
   onSendDtmf,
   isCallActive = false,
+  isAutonomousCampaign = false,
   embedded = false,
 }) => {
   const [isAiPaused, setIsAiPaused] = useState(false);
@@ -59,11 +61,10 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
           {/* Mute Button */}
           <button
             onClick={onMuteToggle}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-[14px] font-semibold transition-colors border ${
-              isMuted
-                ? 'bg-error/15 text-error border-error/40'
-                : 'bg-surface-elevated text-on-surface hover:bg-surface-secondary border-border'
-            }`}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-[14px] font-semibold transition-colors border ${isMuted
+              ? 'bg-error/15 text-error border-error/40'
+              : 'bg-surface-elevated text-on-surface hover:bg-surface-secondary border-border'
+              }`}
             type="button"
             title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
           >
@@ -74,11 +75,10 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
           {/* Keypad Toggle Button */}
           <button
             onClick={() => setShowKeypad(!showKeypad)}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-[14px] font-semibold transition-colors border ${
-              showKeypad
-                ? 'bg-accent-surface text-primary border-primary'
-                : 'bg-surface-elevated text-on-surface hover:bg-surface-secondary border-border'
-            }`}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-[14px] font-semibold transition-colors border ${showKeypad
+              ? 'bg-accent-surface text-primary border-primary'
+              : 'bg-surface-elevated text-on-surface hover:bg-surface-secondary border-border'
+              }`}
             type="button"
             title="Open phone keypad"
           >
@@ -89,11 +89,10 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
           {/* Pause AI Button */}
           <button
             onClick={toggleAi}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-[14px] font-semibold transition-colors border ${
-              isAiPaused
-                ? 'bg-warning/15 text-warning border-warning/40'
-                : 'bg-surface-elevated text-on-surface hover:bg-surface-secondary border-border'
-            }`}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-[14px] font-semibold transition-colors border ${isAiPaused
+              ? 'bg-warning/15 text-warning border-warning/40'
+              : 'bg-surface-elevated text-on-surface hover:bg-surface-secondary border-border'
+              }`}
             type="button"
             title={isAiPaused ? 'Resume AI Agent' : 'Pause AI Agent'}
           >
@@ -102,7 +101,7 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
           </button>
         </div>
 
-        {/* Action Button: Start Call or End Call */}
+        {/* Action Button: Start Call, End Call, or Autonomous Runner Indicator */}
         {isCallActive ? (
           <button
             onClick={onHangup}
@@ -112,6 +111,14 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
             <Icon name="call_end" size={18} />
             <span>End Call</span>
           </button>
+        ) : isAutonomousCampaign ? (
+          <div className="flex items-center gap-2.5 px-4 py-2 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-[13px] font-medium shadow-sm">
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+            </span>
+            <span>Autonomous Campaign Active</span>
+          </div>
         ) : (
           <button
             onClick={onStartCall}
@@ -152,11 +159,10 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
                   setSelectedOutcome(item.id);
                   onOutcomeSelect?.(item.id);
                 }}
-                className={`px-3 py-1.5 rounded-md text-[13px] font-medium border transition-colors ${
-                  isSelected
-                    ? 'bg-primary text-primary-foreground border-primary'
-                    : 'bg-surface-elevated text-on-surface hover:bg-surface-secondary border-border'
-                }`}
+                className={`px-3 py-1.5 rounded-md text-[13px] font-medium border transition-colors ${isSelected
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-surface-elevated text-on-surface hover:bg-surface-secondary border-border'
+                  }`}
               >
                 {item.label}
               </button>

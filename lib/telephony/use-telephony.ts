@@ -26,8 +26,30 @@ export function useTelephony() {
   const [conflictCallId, setConflictCallId] = useState<string | null>(null);
   const [isReconciling, setIsReconciling] = useState<boolean>(false);
   const [isDeviceReady, setIsDeviceReady] = useState<boolean>(false);
-
+  const pollRef = useRef<NodeJS.Timeout | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  const stopTimer = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  // Cleanup polling and timer on unmount
+  useEffect(() => {
+    return () => {
+      stopPolling();
+      stopTimer();
+    };
+  }, [stopPolling, stopTimer]);
 
   // Initialize Twilio Device with token
   const initDevice = useCallback(async () => {
@@ -140,12 +162,73 @@ export function useTelephony() {
       // Retell carrier PSTN call successfully registered and dispatched to provider
       setCallState('dialing');
       setDurationSeconds(0);
-      if (timerRef.current) clearInterval(timerRef.current);
-      timerRef.current = setInterval(() => {
-        setDurationSeconds((prev) => prev + 1);
-      }, 1000);
+      stopTimer();
+      stopPolling();
+
+      // Poll server for authoritative telephony lifecycle transitions
+      const targetCallId = call.id;
+      let hasStartedConnectedTimer = false;
+
+      pollRef.current = setInterval(async () => {
+        try {
+          const checkRes = await authenticatedFetch(`/api/calls/${targetCallId}`);
+          if (!checkRes.ok) return;
+          const checkJson = await checkRes.json();
+          if (!checkJson.success || !checkJson.data) return;
+
+          const serverCall = checkJson.data;
+          const rawStatus = String(serverCall.status || '').toLowerCase();
+
+          // 1. Ringing
+          if (rawStatus === 'ringing') {
+            setCallState('ringing');
+            return;
+          }
+
+          // 2. Connected / In-Progress
+          if (rawStatus === 'in_progress' || rawStatus === 'connected' || serverCall.connected_at) {
+            setCallState('connected');
+
+            if (!hasStartedConnectedTimer) {
+              hasStartedConnectedTimer = true;
+              stopTimer();
+
+              const connectTimeMs = serverCall.connected_at
+                ? Date.parse(serverCall.connected_at)
+                : (serverCall.started_at ? Date.parse(serverCall.started_at) : Date.now());
+
+              const initialElapsed = Math.max(0, Math.floor((Date.now() - connectTimeMs) / 1000));
+              setDurationSeconds(initialElapsed);
+
+              timerRef.current = setInterval(() => {
+                setDurationSeconds((prev) => prev + 1);
+              }, 1000);
+            }
+            return;
+          }
+
+          // 3. Terminal states
+          const terminalStates: CallState[] = ['completed', 'no_answer', 'busy', 'failed', 'cancelled'];
+          if (terminalStates.includes(rawStatus as CallState)) {
+            stopPolling();
+            stopTimer();
+
+            setCallState(rawStatus as CallState);
+            const isNonConnected = ['no_answer', 'busy', 'failed', 'cancelled'].includes(rawStatus);
+            setDurationSeconds(isNonConnected ? 0 : Number(serverCall.duration_seconds || 0));
+
+            if (serverCall.failure_reason || serverCall.disconnection_reason) {
+              setErrorMessage(serverCall.failure_reason || serverCall.disconnection_reason);
+            }
+          }
+        } catch {
+          // Ignore transient polling network errors
+        }
+      }, 1500);
     } catch (err: unknown) {
       setCallState('failed');
+      stopPolling();
+      stopTimer();
       const msg = err instanceof Error ? err.message : 'Outbound call initiation failed';
       setErrorMessage(msg);
       throw err;
@@ -157,10 +240,8 @@ export function useTelephony() {
    */
   const endCall = () => {
     browserDeviceManager.hangup();
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
+    stopPolling();
+    stopTimer();
     setCallState('completed');
     setIsMuted(false);
   };
@@ -186,6 +267,8 @@ export function useTelephony() {
    */
   const resetCallSession = () => {
     browserDeviceManager.resetSession();
+    stopPolling();
+    stopTimer();
     setActiveCall(null);
     setCallState('idle');
     setDurationSeconds(0);

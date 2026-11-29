@@ -19,7 +19,13 @@ export class RetellMapper {
    */
   static mapRetellCallToRMCallFields(retellCall: RetellCallResponse) {
     const status = normalizeRetellCallStatus(retellCall.call_status, retellCall.disconnection_reason);
-    const durationSeconds = retellCall.duration_ms ? Math.round(retellCall.duration_ms / 1000) : 0;
+    const isNonConnected =
+      status === 'no_answer' ||
+      status === 'busy' ||
+      status === 'failed' ||
+      status === 'cancelled' ||
+      ['dial_no_answer', 'dial_busy', 'dial_failed', 'user_no_answer'].includes(retellCall.disconnection_reason || '');
+    const durationSeconds = isNonConnected ? 0 : (retellCall.duration_ms ? Math.round(retellCall.duration_ms / 1000) : 0);
 
     let startedAt: string | undefined;
     if (retellCall.start_timestamp) {

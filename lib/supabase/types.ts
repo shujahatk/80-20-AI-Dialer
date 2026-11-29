@@ -851,6 +851,7 @@ export interface Database {
           started_at: string;
           ringing_at: string | null;
           answered_at: string | null;
+          connected_at?: string | null;
           ended_at: string | null;
           duration_seconds: number;
           connected_seconds: number;
@@ -889,6 +890,7 @@ export interface Database {
           started_at?: string;
           ringing_at?: string | null;
           answered_at?: string | null;
+          connected_at?: string | null;
           ended_at?: string | null;
           duration_seconds?: number;
           connected_seconds?: number;
@@ -927,6 +929,7 @@ export interface Database {
           started_at?: string;
           ringing_at?: string | null;
           answered_at?: string | null;
+          connected_at?: string | null;
           ended_at?: string | null;
           duration_seconds?: number;
           connected_seconds?: number;
@@ -1007,6 +1010,7 @@ export interface Database {
           started_at: string;
           ringing_at: string | null;
           answered_at: string | null;
+          connected_at?: string | null;
           ended_at: string | null;
           duration_seconds: number;
           connected_seconds: number;
@@ -1045,6 +1049,7 @@ export interface Database {
           started_at?: string;
           ringing_at?: string | null;
           answered_at?: string | null;
+          connected_at?: string | null;
           ended_at?: string | null;
           duration_seconds?: number;
           connected_seconds?: number;
@@ -1083,6 +1088,7 @@ export interface Database {
           started_at?: string;
           ringing_at?: string | null;
           answered_at?: string | null;
+          connected_at?: string | null;
           ended_at?: string | null;
           duration_seconds?: number;
           connected_seconds?: number;
