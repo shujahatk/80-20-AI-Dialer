@@ -28,6 +28,7 @@ export async function POST(req: NextRequest) {
       data: result,
     });
   } catch (error: unknown) {
+    console.error('[API /api/leads/bulk] Error:', error);
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }

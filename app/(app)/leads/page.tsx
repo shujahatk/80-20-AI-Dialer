@@ -84,6 +84,7 @@ function LeadsMainTable({
   const [leadToDelete, setLeadToDelete] = useState<Lead | null>(null);
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isAddLeadOpen, setIsAddLeadOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -238,6 +239,7 @@ function LeadsMainTable({
 
   const handleConfirmSingleDelete = async () => {
     if (!leadToDelete) return;
+    setDeleteError(null);
     setIsDeleting(true);
     try {
       const res = await authenticatedFetch(`/api/leads/${leadToDelete.id}`, { method: 'DELETE' });
@@ -252,12 +254,17 @@ function LeadsMainTable({
           setSelectedLeadIdForDrawer(null);
         }
         setLeadToDelete(null);
+        setDeleteError(null);
         await fetchLeads();
       } else {
-        showToast(data.error || 'Could not delete lead.');
+        const msg = data.error || 'Could not delete lead.';
+        setDeleteError(msg);
+        showToast(msg);
       }
     } catch {
-      showToast('Failed to delete lead.');
+      const msg = 'Failed to delete lead. Please check your connection and retry.';
+      setDeleteError(msg);
+      showToast(msg);
     } finally {
       setIsDeleting(false);
     }
@@ -265,6 +272,7 @@ function LeadsMainTable({
 
   const handleConfirmBulkDelete = async () => {
     if (selectedIds.length === 0) return;
+    setDeleteError(null);
     setIsDeleting(true);
     try {
       const res = await authenticatedFetch('/api/leads/bulk', {
@@ -284,12 +292,17 @@ function LeadsMainTable({
         showToast(`Deleted ${count} ${count === 1 ? 'lead' : 'leads'} from active CRM.`);
         setSelectedIds([]);
         setIsBulkDeleteModalOpen(false);
+        setDeleteError(null);
         await fetchLeads();
       } else {
-        showToast(data.error || 'Could not delete selected leads.');
+        const msg = data.error || 'Could not delete selected leads.';
+        setDeleteError(msg);
+        showToast(msg);
       }
     } catch {
-      showToast('Failed to perform bulk delete operation.');
+      const msg = 'Failed to perform bulk delete operation. Please check your connection and retry.';
+      setDeleteError(msg);
+      showToast(msg);
     } finally {
       setIsDeleting(false);
     }
@@ -416,7 +429,10 @@ function LeadsMainTable({
           selectedCount={selectedIds.length}
           totalMatched={totalCount}
           onMarkDnc={handleBulkDnc}
-          onDeleteSelected={() => setIsBulkDeleteModalOpen(true)}
+          onDeleteSelected={() => {
+            setDeleteError(null);
+            setIsBulkDeleteModalOpen(true);
+          }}
           onClearSelection={() => setSelectedIds([])}
           onExport={handleExportCsv}
         />
@@ -446,8 +462,14 @@ function LeadsMainTable({
               setDrawerInitialEditMode(true);
               setSelectedLeadIdForDrawer(lead.id);
             }}
-            onDeleteLead={(lead) => setLeadToDelete(lead)}
-            onArchiveLead={(lead) => setLeadToDelete(lead)}
+            onDeleteLead={(lead) => {
+              setDeleteError(null);
+              setLeadToDelete(lead);
+            }}
+            onArchiveLead={(lead) => {
+              setDeleteError(null);
+              setLeadToDelete(lead);
+            }}
             currentPage={currentPage}
             totalPages={totalPages}
             totalCount={totalCount}
@@ -471,7 +493,10 @@ function LeadsMainTable({
           }}
           onLeadUpdated={() => fetchLeads()}
           onInstantDial={handleInstantDial}
-          onRequestDelete={(lead) => setLeadToDelete(lead)}
+          onRequestDelete={(lead) => {
+            setDeleteError(null);
+            setLeadToDelete(lead);
+          }}
         />
 
         {/* Individual Delete Confirmation Modal */}
@@ -479,8 +504,12 @@ function LeadsMainTable({
           isOpen={Boolean(leadToDelete)}
           lead={leadToDelete}
           isDeleting={isDeleting}
+          error={deleteError}
           onClose={() => {
-            if (!isDeleting) setLeadToDelete(null);
+            if (!isDeleting) {
+              setLeadToDelete(null);
+              setDeleteError(null);
+            }
           }}
           onConfirm={handleConfirmSingleDelete}
         />
@@ -490,8 +519,12 @@ function LeadsMainTable({
           isOpen={isBulkDeleteModalOpen}
           bulkCount={selectedIds.length}
           isDeleting={isDeleting}
+          error={deleteError}
           onClose={() => {
-            if (!isDeleting) setIsBulkDeleteModalOpen(false);
+            if (!isDeleting) {
+              setIsBulkDeleteModalOpen(false);
+              setDeleteError(null);
+            }
           }}
           onConfirm={handleConfirmBulkDelete}
         />

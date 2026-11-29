@@ -62,24 +62,62 @@ export function sanitizeError(error: unknown): { message: string; code: string; 
     };
   }
 
-  if (error instanceof Error) {
-    const msg = error.message;
+  // Handle Zod validation errors
+  if (error && typeof error === 'object' && ('issues' in error || (error as any).name === 'ZodError')) {
+    const issues = (error as any).issues;
+    const msg = Array.isArray(issues) && issues.length > 0
+      ? issues.map((i: any) => `${i.path?.join('.') ? `${i.path.join('.')}: ` : ''}${i.message}`).join(', ')
+      : 'Validation failed';
+    return {
+      message: msg,
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+    };
+  }
+
+  // Handle Supabase/Postgrest errors or Error instances
+  const rawMsg =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && error !== null && 'message' in error
+      ? String((error as any).message)
+      : '';
+
+  if (rawMsg) {
+    const lower = rawMsg.toLowerCase();
     if (
-      msg.includes('live call') ||
-      msg.includes('Cannot delete') ||
-      msg.includes('Not allowed to update') ||
-      msg.includes('not found') ||
-      msg.includes('insufficient') ||
-      msg.includes('Permission') ||
-      msg.includes('Forbidden')
+      lower.includes('live call') ||
+      lower.includes('cannot delete') ||
+      lower.includes('not allowed') ||
+      lower.includes('permission') ||
+      lower.includes('forbidden') ||
+      lower.includes('unauthorized') ||
+      lower.includes('insufficient') ||
+      lower.includes('not found') ||
+      lower.includes('already exists') ||
+      lower.includes('already has an active call') ||
+      lower.includes('duplicate') ||
+      lower.includes('violates foreign key') ||
+      lower.includes('violates row-level security') ||
+      lower.includes('row-level security')
     ) {
+      // Clean up PostgreSQL constraint error wrappers if needed
+      let cleanMsg = rawMsg;
+      if (lower.includes('cannot delete lead while a live call is in progress')) {
+        cleanMsg = rawMsg;
+      } else if (lower.includes('row-level security')) {
+        cleanMsg = 'Operation rejected: You do not have permission to modify these records.';
+      }
+
       return {
-        message: msg,
+        message: cleanMsg,
         code: 'ACTION_FAILED',
         statusCode: 400,
       };
     }
   }
+
+  console.error('[sanitizeError] Unhandled server error:', error);
 
   return {
     message: 'An unexpected system error occurred.',

@@ -7,8 +7,10 @@ import { Trash2, AlertTriangle, X } from 'lucide-react';
 interface DeleteLeadModalProps {
   isOpen: boolean;
   lead?: Lead | null;
+  leadName?: string | null;
   bulkCount?: number;
   isDeleting?: boolean;
+  error?: string | null;
   onClose: () => void;
   onConfirm: () => void;
 }
@@ -16,14 +18,17 @@ interface DeleteLeadModalProps {
 export const DeleteLeadModal: React.FC<DeleteLeadModalProps> = ({
   isOpen,
   lead,
+  leadName,
   bulkCount = 0,
   isDeleting = false,
+  error = null,
   onClose,
   onConfirm,
 }) => {
   if (!isOpen) return null;
 
-  const isBulk = !lead && bulkCount > 0;
+  const displayName = lead?.name || leadName;
+  const isBulk = !lead && !leadName && bulkCount > 0;
   const title = isBulk
     ? `Delete ${bulkCount} Selected ${bulkCount === 1 ? 'Lead' : 'Leads'}`
     : 'Delete Lead';
@@ -65,6 +70,12 @@ export const DeleteLeadModal: React.FC<DeleteLeadModalProps> = ({
         </div>
 
         <div className="mt-4 flex flex-col gap-3 text-[13px] leading-relaxed text-on-surface-variant">
+          {error && (
+            <div className="rounded-lg border border-error/30 bg-error-surface/80 p-3 text-[12.5px] text-error flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-error" />
+              <div className="font-medium leading-snug">{error}</div>
+            </div>
+          )}
           {lead ? (
             <div className="rounded-lg border border-border bg-surface-secondary/60 px-3.5 py-2.5">
               <div className="font-semibold text-on-surface">{lead.name}</div>
@@ -84,7 +95,7 @@ export const DeleteLeadModal: React.FC<DeleteLeadModalProps> = ({
           <p>
             {isBulk
               ? `These ${bulkCount} leads will be removed from the active CRM and excluded from all future campaign calling queues.`
-              : `"${lead?.name}" will be removed from the active CRM and excluded from all future campaign calling queues.`}
+              : `"${displayName || 'This lead'}" will be removed from the active CRM and excluded from all future campaign calling queues.`}
           </p>
           <p className="text-[12px] text-on-surface-muted">
             Historical call sessions, transcripts, recordings, and campaign audit records are safely preserved. Leads with a live call in progress cannot be deleted until the call finishes.

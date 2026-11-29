@@ -21,6 +21,7 @@ import {
   type LeadBulkActionInput,
 } from '@/lib/validation';
 import { getClientEnv, isMockDevMode } from '@/lib/env';
+import { AppError } from '@/lib/errors';
 import { normalizePhone, formatDisplayPhone } from '@/lib/telephony/phone';
 import { parseCsv } from '@/lib/csv/parser';
 import {
@@ -669,17 +670,20 @@ export class LeadsService {
           .eq('organization_id', orgId)
           .eq('lead_id', id)
           .in('status', ['queued', 'in_progress', 'ringing', 'initiated', 'registered'] as any)
+          .is('ended_at', null)
           .limit(1);
 
         if (activeCalls && activeCalls.length > 0) {
-          throw new Error(
-            `Cannot delete or archive lead while a live call is in progress (Call ID: ${activeCalls[0].id}).`
+          throw new AppError(
+            `Cannot delete or archive lead while a live call is in progress (Call ID: ${activeCalls[0].id}).`,
+            400
           );
         }
       }
     } catch (err) {
+      if (err instanceof AppError) throw err;
       if (err instanceof Error && err.message.includes('while a live call is in progress')) {
-        throw err;
+        throw new AppError(err.message, 400);
       }
     }
 
@@ -820,11 +824,13 @@ export class LeadsService {
             .eq('organization_id', orgId)
             .in('lead_id', validated.leadIds)
             .in('status', ['queued', 'in_progress', 'ringing', 'initiated', 'registered'] as any)
+            .is('ended_at', null)
             .limit(1);
 
           if (activeCalls && activeCalls.length > 0) {
-            throw new Error(
-              `Cannot delete selected leads while a live call is in progress (Call ID: ${activeCalls[0].id}).`
+            throw new AppError(
+              `Cannot delete selected leads while a live call is in progress (Call ID: ${activeCalls[0].id}).`,
+              400
             );
           }
 
@@ -842,8 +848,9 @@ export class LeadsService {
             .in('state', ['queued', 'calling']);
         }
       } catch (err) {
+        if (err instanceof AppError) throw err;
         if (err instanceof Error && err.message.includes('while a live call is in progress')) {
-          throw err;
+          throw new AppError(err.message, 400);
         }
       }
     }

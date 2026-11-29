@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, LeadStatusDb, LeadPriorityDb } from '@/lib/supabase/types';
 import { toDomainLeadStatus, toDbLeadStatuses, toDbLeadStatus } from '@/lib/lead-status';
+import { AppError } from '@/lib/errors';
 
 export type LeadRow = Database['public']['Tables']['leads']['Row'];
 export type LeadInsert = Database['public']['Tables']['leads']['Insert'];
@@ -289,12 +290,20 @@ export class LeadsRepository {
         p_lead_ids: [id],
         p_org_id: orgId,
       });
-      if (!error && (typeof data === 'number' ? data >= 0 : true)) {
+
+      if (error) {
+        // If live call in progress, strictly reject
+        if (error.message?.includes('while a live call is in progress') || error.message?.includes('Cannot delete lead')) {
+          throw new AppError(error.message, 400);
+        }
+        // Otherwise (RPC missing/unsupported/mocked), fall back to direct update below
+      } else {
         const lead = await this.getById(id, orgId);
         if (lead) return lead;
       }
-    } catch {
-      // Fall through to direct update
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      // Fall through to direct update on unexpected RPC failure
     }
 
     return this.update(id, orgId, {
@@ -363,11 +372,19 @@ export class LeadsRepository {
         p_lead_ids: ids,
         p_org_id: orgId,
       });
-      if (!error && typeof data === 'number') {
+
+      if (error) {
+        // If live call in progress, strictly reject
+        if (error.message?.includes('while a live call is in progress') || error.message?.includes('Cannot delete lead')) {
+          throw new AppError(error.message, 400);
+        }
+        // Otherwise (RPC missing/unsupported/mocked), fall back to direct update below
+      } else if (typeof data === 'number') {
         return data;
       }
-    } catch {
-      // Fall through to direct update
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      // Fall through to direct update on unexpected RPC failure
     }
 
     const { error } = await this.supabase
@@ -378,7 +395,7 @@ export class LeadsRepository {
       })
       .in('id', ids)
       .eq('organization_id', orgId);
-    if (error) throw error;
+    if (error) throw new AppError(error.message || 'Failed to delete selected leads', 400);
     return ids.length;
   }
 

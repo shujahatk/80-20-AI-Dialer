@@ -25,6 +25,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ success: true, data: lead });
   } catch (error: unknown) {
+    console.error('[API /api/leads/[id] DELETE] Error:', error);
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }
@@ -46,6 +47,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ success: true, data: updated });
   } catch (error: unknown) {
+    console.error('[API /api/leads/[id] DELETE] Error:', error);
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }
@@ -68,6 +70,7 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
       data: archived,
     });
   } catch (error: unknown) {
+    console.error('[API /api/leads/[id] DELETE] Error:', error);
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }
