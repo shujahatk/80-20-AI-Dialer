@@ -122,7 +122,7 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
         ) : (
           <button
             onClick={onStartCall}
-            disabled={!canStartCall || isStartingCall}
+            disabled={!canStartCall || isStartingCall || isCallActive}
             className="flex items-center gap-2 px-6 py-2.5 rounded-lg bg-primary hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-semibold text-[14px] transition-colors shadow-sm"
             type="button"
           >

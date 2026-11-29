@@ -241,21 +241,25 @@ export class RetellWebhookService {
             }
 
             // Ingest transcript utterances if available in call_ended payload
-            if (call.transcript_object && call.transcript_object.length > 0) {
-              const transcripts = RetellMapper.mapRetellTranscriptToRM(call.transcript_object, callId);
-              for (const t of transcripts) {
+            try {
+              if (call.transcript_object && call.transcript_object.length > 0) {
+                const transcripts = RetellMapper.mapRetellTranscriptToRM(call.transcript_object, callId);
+                for (const t of transcripts) {
+                  await this.callsRepo.saveTranscriptSegment({
+                    organization_id: organizationId,
+                    call_session_id: callId,
+                    body: `${t.speaker}: ${t.text}`,
+                  });
+                }
+              } else if (call.transcript) {
                 await this.callsRepo.saveTranscriptSegment({
                   organization_id: organizationId,
                   call_session_id: callId,
-                  body: `${t.speaker}: ${t.text}`,
+                  body: call.transcript,
                 });
               }
-            } else if (call.transcript) {
-              await this.callsRepo.saveTranscriptSegment({
-                organization_id: organizationId,
-                call_session_id: callId,
-                body: call.transcript,
-              });
+            } catch (tErr) {
+              console.warn('[RetellWebhookService] Non-blocking transcript ingestion notice in call_ended:', tErr);
             }
 
             // Log normalized RM call event
@@ -657,21 +661,25 @@ export class RetellWebhookService {
     });
 
     // 6. Ingest transcript turns into call_transcripts if not already ingested
-    if (call.transcript_object && call.transcript_object.length > 0) {
-      const transcripts = RetellMapper.mapRetellTranscriptToRM(call.transcript_object, callId);
-      for (const t of transcripts) {
+    try {
+      if (call.transcript_object && call.transcript_object.length > 0) {
+        const transcripts = RetellMapper.mapRetellTranscriptToRM(call.transcript_object, callId);
+        for (const t of transcripts) {
+          await this.callsRepo.saveTranscriptSegment({
+            organization_id: organizationId,
+            call_session_id: callId,
+            body: `${t.speaker}: ${t.text}`,
+          });
+        }
+      } else if (call.transcript) {
         await this.callsRepo.saveTranscriptSegment({
           organization_id: organizationId,
           call_session_id: callId,
-          body: `${t.speaker}: ${t.text}`,
+          body: call.transcript,
         });
       }
-    } else if (call.transcript) {
-      await this.callsRepo.saveTranscriptSegment({
-        organization_id: organizationId,
-        call_session_id: callId,
-        body: call.transcript,
-      });
+    } catch (tErr) {
+      console.warn('[RetellWebhookService] Non-blocking transcript ingestion notice in processCallAnalysis:', tErr);
     }
 
     // 7. Log structured analysis event (including Claude CRM Intelligence Brain output) to audit_logs

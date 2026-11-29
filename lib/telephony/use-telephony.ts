@@ -124,6 +124,12 @@ export function useTelephony() {
    * Start an outbound Retell AI phone call to a lead via PSTN carrier infrastructure
    */
   const startCall = async (leadId: string, campaignId?: string | null, phoneNumber?: string | null) => {
+    // Guard against duplicate startCall invocation if already preparing, dialing, ringing or connected
+    if (['preparing', 'dialing', 'ringing', 'connected'].includes(callState)) {
+      console.warn('[useTelephony] Guard blocked duplicate call initiation: active call state is', callState);
+      return;
+    }
+
     setErrorMessage(null);
     setCallState('preparing');
 
@@ -226,6 +232,10 @@ export function useTelephony() {
         }
       }, 1500);
     } catch (err: unknown) {
+      if (activeCall?.callId && ['dialing', 'ringing', 'connected'].includes(callState)) {
+        console.warn('[useTelephony] Ignored error for duplicate attempt while active call exists:', err);
+        return;
+      }
       setCallState('failed');
       stopPolling();
       stopTimer();

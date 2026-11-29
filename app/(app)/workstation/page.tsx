@@ -410,8 +410,16 @@ function WorkstationCockpit() {
                 // error is captured in useTelephony errorMessage state
               }
             }}
-            canStartCall={Boolean(currentLead.id && currentLead.phone && currentLead.status !== 'dnc')}
-            isStartingCall={callState === 'preparing'}
+            canStartCall={Boolean(
+              currentLead.id &&
+              currentLead.phone &&
+              currentLead.status !== 'dnc' &&
+              callState !== 'preparing' &&
+              callState !== 'dialing' &&
+              callState !== 'ringing' &&
+              callState !== 'connected'
+            )}
+            isStartingCall={callState === 'preparing' || callState === 'dialing' || callState === 'ringing'}
             onHangup={() => {
               stopConversation();
               endCall();
