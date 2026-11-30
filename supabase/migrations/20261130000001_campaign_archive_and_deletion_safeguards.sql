@@ -10,6 +10,21 @@ ALTER TABLE public.campaigns ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ DEF
 CREATE INDEX IF NOT EXISTS idx_campaigns_deleted_at
   ON public.campaigns(organization_id, deleted_at);
 
+-- 2b. Ensure email_jobs allows 'cancelled' status
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'email_jobs_status_check') THEN
+    ALTER TABLE public.email_jobs DROP CONSTRAINT email_jobs_status_check;
+    ALTER TABLE public.email_jobs ADD CONSTRAINT email_jobs_status_check 
+      CHECK (status IN ('pending', 'queued', 'sending', 'retry', 'suppressed', 'accepted', 'delivered', 'bounced', 'complained', 'failed', 'cancelled'));
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'email_messages_status_check') THEN
+    ALTER TABLE public.email_messages DROP CONSTRAINT email_messages_status_check;
+    ALTER TABLE public.email_messages ADD CONSTRAINT email_messages_status_check 
+      CHECK (status IN ('queued', 'sending', 'delivered', 'bounced', 'not_delivered', 'accepted', 'cancelled'));
+  END IF;
+END $$;
+
 -- 3. Update single active campaign check to explicitly ignore archived and deleted campaigns
 CREATE OR REPLACE FUNCTION public.check_single_active_campaign()
 RETURNS trigger
@@ -238,7 +253,7 @@ SECURITY DEFINER
 AS $$
 DECLARE
   v_campaign RECORD;
-  v_status_to_set campaign_status_db := 'draft';
+  v_status_to_set public.campaign_status := 'draft';
 BEGIN
   SELECT * INTO v_campaign
   FROM public.campaigns
