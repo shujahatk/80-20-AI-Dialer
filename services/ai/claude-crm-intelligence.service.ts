@@ -171,6 +171,77 @@ export const claudePersonalizedEmailSchema = z.object({
 
 export type ClaudePersonalizedEmailResult = z.infer<typeof claudePersonalizedEmailSchema>;
 
+export interface EmailLeadFact {
+  id: string;
+  name: string;
+  company?: string | null;
+  email?: string | null;
+  city?: string | null;
+  product?: string | null;
+}
+
+export interface EmailCallContextFact {
+  transcript?: Array<{ speaker: string; text: string }>;
+  materialOrProduct?: string | null;
+  estimatedVolume?: string | null;
+  materialGrade?: string | null;
+  requirements?: string[];
+  timeline?: string | null;
+  location?: string | null;
+  nextSteps?: string | null;
+  callSummary?: string | null;
+  qualificationStatus?: string | null;
+}
+
+export interface ModeAUploadedEmailInput {
+  originalSubject: string;
+  originalBody: string;
+  lead: EmailLeadFact;
+  callContext?: EmailCallContextFact | null;
+  campaignName?: string | null;
+  senderName?: string | null;
+  companySignature?: string | null;
+  attachments?: Array<{ filename: string; path?: string; sizeBytes?: number }>;
+}
+
+export interface ModeAPersonalizedEmailResult {
+  mode: 'mode_a_uploaded';
+  leadId: string;
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+  sourceFactsUsed: string[];
+  missingInfoWarnings: string[];
+  confidence: number;
+}
+
+export interface ModeBGeneratedEmailInput {
+  objective: string;
+  targetAudience: string;
+  purpose: string;
+  tone: 'professional' | 'executive' | 'concise' | 'friendly' | 'direct';
+  productInfo: string;
+  cta: string;
+  referenceMaterial?: string | null;
+  companySignature?: string | null;
+  lead: EmailLeadFact;
+  callContext?: EmailCallContextFact | null;
+  campaignName?: string | null;
+  senderName?: string | null;
+  attachments?: Array<{ filename: string; path?: string; sizeBytes?: number }>;
+}
+
+export interface ModeBGeneratedEmailResult {
+  mode: 'mode_b_generated';
+  leadId: string;
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+  sourceFactsUsed: string[];
+  missingInfoWarnings: string[];
+  confidence: number;
+}
+
 export interface ClaudeCompletionClient {
   completeJson(params: { system: string; user: string; maxTokens?: number }): Promise<
     | string
@@ -1037,6 +1108,267 @@ export class ClaudeCrmIntelligenceService {
       subject: baseSubject.slice(0, 120),
       textBody: baseBody,
       htmlBody: '',
+    };
+  }
+
+  /**
+   * Helper to convert plain text body to clean HTML paragraphs.
+   */
+  private formatEmailHtml(text: string): string {
+    const escaped = text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+    return escaped
+      .split(/\n{2,}/)
+      .map((p) => `<p>${p.replace(/\n/g, '<br />')}</p>`)
+      .join('');
+  }
+
+  /**
+   * MODE A: User-Uploaded Email Personalization
+   * Takes user-uploaded email content and personalizes it for a specific lead using
+   * verified lead profile and call analysis facts. Preserves original meaning, commercial
+   * intent, and CTA. Never hallucinates company names or pricing.
+   */
+  async personalizeUploadedEmail(input: ModeAUploadedEmailInput): Promise<ModeAPersonalizedEmailResult> {
+    const contactName = input.lead.name?.trim() || 'there';
+    const hasCompany = Boolean(input.lead.company && input.lead.company.trim());
+    const companyName = hasCompany ? input.lead.company!.trim() : '';
+    const material = input.callContext?.materialOrProduct || input.lead.product || 'commercial materials';
+    const volume = input.callContext?.estimatedVolume || '';
+    const grade = input.callContext?.materialGrade || '';
+    const location = input.callContext?.location || input.lead.city || '';
+    const timeline = input.callContext?.timeline || '';
+    const nextSteps = input.callContext?.nextSteps || '';
+
+    const sourceFactsUsed: string[] = [];
+    const missingInfoWarnings: string[] = [];
+
+    if (input.lead.name) sourceFactsUsed.push(`Contact: ${input.lead.name}`);
+    if (hasCompany) {
+      sourceFactsUsed.push(`Company: ${companyName}`);
+    } else {
+      missingInfoWarnings.push('Missing company name — kept greeting and context neutral without fabrication');
+    }
+
+    if (!input.lead.email || !input.lead.email.includes('@')) {
+      missingInfoWarnings.push('Missing or invalid email address for lead');
+    }
+
+    if (input.callContext?.materialOrProduct) sourceFactsUsed.push(`Material: ${input.callContext.materialOrProduct}`);
+    if (input.callContext?.estimatedVolume) sourceFactsUsed.push(`Volume: ${input.callContext.estimatedVolume}`);
+    if (input.callContext?.materialGrade) sourceFactsUsed.push(`Grade: ${input.callContext.materialGrade}`);
+    if (input.callContext?.nextSteps) sourceFactsUsed.push(`Next Steps: ${input.callContext.nextSteps}`);
+    if (!input.callContext) missingInfoWarnings.push('No call transcript available — personalized strictly using verified CRM lead fields');
+
+    // Deterministic interpolation fallback base
+    const interpolate = (template: string) =>
+      template
+        .replace(/\{\{\s*(?:contact_name|name|first_name)\s*\}\}/gi, contactName)
+        .replace(/\{\{\s*(?:company_name|company)\s*\}\}/gi, hasCompany ? companyName : 'your team')
+        .replace(/\{\{\s*(?:material_interest|material|product)\s*\}\}/gi, material)
+        .replace(/\{\{\s*(?:estimated_volume|volume)\s*\}\}/gi, volume || 'commercial volume')
+        .replace(/\{\{\s*(?:material_grade|grade)\s*\}\}/gi, grade || 'standard specification')
+        .replace(/\{\{\s*(?:location|city)\s*\}\}/gi, location || (hasCompany ? companyName : 'your location'))
+        .replace(/\{\{\s*(?:timeline|timeframe)\s*\}\}/gi, timeline || 'scheduled delivery')
+        .replace(/\{\{\s*next_steps\s*\}\}/gi, nextSteps || 'we will follow up with technical details');
+
+    let finalSubject = interpolate(input.originalSubject.trim());
+    let finalBody = interpolate(input.originalBody.trim());
+
+    if (input.companySignature?.trim() && !finalBody.includes(input.companySignature.trim())) {
+      finalBody = `${finalBody.trim()}\n\n${input.companySignature.trim()}`;
+    }
+
+    const client = this.getCompletionClient();
+    if (client) {
+      try {
+        const raw = await client.completeJson({
+          system: [
+            'ROLE: Mode A Email Personalization Engine for RM Global Materials.',
+            'Personalize the user\'s uploaded email for the specific lead using ONLY the verified lead and call facts provided.',
+            'CRITICAL SAFETY RULES:',
+            '1. PRESERVE THE ORIGINAL COMMERCIAL INTENT, CORE MESSAGE, AND CTA VERBATIM OR NEAR-VERBATIM.',
+            '2. DO NOT REPLACE THE MESSAGE WITH AN UNRELATED SALES PITCH.',
+            '3. NEVER INVENT COMPANY NAMES, PRICING, AVAILABILITY DATES, DELIVERY PROMISES, OR CONTRACTS.',
+            '4. IF COMPANY NAME IS MISSING, USE NEUTRAL GREETINGS ("Hi <contact_name>," OR "Dear Partner,") AND NEVER FABRICATE A COMPANY.',
+            '5. RETURN STRICT JSON ONLY: { "subject": string, "textBody": string }.',
+          ].join('\n'),
+          user: JSON.stringify({
+            originalUploadedSubject: input.originalSubject,
+            originalUploadedBody: input.originalBody,
+            verifiedLead: {
+              name: contactName,
+              company: hasCompany ? companyName : null,
+              email: input.lead.email || null,
+              city: input.lead.city || null,
+            },
+            verifiedCallContext: input.callContext
+              ? {
+                  materialOrProduct: input.callContext.materialOrProduct,
+                  estimatedVolume: input.callContext.estimatedVolume,
+                  materialGrade: input.callContext.materialGrade,
+                  timeline: input.callContext.timeline,
+                  location: input.callContext.location,
+                  nextSteps: input.callContext.nextSteps,
+                  callSummary: input.callContext.callSummary,
+                }
+              : null,
+            campaignName: input.campaignName || null,
+            senderName: input.senderName || 'RM Commercial Desk',
+            signature: input.companySignature || null,
+          }),
+          maxTokens: 800,
+        });
+
+        const rawText = typeof raw === 'string' ? raw : raw.text;
+        const cleaned = rawText.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/, '').trim();
+        const parsed = claudePersonalizedEmailSchema.safeParse(JSON.parse(cleaned));
+        if (parsed.success && !containsUnauthorizedCommitment(parsed.data.textBody)) {
+          finalSubject = parsed.data.subject.slice(0, 160);
+          finalBody = parsed.data.textBody;
+        }
+      } catch {
+        // Deterministic fallback already prepared
+      }
+    }
+
+    return {
+      mode: 'mode_a_uploaded',
+      leadId: input.lead.id,
+      subject: finalSubject,
+      textBody: finalBody,
+      htmlBody: this.formatEmailHtml(finalBody),
+      sourceFactsUsed,
+      missingInfoWarnings,
+      confidence: hasCompany && input.lead.email ? 0.95 : 0.8,
+    };
+  }
+
+  /**
+   * MODE B: Claude-Generated Email Composition
+   * Composes a tailored, personalized B2B email from scratch based on campaign objective,
+   * target audience, purpose, tone, product info, and CTA using strictly verified lead facts.
+   * Zero hallucination: never invents companies, pricing, or commercial commitments.
+   */
+  async composeAiEmail(input: ModeBGeneratedEmailInput): Promise<ModeBGeneratedEmailResult> {
+    const contactName = input.lead.name?.trim() || 'there';
+    const hasCompany = Boolean(input.lead.company && input.lead.company.trim());
+    const companyName = hasCompany ? input.lead.company!.trim() : '';
+    const material = input.callContext?.materialOrProduct || input.lead.product || input.productInfo || 'commercial materials';
+    const volume = input.callContext?.estimatedVolume || '';
+    const grade = input.callContext?.materialGrade || '';
+    const nextSteps = input.callContext?.nextSteps || '';
+
+    const sourceFactsUsed: string[] = [];
+    const missingInfoWarnings: string[] = [];
+
+    if (input.lead.name) sourceFactsUsed.push(`Contact: ${input.lead.name}`);
+    if (hasCompany) {
+      sourceFactsUsed.push(`Company: ${companyName}`);
+    } else {
+      missingInfoWarnings.push('Missing company name — kept greeting and context neutral without fabrication');
+    }
+
+    if (!input.lead.email || !input.lead.email.includes('@')) {
+      missingInfoWarnings.push('Missing or invalid email address for lead');
+    }
+
+    sourceFactsUsed.push(`Objective: ${input.objective}`);
+    sourceFactsUsed.push(`Tone: ${input.tone}`);
+    sourceFactsUsed.push(`CTA: ${input.cta}`);
+    if (input.callContext?.materialOrProduct) sourceFactsUsed.push(`Call Material: ${input.callContext.materialOrProduct}`);
+    if (input.callContext?.estimatedVolume) sourceFactsUsed.push(`Call Volume: ${input.callContext.estimatedVolume}`);
+    if (!input.callContext) missingInfoWarnings.push('No call transcript available — generated using CRM profile and campaign parameters');
+
+    // Deterministic generation fallback
+    const greeting = hasCompany ? `Dear ${contactName},` : `Hi ${contactName},`;
+    const companyRef = hasCompany ? `for ${companyName}` : 'for your operations';
+    const baseSubject = `${input.purpose.slice(0, 60)} — ${material}`;
+    const baseBody = [
+      greeting,
+      '',
+      `Following up on ${input.objective} ${companyRef}, we wanted to provide key information regarding our ${material} supply.`,
+      '',
+      `Our desk specializes in ${input.productInfo}${volume ? ` with capacity for ${volume}` : ''}${grade ? ` in ${grade}` : ''}.`,
+      '',
+      nextSteps ? `As discussed: ${nextSteps}.` : '',
+      input.cta,
+      '',
+      input.companySignature || 'Best regards,\nCommercial Trading Team\nRM Resources Global',
+    ].filter(Boolean).join('\n');
+
+    let finalSubject = baseSubject;
+    let finalBody = baseBody;
+
+    const client = this.getCompletionClient();
+    if (client) {
+      try {
+        const raw = await client.completeJson({
+          system: [
+            'ROLE: Mode B Generative B2B Email Engine for RM Global Materials.',
+            'Compose a concise, impactful, personalized email strictly aligned with the user\'s objective, audience, purpose, tone, and CTA.',
+            'CRITICAL SAFETY RULES:',
+            '1. USE ONLY VERIFIED FACTS FROM THE LEAD PROFILE AND CALL ANALYSIS.',
+            '2. ZERO FACT FABRICATION: NEVER INVENT COMPANY NAMES, PRICING, AVAILABILITY, DELIVERY PROMISES, OR CONTRACTS.',
+            '3. IF COMPANY NAME IS MISSING, USE NEUTRAL GREETINGS ("Hi <contact_name>," OR "Dear Partner,") AND NEVER INVENT A COMPANY.',
+            '4. ADHERE TO THE SPECIFIED TONE AND CALL TO ACTION.',
+            '5. RETURN STRICT JSON ONLY: { "subject": string, "textBody": string }.',
+          ].join('\n'),
+          user: JSON.stringify({
+            campaignObjective: input.objective,
+            targetAudience: input.targetAudience,
+            emailPurpose: input.purpose,
+            tone: input.tone,
+            productInfo: input.productInfo,
+            desiredCta: input.cta,
+            referenceMaterial: input.referenceMaterial || null,
+            signature: input.companySignature || null,
+            lead: {
+              name: contactName,
+              company: hasCompany ? companyName : null,
+              email: input.lead.email || null,
+              city: input.lead.city || null,
+            },
+            callContext: input.callContext
+              ? {
+                  materialOrProduct: input.callContext.materialOrProduct,
+                  estimatedVolume: input.callContext.estimatedVolume,
+                  materialGrade: input.callContext.materialGrade,
+                  timeline: input.callContext.timeline,
+                  nextSteps: input.callContext.nextSteps,
+                  callSummary: input.callContext.callSummary,
+                }
+              : null,
+            campaignName: input.campaignName || null,
+            senderName: input.senderName || 'RM Commercial Desk',
+          }),
+          maxTokens: 800,
+        });
+
+        const rawText = typeof raw === 'string' ? raw : raw.text;
+        const cleaned = rawText.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/, '').trim();
+        const parsed = claudePersonalizedEmailSchema.safeParse(JSON.parse(cleaned));
+        if (parsed.success && !containsUnauthorizedCommitment(parsed.data.textBody)) {
+          finalSubject = parsed.data.subject.slice(0, 160);
+          finalBody = parsed.data.textBody;
+        }
+      } catch {
+        // Fallback already prepared
+      }
+    }
+
+    return {
+      mode: 'mode_b_generated',
+      leadId: input.lead.id,
+      subject: finalSubject,
+      textBody: finalBody,
+      htmlBody: this.formatEmailHtml(finalBody),
+      sourceFactsUsed,
+      missingInfoWarnings,
+      confidence: hasCompany && input.lead.email ? 0.95 : 0.8,
     };
   }
 }

@@ -17,7 +17,7 @@ const ts = require('typescript');
 
 // Setup TypeScript and @/ alias resolution for testing .ts source files directly
 const originalResolveFilename = Module._resolveFilename;
-Module._resolveFilename = function(request, parent, isMain, options) {
+Module._resolveFilename = function (request, parent, isMain, options) {
   if (request.startsWith('@/')) {
     const relative = request.slice(2);
     const resolvedPath = path.resolve(__dirname, '..', relative);
@@ -26,7 +26,7 @@ Module._resolveFilename = function(request, parent, isMain, options) {
   return originalResolveFilename.call(this, request, parent, isMain, options);
 };
 
-require.extensions['.ts'] = function(module, filename) {
+require.extensions['.ts'] = function (module, filename) {
   const code = fs.readFileSync(filename, 'utf8');
   const transpiled = ts.transpileModule(code, {
     compilerOptions: {

@@ -278,7 +278,7 @@ function WorkstationCockpit() {
           const c = data.data;
           setCampaignProgress(c.metrics || c.progress || null);
         }
-      } catch {}
+      } catch { }
     }
 
     pollProgress();
@@ -362,10 +362,10 @@ function WorkstationCockpit() {
             upNextLead={
               nextLead.id
                 ? {
-                    name: nextLead.name,
-                    title: nextLead.title,
-                    phone: nextLead.phone,
-                  }
+                  name: nextLead.name,
+                  title: nextLead.title,
+                  phone: nextLead.phone,
+                }
                 : undefined
             }
             onSkip={() => setCurrentLeadIndex((prev) => Math.min(prev + 1, Math.max(0, leads.length - 1)))}

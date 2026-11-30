@@ -22,6 +22,7 @@ import {
   BadgeCheck,
   PhoneOff,
   History,
+  Mail,
   BarChart3,
   Bot,
   SlidersHorizontal,
@@ -141,6 +142,14 @@ export const moreNavItems: SidebarNavItem[] = [
     href: '/leads?status=qualified',
     icon: BadgeCheck,
     allowedRoles: leadRoles,
+  },
+  {
+    id: 'emails',
+    name: 'Email Workspace',
+    subtitle: 'Two-mode AI outreach',
+    href: '/emails',
+    icon: Mail,
+    allowedRoles: campaignRoles,
   },
   {
     id: 'analytics',

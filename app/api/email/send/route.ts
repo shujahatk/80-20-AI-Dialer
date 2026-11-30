@@ -1,0 +1,279 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { getServerEnv } from '@/lib/env';
+import { createResendSender } from '@/services/email/resend';
+import { createUnsubscribeToken } from '@/services/email/unsubscribe-token';
+
+export async function POST(request: NextRequest) {
+  const auth = await authenticateRequest(request, {
+    allowedRoles: ['admin', 'manager', 'operator', 'agent'],
+  });
+  if (!isAuthContext(auth)) {
+    return auth;
+  }
+
+  try {
+    const body = await request.json();
+    const {
+      campaignId,
+      mode = 'mode_a_uploaded',
+      emails,
+      isTestSend = false,
+      testRecipient,
+    } = body;
+
+    const env = getServerEnv();
+    const sender = createResendSender();
+    const db = createAdminClient();
+
+    // --- TEST SEND WORKFLOW ---
+    if (isTestSend) {
+      const recipient = testRecipient?.trim() || auth.user.email;
+      if (!recipient || !recipient.includes('@')) {
+        return NextResponse.json(
+          { success: false, error: 'Valid test recipient email address is required.' },
+          { status: 400 }
+        );
+      }
+
+      const sampleEmail = Array.isArray(emails) && emails.length > 0 ? emails[0] : null;
+      const testSubject = sampleEmail?.subject
+        ? `[TEST] ${sampleEmail.subject}`
+        : `[TEST] Commercial Trading Preview from RM Global Materials`;
+      const testText = sampleEmail?.textBody || 'This is a test preview from RM 80/20 AI Dialer Email Workspace.';
+      const testHtml = sampleEmail?.htmlBody || `<p>${testText}</p>`;
+
+      const sendResult = await sender.send({
+        to: recipient,
+        from: env.RESEND_FROM_EMAIL || 'RM Global Materials <sales@rmrg.be>',
+        replyTo: env.RESEND_REPLY_TO || 'sales@rmrg.be',
+        subject: testSubject,
+        html: testHtml,
+        text: testText,
+        idempotencyKey: `test_send:${auth.organizationId}:${Date.now()}`,
+        unsubscribeUrl: `${env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL}/api/email/unsubscribe?test=true`,
+      });
+
+      return NextResponse.json({
+        success: true,
+        isTestSend: true,
+        recipient,
+        result: sendResult,
+      });
+    }
+
+    // --- LIVE SEND WORKFLOW ---
+    if (!Array.isArray(emails) || emails.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'At least one email item must be provided for sending.' },
+        { status: 400 }
+      );
+    }
+
+    const leadIds = emails.map((e) => e.leadId).filter(Boolean);
+
+    // 1. Fetch leads for eligibility check
+    const { data: leads } = await db
+      .from('leads')
+      .select('id, name, company, email, status, do_not_call')
+      .eq('organization_id', auth.organizationId)
+      .in('id', leadIds);
+
+    const leadMap = new Map((leads || []).map((l) => [l.id, l]));
+
+    // 2. Fetch suppressions
+    const toEmails = emails.map((e) => (e.toEmail || '').trim().toLowerCase()).filter(Boolean);
+    const { data: suppressions } = await db
+      .from('email_suppressions')
+      .select('email, reason')
+      .eq('organization_id', auth.organizationId)
+      .in('email', toEmails);
+
+    const suppressedSet = new Set((suppressions || []).map((s) => s.email.toLowerCase()));
+
+    // 3. Find latest call_session for each lead to satisfy call_id foreign key if required
+    const { data: callSessions } = await db
+      .from('call_sessions')
+      .select('id, lead_id')
+      .eq('organization_id', auth.organizationId)
+      .in('lead_id', leadIds)
+      .order('created_at', { ascending: false });
+
+    const callMap = new Map<string, string>();
+    if (callSessions) {
+      for (const call of callSessions) {
+        if (!callMap.has(call.lead_id)) {
+          callMap.set(call.lead_id, call.id);
+        }
+      }
+    }
+
+    let sentCount = 0;
+    let queuedCount = 0;
+    let suppressedCount = 0;
+    let failedCount = 0;
+    const errors: string[] = [];
+
+    for (const item of emails) {
+      const lead = leadMap.get(item.leadId);
+      const recipient = (item.toEmail || lead?.email || '').trim().toLowerCase();
+
+      // Guard: Suppression and DNC
+      if (!recipient || !recipient.includes('@') || lead?.do_not_call || suppressedSet.has(recipient)) {
+        suppressedCount++;
+        continue;
+      }
+
+      const idempotencyKey = `workspace_send:${item.leadId}:${campaignId || 'direct'}:${Date.now()}`;
+      const unsubscribeSecret = env.EMAIL_UNSUBSCRIBE_SECRET || env.SUPABASE_SERVICE_ROLE_KEY;
+      const unsubToken = createUnsubscribeToken(
+        { organizationId: auth.organizationId, leadId: item.leadId, email: recipient },
+        unsubscribeSecret
+      );
+      const unsubUrl = `${env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL}/api/email/unsubscribe?token=${unsubToken}`;
+
+      // Format footer
+      const textWithFooter = `${item.textBody.trim()}\n\n---\nRM Resources Global | Commercial Desk\nIf you prefer not to receive commercial emails: ${unsubUrl}`;
+      const htmlWithFooter = item.htmlBody
+        ? `${item.htmlBody}<hr style="border:none;border-top:1px solid #283B32;margin:24px 0;"/><p style="font-size:11px;color:#8c9792;">RM Resources Global | Commercial Desk<br />To unsubscribe, click <a href="${unsubUrl}">here</a>.</p>`
+        : `<p>${textWithFooter.replace(/\n/g, '<br />')}</p>`;
+
+      const callId = callMap.get(item.leadId);
+
+      // Create email job if call session exists
+      let jobId: string | null = null;
+      if (callId) {
+        try {
+          const { data: job } = await db
+            .from('email_jobs')
+            .upsert(
+              {
+                organization_id: auth.organizationId,
+                call_id: callId,
+                lead_id: item.leadId,
+                campaign_id: campaignId || null,
+                idempotency_key: idempotencyKey,
+                status: 'sending',
+                draft: {
+                  mode,
+                  subject: item.subject,
+                  textBody: item.textBody,
+                  attachments: item.attachments || [],
+                  reviewedBy: auth.user.id,
+                  reviewedAt: new Date().toISOString(),
+                },
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'organization_id, idempotency_key' }
+            )
+            .select('id')
+            .maybeSingle();
+
+          if (job) jobId = job.id;
+        } catch {
+          // Continue if job insertion encounters conflict
+        }
+      }
+
+      // Dispatch through Resend
+      const sendRes = await sender.send({
+        to: recipient,
+        from: env.RESEND_FROM_EMAIL || 'RM Global Materials <sales@rmrg.be>',
+        replyTo: env.RESEND_REPLY_TO || 'sales@rmrg.be',
+        subject: item.subject,
+        html: htmlWithFooter,
+        text: textWithFooter,
+        idempotencyKey,
+        unsubscribeUrl: unsubUrl,
+        attachments: item.attachments,
+      });
+
+      const nowIso = new Date().toISOString();
+
+      if (sendRes.ok) {
+        sentCount++;
+        // Record in email_messages
+        if (jobId) {
+          try {
+            await db.from('email_messages').insert({
+              job_id: jobId,
+              organization_id: auth.organizationId,
+              lead_id: item.leadId,
+              campaign_id: campaignId || null,
+              call_id: callId || null,
+              to_email: recipient,
+              from_email: env.RESEND_FROM_EMAIL || 'sales@rmrg.be',
+              reply_to: env.RESEND_REPLY_TO || 'sales@rmrg.be',
+              subject: item.subject,
+              html_body: htmlWithFooter,
+              text_body: textWithFooter,
+              category: 'qualification_follow_up',
+              resend_id: sendRes.id,
+              idempotency_key: idempotencyKey,
+              status: 'accepted',
+              accepted_at: nowIso,
+              created_at: nowIso,
+              updated_at: nowIso,
+            });
+
+            await db
+              .from('email_jobs')
+              .update({ status: 'accepted', updated_at: nowIso })
+              .eq('id', jobId);
+          } catch (e: any) {
+            console.error('Failed to log email_message:', e?.message);
+          }
+        }
+
+        // Audit log
+        try {
+          await db.from('email_audit_log').insert({
+            organization_id: auth.organizationId,
+            lead_id: item.leadId,
+            call_id: callId || null,
+            job_id: jobId,
+            action: 'email_dispatched',
+            detail: {
+              mode,
+              recipient,
+              subject: item.subject,
+              resendId: sendRes.id,
+              operatorId: auth.user.id,
+            },
+          });
+        } catch {}
+      } else {
+        const errorMsg = 'error' in sendRes ? sendRes.error : 'Failed to send';
+        failedCount++;
+        errors.push(`${recipient}: ${errorMsg}`);
+        if (jobId) {
+          try {
+            await db
+              .from('email_jobs')
+              .update({ status: 'failed', last_error: errorMsg, updated_at: nowIso })
+              .eq('id', jobId);
+          } catch {}
+        }
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      summary: {
+        total: emails.length,
+        sent: sentCount,
+        queued: queuedCount,
+        suppressed: suppressedCount,
+        failed: failedCount,
+        errors: errors.slice(0, 5),
+      },
+    });
+  } catch (error) {
+    console.error('Error in /api/email/send:', error);
+    return NextResponse.json(
+      { success: false, error: error instanceof Error ? error.message : 'Failed to send emails.' },
+      { status: 500 }
+    );
+  }
+}
