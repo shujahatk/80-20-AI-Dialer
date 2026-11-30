@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
   PhoneCall,
@@ -8,221 +8,403 @@ import {
   Megaphone,
   BadgeCheck,
   CalendarClock,
-  Mail,
+  Sparkles,
+  Percent,
+  Clock,
   ArrowUpRight,
+  RefreshCw,
 } from 'lucide-react';
 import { PageShell } from '@/components/ui/page-shell';
+import { DonutChart, type DonutDataItem } from '@/components/charts/DonutChart';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { useOperationsSummary } from '@/lib/ui/use-operations-summary';
-import { formatDuration } from '@/lib/ui/operations-summary';
-import { leadStatusLabel, leadStatusTone, callOutcomeLabel, callOutcomeTone } from '@/lib/ui/status';
+import { authenticatedFetch } from '@/lib/api/client';
 
-function leadName(lead: { name?: string; full_name?: string }) {
-  return lead.name || lead.full_name || 'Prospect';
-}
-
-function leadCompany(lead: { company?: string; company_name?: string }) {
-  return lead.company || lead.company_name || '—';
+interface DashboardData {
+  kpis: {
+    totalLeads: number;
+    callsMade: number;
+    connected: number;
+    qualified: number;
+    qualifiedLeadsTotal: number;
+    callbacks: number;
+    pendingAnalysis: number;
+    activeCampaigns: number;
+    conversionRate: number;
+  };
+  charts: {
+    callOutcomeDistribution: DonutDataItem[];
+    leadQualificationDistribution: DonutDataItem[];
+    campaignCompletionRate: DonutDataItem[];
+    connectedVsUnanswered: DonutDataItem[];
+  };
+  range: {
+    type: string;
+    startDate: string;
+    endDate: string;
+  };
+  campaignsSummary: Array<{
+    id: string;
+    name: string;
+    status: string;
+    totalLeads: number;
+    completedLeads: number;
+    progressPercent: number;
+  }>;
 }
 
 export default function DashboardPage() {
-  const { data, isLoading, updatedAt } = useOperationsSummary();
-  const dash = isLoading ? '—' : undefined;
+  const [range, setRange] = useState<'today' | '7d' | '30d' | 'month' | 'custom'>('7d');
+  const [customStart, setCustomStart] = useState<string>('');
+  const [customEnd, setCustomEnd] = useState<string>('');
+  const [showCustomPicker, setShowCustomPicker] = useState<boolean>(false);
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+
+  const fetchDashboardData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      let url = `/api/analytics/dashboard?range=${range}`;
+      if (range === 'custom' && customStart) {
+        url += `&startDate=${encodeURIComponent(customStart)}`;
+        if (customEnd) url += `&endDate=${encodeURIComponent(customEnd)}`;
+      }
+
+      const res = await authenticatedFetch(url);
+      const json = await res.json();
+      if (json.success && json.data) {
+        setData(json.data);
+        setUpdatedAt(new Date());
+      }
+    } catch (err) {
+      console.error('Failed to load analytics dashboard data:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [range, customStart, customEnd]);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
+  const kpis = data?.kpis;
+  const charts = data?.charts;
 
   const kpiCards = [
     {
       title: 'Total Leads',
-      value: dash ?? data.totalLeads.toLocaleString(),
-      subtext: `${data.eligibleLeads.toLocaleString()} callable · ${Math.max(0, data.totalLeads - data.eligibleLeads)} DNC`,
+      value: isLoading ? '—' : (kpis?.totalLeads ?? 0).toLocaleString(),
+      subtext: `${kpis?.qualifiedLeadsTotal ?? 0} qualified total`,
       icon: Users,
       href: '/leads',
-      accent: 'text-on-surface',
+      accent: 'text-white',
     },
     {
-      title: 'Active Campaigns',
-      value: dash ?? data.activeCampaigns,
-      subtext: `${data.scheduledCampaigns} scheduled · ${data.campaigns.length} total`,
-      icon: Megaphone,
-      href: '/campaigns',
-      accent: 'text-primary',
-    },
-    {
-      title: 'Calls Completed',
-      value: dash ?? data.totalCalls.toLocaleString(),
-      subtext: `${data.answeredCalls} connected (${data.answerRate}%) · ${data.noAnswerCalls} no answer`,
+      title: 'Calls Made',
+      value: isLoading ? '—' : (kpis?.callsMade ?? 0).toLocaleString(),
+      subtext: `${range} period`,
       icon: PhoneCall,
       href: '/calls',
-      accent: 'text-on-surface',
+      accent: 'text-white',
+    },
+    {
+      title: 'Calls Connected',
+      value: isLoading ? '—' : (kpis?.connected ?? 0).toLocaleString(),
+      subtext: kpis?.callsMade ? `${Math.round(((kpis.connected || 0) / kpis.callsMade) * 100)}% pickup rate` : '0% pickup rate',
+      icon: PhoneCall,
+      href: '/calls?status=completed',
+      accent: 'text-[#4E8B72]',
     },
     {
       title: 'Qualified Leads',
-      value: dash ?? data.qualifiedLeads.toLocaleString(),
-      subtext: `${data.unqualifiedLeads} unqualified · Claude verified`,
+      value: isLoading ? '—' : (kpis?.qualified ?? 0).toLocaleString(),
+      subtext: 'Claude Intelligence verified',
       icon: BadgeCheck,
       href: '/leads?status=qualified',
-      accent: 'text-primary',
+      accent: 'text-[#5FA788]',
     },
     {
-      title: 'Pending Callbacks',
-      value: dash ?? data.callbacksCount,
-      subtext: 'Scheduled follow-up requests',
+      title: 'Callbacks',
+      value: isLoading ? '—' : (kpis?.callbacks ?? 0).toLocaleString(),
+      subtext: 'Scheduled prospect follow-ups',
       icon: CalendarClock,
       href: '/workstation?tab=callbacks',
-      accent: 'text-on-surface',
+      accent: 'text-[#D4A373]',
     },
     {
-      title: 'Email Delivery',
-      value: dash ?? data.emailsDelivered,
-      subtext: `Qualified emails sent · ${data.emailsFailedOrBounced} bounced`,
-      icon: Mail,
-      href: '/settings',
-      accent: 'text-primary',
+      title: 'Pending Analysis',
+      value: isLoading ? '—' : (kpis?.pendingAnalysis ?? 0).toLocaleString(),
+      subtext: 'Awaiting webhook / processing',
+      icon: Clock,
+      href: '/calls',
+      accent: 'text-zinc-300',
     },
+    {
+      title: 'Active Campaigns',
+      value: isLoading ? '—' : (kpis?.activeCampaigns ?? 0).toLocaleString(),
+      subtext: 'Autonomous calling active',
+      icon: Megaphone,
+      href: '/campaigns',
+      accent: 'text-[#4E8B72]',
+    },
+    {
+      title: 'Conversion Rate',
+      value: isLoading ? '—' : `${kpis?.conversionRate ?? 0}%`,
+      subtext: 'Qualified / Connected calls',
+      icon: Percent,
+      href: '/campaigns',
+      accent: 'text-[#5FA788]',
+    },
+  ];
+
+  const ranges: Array<{ id: 'today' | '7d' | '30d' | 'month' | 'custom'; label: string }> = [
+    { id: 'today', label: 'Today' },
+    { id: '7d', label: 'Last 7d' },
+    { id: '30d', label: 'Last 30d' },
+    { id: 'month', label: 'This Month' },
+    { id: 'custom', label: 'Custom' },
   ];
 
   return (
     <PageShell wide>
-      {/* Clean Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Header with Date Range Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
-          <h1 className="page-heading">Dashboard</h1>
-          <p className="page-description">
-            Real-time outbound calling, qualification, and campaign execution overview
-            {updatedAt ? ` · Updated ${updatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}.
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-bold tracking-tight text-white">Operations & Analytics Cockpit</h1>
+            <span className="flex items-center gap-1.5 rounded-full bg-[#13241D] px-2.5 py-0.5 text-[11px] font-semibold text-[#5FA788] border border-[#283B32]">
+              <Sparkles className="h-3 w-3" />
+              MineTech SaaS Core
+            </span>
+          </div>
+          <p className="mt-1 text-[12.5px] text-zinc-400">
+            Real-time Supabase-backed intelligence telemetry, circular distributions, and autonomous campaign execution
+            {updatedAt ? ` · Refreshed ${updatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Link href="/leads">
-            <Button variant="outline" size="sm">
-              Manage Leads
-            </Button>
-          </Link>
-          <Link href="/campaigns">
-            <Button size="sm">Campaigns</Button>
-          </Link>
+
+        {/* Date Filter & Refresh Strip */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-lg border border-border bg-[#0E1412] p-1">
+            {ranges.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => {
+                  setRange(r.id);
+                  if (r.id === 'custom') setShowCustomPicker(true);
+                  else setShowCustomPicker(false);
+                }}
+                className={`rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
+                  range === r.id
+                    ? 'bg-[#192E25] text-[#5FA788] shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => fetchDashboardData()}
+            disabled={isLoading}
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-[#0E1412] px-3 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-[#13241D] hover:text-white transition-colors disabled:opacity-50"
+            title="Refresh analytics data"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
-      {/* 6 Core Operational Metrics Grid */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      {/* Custom Date Range Sub-Picker */}
+      {showCustomPicker && (
+        <div className="flex items-center gap-3 rounded-lg border border-border bg-[#0E1412] p-3 text-[12px]">
+          <span className="font-medium text-zinc-400">Start Date:</span>
+          <input
+            type="date"
+            value={customStart}
+            onChange={(e) => setCustomStart(e.target.value)}
+            className="rounded border border-border bg-[#131916] px-2 py-1 text-white text-[12px] focus:border-[#4E8B72] focus:outline-hidden"
+          />
+          <span className="font-medium text-zinc-400">End Date:</span>
+          <input
+            type="date"
+            value={customEnd}
+            onChange={(e) => setCustomEnd(e.target.value)}
+            className="rounded border border-border bg-[#131916] px-2 py-1 text-white text-[12px] focus:border-[#4E8B72] focus:outline-hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fetchDashboardData()}
+            className="rounded bg-[#4E8B72] px-3 py-1 font-semibold text-white hover:bg-[#5FA788] transition-colors"
+          >
+            Apply
+          </button>
+        </div>
+      )}
+
+      {/* 8 Operational KPIs Grid */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
         {kpiCards.map((card) => {
-          const IconComponent = card.icon;
+          const IconComp = card.icon;
           return (
             <Link
               key={card.title}
               href={card.href}
-              className="group flex flex-col justify-between rounded-lg border border-border bg-surface p-3.5 transition-colors hover:border-border-strong"
+              className="group flex flex-col justify-between rounded-lg border border-border bg-[#121815] p-3 transition-all hover:border-[#283B32] hover:-translate-y-px"
             >
-              <div className="flex items-center justify-between text-on-surface-variant">
-                <span className="text-[12px] font-medium">{card.title}</span>
-                <IconComponent className="h-3.5 w-3.5 text-on-surface-muted transition-colors group-hover:text-primary" />
+              <div className="flex items-center justify-between text-zinc-400">
+                <span className="text-[11.5px] font-medium leading-none">{card.title}</span>
+                <IconComp className="h-3.5 w-3.5 text-zinc-500 transition-colors group-hover:text-[#4E8B72]" />
               </div>
-              <div className="mt-2">
-                <div className={`font-mono text-[22px] font-semibold leading-tight tabular-nums ${card.accent}`}>
+              <div className="mt-2.5">
+                <div className={`font-mono text-[20px] font-bold leading-tight tabular-nums ${card.accent}`}>
                   {card.value}
                 </div>
-                <p className="mt-1 truncate text-[11.5px] text-on-surface-variant">{card.subtext}</p>
+                <p className="mt-1 truncate text-[10.5px] text-zinc-500">{card.subtext}</p>
               </div>
             </Link>
           );
         })}
       </div>
 
-      {/* Main Operational Workspace: Campaign Progress & Recent Call Activity */}
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        {/* Campaign Progress Section (7 cols) */}
-        <section className="rounded-lg border border-border bg-surface p-4 xl:col-span-7">
+      {/* 4 Circular Visualizations Grid (Native SVG Donut Charts) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-4">
+        {/* Donut 1: Call Outcome Distribution */}
+        <div className="rounded-xl border border-border bg-[#121815] p-4 flex flex-col">
+          <div className="mb-3 border-b border-border pb-2">
+            <h3 className="text-[13px] font-semibold text-white">Call Outcome Distribution</h3>
+            <p className="text-[11px] text-zinc-400">Breakdown of calls by Claude qualification outcome</p>
+          </div>
+          <div className="flex-1 flex items-center justify-center py-2">
+            <DonutChart
+              data={charts?.callOutcomeDistribution || []}
+              size={155}
+              thickness={16}
+              centerLabel="Total Calls"
+              ariaLabel="Call outcome distribution"
+            />
+          </div>
+        </div>
+
+        {/* Donut 2: Lead Qualification Distribution */}
+        <div className="rounded-xl border border-border bg-[#121815] p-4 flex flex-col">
+          <div className="mb-3 border-b border-border pb-2">
+            <h3 className="text-[13px] font-semibold text-white">Lead Qualification Pipeline</h3>
+            <p className="text-[11px] text-zinc-400">CRM pipeline stages & lead distribution</p>
+          </div>
+          <div className="flex-1 flex items-center justify-center py-2">
+            <DonutChart
+              data={charts?.leadQualificationDistribution || []}
+              size={155}
+              thickness={16}
+              centerLabel="Total Leads"
+              ariaLabel="Lead qualification pipeline"
+            />
+          </div>
+        </div>
+
+        {/* Donut 3: Campaign Completion Rate */}
+        <div className="rounded-xl border border-border bg-[#121815] p-4 flex flex-col">
+          <div className="mb-3 border-b border-border pb-2">
+            <h3 className="text-[13px] font-semibold text-white">Campaign Completion Rate</h3>
+            <p className="text-[11px] text-zinc-400">Progress across active & scheduled campaigns</p>
+          </div>
+          <div className="flex-1 flex items-center justify-center py-2">
+            <DonutChart
+              data={charts?.campaignCompletionRate || []}
+              size={155}
+              thickness={16}
+              centerLabel="Total Leads"
+              ariaLabel="Campaign completion rate"
+            />
+          </div>
+        </div>
+
+        {/* Donut 4: Connected vs Unanswered Calls */}
+        <div className="rounded-xl border border-border bg-[#121815] p-4 flex flex-col">
+          <div className="mb-3 border-b border-border pb-2">
+            <h3 className="text-[13px] font-semibold text-white">Connected vs Unanswered</h3>
+            <p className="text-[11px] text-zinc-400">Telephony carrier connection & answer rates</p>
+          </div>
+          <div className="flex-1 flex items-center justify-center py-2">
+            <DonutChart
+              data={charts?.connectedVsUnanswered || []}
+              size={155}
+              thickness={16}
+              centerLabel="Total Attempts"
+              ariaLabel="Connected versus unanswered calls"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Campaign Progress & Quick Workstation Action Strip */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 items-start">
+        {/* Top Campaigns Table (8 cols) */}
+        <section className="rounded-xl border border-border bg-[#121815] p-4 xl:col-span-8">
           <div className="mb-3 flex items-center justify-between border-b border-border pb-2.5">
             <div>
-              <h2 className="text-[13.5px] font-semibold text-on-surface">Campaign Progress</h2>
-              <p className="text-[12px] text-on-surface-variant">
-                Active, scheduled, and recent outbound calling programs
+              <h2 className="text-[13.5px] font-semibold text-white">Campaign Execution Status</h2>
+              <p className="text-[11.5px] text-zinc-400">
+                Autonomous outbound calling throughput, completion, and qualification
               </p>
             </div>
             <Link
               href="/campaigns"
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4E8B72] hover:text-[#5FA788] transition-colors"
             >
-              <span>All Campaigns</span>
+              <span>View All</span>
               <ArrowUpRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
           {isLoading ? (
-            <div className="py-8 text-center text-[12.5px] text-on-surface-variant">
-              Loading campaigns...
-            </div>
-          ) : data.campaigns.length === 0 ? (
-            <div className="py-8 text-center text-[12.5px] text-on-surface-variant">
-              No campaigns created yet. Create a campaign to begin autonomous calling.
+            <div className="py-8 text-center text-[12.5px] text-zinc-500">Loading campaign metrics...</div>
+          ) : !data?.campaignsSummary || data.campaignsSummary.length === 0 ? (
+            <div className="py-8 text-center text-[12.5px] text-zinc-500">
+              No active campaigns found. Launch a campaign to see live metrics.
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="enterprise-table">
+              <table className="enterprise-table w-full text-left text-[12px]">
                 <thead>
-                  <tr>
-                    <th>Campaign</th>
-                    <th>Status</th>
-                    <th>Progress</th>
-                    <th>Connected</th>
-                    <th>Qualified</th>
+                  <tr className="border-b border-border text-zinc-400">
+                    <th className="py-2 font-medium">Campaign</th>
+                    <th className="py-2 font-medium">Status</th>
+                    <th className="py-2 font-medium">Progress</th>
+                    <th className="py-2 font-medium">Completed / Total</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {data.campaigns.slice(0, 6).map((camp) => {
-                    const connected = camp.detailedMetrics?.connected ?? camp.stats?.connectedPickups ?? 0;
-                    const qualified = camp.detailedMetrics?.qualified ?? camp.stats?.aiQualified ?? 0;
+                <tbody className="divide-y divide-border">
+                  {data.campaignsSummary.map((camp) => {
                     const isRunning = camp.status === 'running' || camp.status === 'live';
-                    const isScheduled = camp.status === 'scheduled';
-                    const isPaused = camp.status === 'paused';
-
                     return (
-                      <tr key={camp.id}>
-                        <td>
-                          <Link
-                            href="/campaigns"
-                            className="font-medium text-on-surface hover:text-primary"
-                          >
-                            {camp.name}
-                          </Link>
-                          <div className="text-[11px] text-on-surface-muted">
-                            {camp.completedLeads} / {camp.leadCount} leads processed
-                          </div>
-                        </td>
-                        <td>
-                          <Badge
-                            tone={
-                              isRunning
-                                ? 'success'
-                                : isScheduled
-                                  ? 'info'
-                                  : isPaused
-                                    ? 'warning'
-                                    : 'neutral'
-                            }
-                          >
+                      <tr key={camp.id} className="hover:bg-surface-secondary/40 transition-colors">
+                        <td className="py-2.5 font-medium text-white">{camp.name}</td>
+                        <td className="py-2.5">
+                          <Badge tone={isRunning ? 'success' : camp.status === 'scheduled' ? 'info' : 'neutral'}>
                             {camp.status}
                           </Badge>
                         </td>
-                        <td>
-                          <div className="flex w-28 items-center gap-2">
-                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-secondary">
+                        <td className="py-2.5">
+                          <div className="flex w-32 items-center gap-2">
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#192E25]">
                               <div
-                                className="h-full rounded-full bg-primary"
-                                style={{ width: `${Math.min(100, camp.progressPercent || 0)}%` }}
+                                className="h-full rounded-full bg-[#4E8B72]"
+                                style={{ width: `${Math.min(100, camp.progressPercent)}%` }}
                               />
                             </div>
-                            <span className="font-mono text-[11.5px] tabular-nums text-on-surface-variant">
-                              {camp.progressPercent || 0}%
+                            <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                              {camp.progressPercent}%
                             </span>
                           </div>
                         </td>
-                        <td className="font-mono text-[12.5px] tabular-nums text-on-surface">
-                          {connected}
-                        </td>
-                        <td className="font-mono text-[12.5px] font-semibold tabular-nums text-primary">
-                          {qualified}
+                        <td className="py-2.5 font-mono text-zinc-300 tabular-nums">
+                          {camp.completedLeads} / {camp.totalLeads}
                         </td>
                       </tr>
                     );
@@ -233,131 +415,55 @@ export default function DashboardPage() {
           )}
         </section>
 
-        {/* Recent Call Activity Section (5 cols) */}
-        <section className="rounded-lg border border-border bg-surface p-4 xl:col-span-5">
-          <div className="mb-3 flex items-center justify-between border-b border-border pb-2.5">
-            <div>
-              <h2 className="text-[13.5px] font-semibold text-on-surface">Recent Call Activity</h2>
-              <p className="text-[12px] text-on-surface-variant">
-                Latest Retell outbound calls and qualification outcomes
-              </p>
-            </div>
+        {/* Quick Operational Launch & Callbacks Panel (4 cols) */}
+        <section className="rounded-xl border border-border bg-[#121815] p-4 xl:col-span-4 flex flex-col gap-3">
+          <div className="border-b border-border pb-2.5">
+            <h2 className="text-[13.5px] font-semibold text-white">Operations Cockpit</h2>
+            <p className="text-[11.5px] text-zinc-400">Direct workstation access and queue actions</p>
+          </div>
+
+          <div className="flex flex-col gap-2">
             <Link
-              href="/calls"
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
+              href="/workstation"
+              className="flex items-center justify-between rounded-lg border border-border bg-[#0E1412] p-3 hover:border-[#4E8B72] transition-colors"
             >
-              <span>Call History</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              <div>
+                <div className="font-semibold text-white text-[13px]">Open RM Workstation</div>
+                <div className="text-[11px] text-zinc-400">Live AI dialer & telemetry cockpit</div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#4E8B72]" />
+            </Link>
+
+            <Link
+              href="/workstation?tab=callbacks"
+              className="flex items-center justify-between rounded-lg border border-border bg-[#0E1412] p-3 hover:border-[#4E8B72] transition-colors"
+            >
+              <div>
+                <div className="font-semibold text-white text-[13px]">Callbacks Queue</div>
+                <div className="text-[11px] text-zinc-400">
+                  {kpis?.callbacks ? `${kpis.callbacks} prospects waiting for follow-up` : 'No pending callbacks'}
+                </div>
+              </div>
+              <span className="rounded-full bg-[#192E25] px-2 py-0.5 font-mono text-[11px] text-[#5FA788]">
+                {kpis?.callbacks ?? 0}
+              </span>
+            </Link>
+
+            <Link
+              href="/leads?status=qualified"
+              className="flex items-center justify-between rounded-lg border border-border bg-[#0E1412] p-3 hover:border-[#4E8B72] transition-colors"
+            >
+              <div>
+                <div className="font-semibold text-white text-[13px]">Qualified Pipeline</div>
+                <div className="text-[11px] text-zinc-400">Commercial negotiation & tech evaluation</div>
+              </div>
+              <span className="rounded-full bg-[#192E25] px-2 py-0.5 font-mono text-[11px] text-[#5FA788]">
+                {kpis?.qualifiedLeadsTotal ?? 0}
+              </span>
             </Link>
           </div>
-
-          {isLoading ? (
-            <div className="py-8 text-center text-[12.5px] text-on-surface-variant">
-              Loading recent calls...
-            </div>
-          ) : data.recentCalls.length === 0 ? (
-            <div className="py-8 text-center text-[12.5px] text-on-surface-variant">
-              No outbound calls recorded yet.
-            </div>
-          ) : (
-            <div className="divide-y divide-border">
-              {data.recentCalls.slice(0, 6).map((call) => (
-                <div key={call.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-medium text-on-surface">
-                      {call.leadName}
-                    </div>
-                    <div className="truncate text-[11.5px] text-on-surface-variant">
-                      {call.company !== '—' ? `${call.company} · ` : ''}
-                      <span className="font-mono">{formatDuration(call.durationSeconds)}</span>
-                      {call.startedAt ? ` · ${new Date(call.startedAt).toLocaleDateString()}` : ''}
-                    </div>
-                  </div>
-                  <Badge tone={callOutcomeTone(call.outcome)}>
-                    {callOutcomeLabel(call.outcome)}
-                  </Badge>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
       </div>
-
-      {/* Recent Leads Table */}
-      <section className="rounded-lg border border-border bg-surface p-4">
-        <div className="mb-3 flex items-center justify-between border-b border-border pb-2.5">
-          <div>
-            <h2 className="text-[13.5px] font-semibold text-on-surface">Recent CRM Leads</h2>
-            <p className="text-[12px] text-on-surface-variant">
-              Latest contacts added or updated in your workspace
-            </p>
-          </div>
-          <Link
-            href="/leads"
-            className="inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
-          >
-            <span>View All Leads</span>
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-
-        {isLoading ? (
-          <div className="py-8 text-center text-[12.5px] text-on-surface-variant">
-            Loading leads...
-          </div>
-        ) : data.leads.length === 0 ? (
-          <div className="py-8 text-center text-[12.5px] text-on-surface-variant">
-            No leads in this workspace yet.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="enterprise-table">
-              <thead>
-                <tr>
-                  <th>Lead Name</th>
-                  <th>Company</th>
-                  <th>Contact</th>
-                  <th>Campaign</th>
-                  <th>Qualification</th>
-                  <th>Last Call</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.leads.slice(0, 6).map((lead) => {
-                  const row = lead as typeof lead & { full_name?: string; company_name?: string; phone_e164?: string };
-                  return (
-                    <tr key={lead.id}>
-                      <td>
-                        <Link
-                          href={`/leads?search=${encodeURIComponent(leadName(row))}`}
-                          className="font-medium text-on-surface hover:text-primary"
-                        >
-                          {leadName(row)}
-                        </Link>
-                      </td>
-                      <td className="text-on-surface-variant">{leadCompany(row)}</td>
-                      <td className="font-mono text-[12px] text-on-surface-variant">
-                        {lead.phone || row.phone_e164 || lead.email || '—'}
-                      </td>
-                      <td className="text-[12px] text-on-surface-variant">
-                        {lead.campaignName || '—'}
-                      </td>
-                      <td>
-                        <Badge tone={leadStatusTone(lead.status)}>
-                          {leadStatusLabel(lead.status)}
-                        </Badge>
-                      </td>
-                      <td className="text-[12px] text-on-surface-variant">
-                        {lead.lastOutcome || 'Not contacted'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
     </PageShell>
   );
 }

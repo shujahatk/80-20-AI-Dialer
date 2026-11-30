@@ -74,7 +74,7 @@ export function toDbLeadStatuses(filterStatus: string | null | undefined): LeadS
     case 'needs_review':
       return ['ENGAGED'];
     case 'qualified':
-      return ['TECHNICAL_EVALUATION'];
+      return ['TECHNICAL_EVALUATION', 'COMMERCIAL_DISCUSSION'];
     case 'meeting-booked':
     case 'converted':
     case 'commercial_discussion':

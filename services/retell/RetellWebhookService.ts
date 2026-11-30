@@ -746,13 +746,51 @@ export class RetellWebhookService {
           directPhoneNumber: claudeAnalysis.phoneNumber || analysis.directPhoneNumber,
           customData: analysis.qualificationData,
         },
+        structured_commercial_facts: claudeAnalysis.toStructuredCommercialFacts
+          ? claudeAnalysis.toStructuredCommercialFacts()
+          : null,
       } as unknown as Json,
     });
 
     // 8. Persist qualification results & extracted fields directly to lead record
     if (effectiveLeadId) {
+      // Invariant: Non-connected calls or inconclusive follow-ups MUST NEVER downgrade
+      // an already established qualification (TECHNICAL_EVALUATION or COMMERCIAL_DISCUSSION) or ENGAGED status.
+      const currentStatus = leadRow?.status;
+      const isCurrentlyQualified =
+        currentStatus === 'TECHNICAL_EVALUATION' || currentStatus === 'COMMERCIAL_DISCUSSION';
+      const isCurrentlyEngaged = currentStatus === 'ENGAGED';
+
+      let targetStatus: LeadStatusDb = qualificationEval.recommendedDbStatus;
+
+      if (isCurrentlyQualified) {
+        if (qualificationEval.outcome === 'DO_NOT_CALL') {
+          targetStatus = 'dnc';
+        } else if (
+          targetStatus === 'COMMERCIAL_DISCUSSION' ||
+          claudeAnalysis.recommendedPipelineStage === 'COMMERCIAL_DISCUSSION'
+        ) {
+          targetStatus = 'COMMERCIAL_DISCUSSION';
+        } else {
+          // Preserve established qualification! Never downgrade to CONTACTED, NEW, or ENGAGED.
+          targetStatus = currentStatus as LeadStatusDb;
+        }
+      } else if (isCurrentlyEngaged) {
+        if (qualificationEval.outcome === 'DO_NOT_CALL') {
+          targetStatus = 'dnc';
+        } else if (
+          targetStatus === 'TECHNICAL_EVALUATION' ||
+          targetStatus === 'COMMERCIAL_DISCUSSION'
+        ) {
+          // Upgrade allowed
+        } else {
+          // Preserve ENGAGED! Never downgrade to CONTACTED or NEW.
+          targetStatus = 'ENGAGED';
+        }
+      }
+
       const leadUpdate: Record<string, any> = {
-        status: qualificationEval.recommendedDbStatus,
+        status: targetStatus,
         notes: `[Call ${qualificationEval.outcome}] ${finalSummary}`,
       };
 

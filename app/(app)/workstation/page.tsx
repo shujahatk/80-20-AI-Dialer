@@ -400,6 +400,7 @@ function WorkstationCockpit() {
 
           <CallControlsBar
             embedded
+            callId={activeCall?.callId}
             isAutonomousCampaign={activeCampaign?.status === 'running'}
             onStartCall={async () => {
               if (!currentLead.id || currentLead.status === 'dnc') return;
@@ -428,8 +429,15 @@ function WorkstationCockpit() {
             isMuted={isMuted}
             onPauseAiToggle={togglePauseAi}
             onSendDtmf={sendDtmf}
-            onOutcomeSelect={(outcome) => {
+            onOutcomeOverride={async (outcome, reason) => {
               submitDisposition(outcome);
+              if (activeCall?.callId) {
+                await fetch(`/api/calls/${activeCall.callId}/override-outcome`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ disposition: outcome, reason }),
+                });
+              }
               if (callState === 'completed' || callState === 'idle') {
                 setCurrentLeadIndex((prev) => Math.min(prev + 1, Math.max(0, leads.length - 1)));
               }

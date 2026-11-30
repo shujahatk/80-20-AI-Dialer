@@ -66,6 +66,27 @@ export async function POST(
       return NextResponse.json({ success: true, data: result });
     }
 
+    if (action === 'analyze') {
+      const analyzeUrl = new URL(`/api/calls/${id}/analyze`, request.url);
+      const subReq = new NextRequest(analyzeUrl, {
+        method: 'POST',
+        headers: request.headers,
+      });
+      const { POST: analyzePost } = await import('./analyze/route');
+      return analyzePost(subReq, { params });
+    }
+
+    if (action === 'override_outcome') {
+      const overrideUrl = new URL(`/api/calls/${id}/override-outcome`, request.url);
+      const subReq = new NextRequest(overrideUrl, {
+        method: 'POST',
+        headers: request.headers,
+        body: JSON.stringify(body),
+      });
+      const { POST: overridePost } = await import('./override-outcome/route');
+      return overridePost(subReq, { params });
+    }
+
     return NextResponse.json(
       { success: false, error: { message: `Unknown action '${action}'` } },
       { status: 400 }

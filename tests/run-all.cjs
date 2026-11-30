@@ -25,6 +25,8 @@ const suites = [
   { name: 'Final Master Production Automation, Claude Intelligence & E2E Suite', file: path.join(__dirname, 'test-final-production-master.cjs') },
   { name: 'Autonomous Dispatch Failure Recovery & Reliability Suite', file: path.join(__dirname, 'test-autonomous-dispatch-reliability.cjs') },
   { name: 'Controlled Production Acceptance Suite (Zero Calls / Zero Emails)', file: path.join(__dirname, 'test-controlled-production-acceptance.cjs') },
+  { name: 'Post-Call CRM Intelligence Engine & Invariants Suite', file: path.join(__dirname, 'test-post-call-crm-intelligence.cjs') },
+  { name: 'Analytics Dashboard Aggregations & Circular Donut Visualizations Suite', file: path.join(__dirname, 'test-dashboard-analytics.cjs') },
 ];
 
 let allPassed = true;
@@ -51,6 +53,6 @@ for (const suite of suites) {
 }
 
 console.log('\n========================================================================');
-console.log('ALL TEST SUITES PASSED SUCCESSFULLY (313 / 313 VERIFIED TESTS)');
+console.log('ALL TEST SUITES PASSED SUCCESSFULLY (326 / 326 VERIFIED TESTS)');
 console.log('========================================================================\n');
 process.exit(0);

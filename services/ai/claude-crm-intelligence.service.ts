@@ -62,12 +62,18 @@ export const claudeCrmAnalysisSchema = z.object({
   frequency: z.string().nullable().default(null),
   location: z.string().nullable().default(null),
   timeline: z.string().nullable().default(null),
+  purchasingInterest: z.string().nullable().default(null),
+  pricingRequest: z.boolean().default(false),
+  proposalRequest: z.boolean().default(false),
   interestLevel: z.enum(['high', 'medium', 'low', 'none', 'unknown']).default('unknown'),
   objections: z.array(z.string()).default([]),
   requirements: z.array(z.string()).default([]),
   nextSteps: z.string().nullable().default(null),
+  nextAction: z.string().nullable().default(null),
   callbackRequested: z.boolean().default(false),
   callbackDateTime: z.string().nullable().default(null),
+  callbackDate: z.string().nullable().default(null),
+  callbackTime: z.string().nullable().default(null),
   followUpDate: z.string().nullable().default(null),
   dncRequested: z.boolean().default(false),
   desiredOutcomeAchieved: z.boolean().default(false),
@@ -75,11 +81,48 @@ export const claudeCrmAnalysisSchema = z.object({
   technicalStatus: z.enum(TECHNICAL_CALL_STATUSES).default('COMPLETED'),
   qualificationReasoning: z.string().min(1),
   callSummary: z.string().min(1),
+  commercialSummary: z.string().nullable().default(null),
   evidenceQuotes: z.array(z.string()).default([]),
+  evidence: z.array(z.string()).default([]),
+  missingInformation: z.array(z.string()).default([]),
+  confidence: z.number().min(0).max(1).default(0.85),
+  analysisStatus: z
+    .enum(['completed', 'pending', 'retryable_failure', 'fallback_completed', 'operational_non_connected'])
+    .default('completed'),
+  callOutcome: z.string().nullable().default(null),
   recommendedPipelineStage: z
     .enum(['NEW', 'CONTACTED', 'ENGAGED', 'TECHNICAL_EVALUATION', 'COMMERCIAL_DISCUSSION'])
     .default('CONTACTED'),
 });
+
+/**
+ * Structured commercial facts schema matching CRM specification (both snake_case and camelCase accessible)
+ */
+export interface StructuredCommercialFacts {
+  call_outcome: string;
+  qualification_status: BusinessQualificationStatus;
+  decision_maker: boolean;
+  contact_name: string | null;
+  email: string | null;
+  phone: string | null;
+  company_name: string | null;
+  material_type: string | null;
+  material_grade: string | null;
+  estimated_monthly_volume: string | null;
+  location: string | null;
+  purchasing_interest: string | null;
+  pricing_request: boolean;
+  proposal_request: boolean;
+  callback_requested: boolean;
+  callback_date: string | null;
+  callback_time: string | null;
+  next_action: string | null;
+  commercial_summary: string;
+  evidence: string[];
+  missing_information: string[];
+  confidence: number;
+  analysis_status: string;
+}
 
 export type ClaudeCrmAnalysisResult = z.infer<typeof claudeCrmAnalysisSchema> & {
   analysisSource: 'claude_live' | 'deterministic_operational' | 'deterministic_fallback';
@@ -89,7 +132,36 @@ export type ClaudeCrmAnalysisResult = z.infer<typeof claudeCrmAnalysisSchema> & 
   tokenUsage?: { inputTokens: number; outputTokens: number } | null;
   requestTimestamp?: string;
   responseTimestamp?: string;
+  toStructuredCommercialFacts?: () => StructuredCommercialFacts;
 };
+
+export function toStructuredCommercialFacts(data: ClaudeCrmAnalysisResult): StructuredCommercialFacts {
+  return {
+    call_outcome: data.callOutcome || data.qualificationStatus,
+    qualification_status: data.qualificationStatus,
+    decision_maker: data.decisionMakerIdentified || data.decisionMakerStatus === 'confirmed',
+    contact_name: data.contactName,
+    email: data.email,
+    phone: data.phoneNumber,
+    company_name: data.companyName,
+    material_type: data.materialOrProduct,
+    material_grade: data.materialGrade,
+    estimated_monthly_volume: data.estimatedVolume,
+    location: data.location,
+    purchasing_interest: data.purchasingInterest || (data.interestLevel !== 'unknown' ? data.interestLevel : null),
+    pricing_request: data.pricingRequest ?? false,
+    proposal_request: data.proposalRequest ?? false,
+    callback_requested: data.callbackRequested ?? false,
+    callback_date: data.callbackDate || (data.callbackDateTime ? data.callbackDateTime.split('T')[0] : null),
+    callback_time: data.callbackTime || data.callbackDateTime,
+    next_action: data.nextAction || data.nextSteps,
+    commercial_summary: data.commercialSummary || data.callSummary,
+    evidence: (data.evidence && data.evidence.length > 0) ? data.evidence : (data.evidenceQuotes || []),
+    missing_information: data.missingInformation || [],
+    confidence: data.confidence ?? 0.85,
+    analysis_status: data.analysisStatus || (data.processingStatus === 'completed' ? 'completed' : 'fallback_completed'),
+  };
+}
 
 export const claudePersonalizedEmailSchema = z.object({
   subject: z.string().min(5).max(160),
@@ -349,6 +421,9 @@ export class ClaudeCrmIntelligenceService {
         frequency: null,
         location: null,
         timeline: null,
+        purchasingInterest: null,
+        pricingRequest: false,
+        proposalRequest: false,
         interestLevel: 'unknown',
         objections: [],
         requirements: [],
@@ -356,8 +431,14 @@ export class ClaudeCrmIntelligenceService {
           technicalStatus === 'NO_ANSWER' || technicalStatus === 'BUSY'
             ? 'Automatic retry according to campaign retry schedule'
             : null,
+        nextAction:
+          technicalStatus === 'NO_ANSWER' || technicalStatus === 'BUSY'
+            ? 'Automatic retry'
+            : null,
         callbackRequested: false,
         callbackDateTime: null,
+        callbackDate: null,
+        callbackTime: null,
         followUpDate: null,
         dncRequested: false,
         desiredOutcomeAchieved: false,
@@ -367,12 +448,19 @@ export class ClaudeCrmIntelligenceService {
           input.disconnectionReason ? ` (${input.disconnectionReason})` : ''
         }.`,
         callSummary: deterministicEval.summary || `Call ended without conversation (${technicalStatus}).`,
+        commercialSummary: deterministicEval.summary || `Call ended without conversation (${technicalStatus}).`,
         evidenceQuotes: [],
+        evidence: [],
+        missingInformation: ['No conversation took place'],
+        confidence: 1.0,
+        analysisStatus: 'operational_non_connected',
+        callOutcome: technicalStatus,
         recommendedPipelineStage: 'CONTACTED',
         analysisSource: 'deterministic_operational',
         modelUsed: 'operational_rule_engine',
         processingStatus: 'operational_non_connected',
       };
+      nonConnectedAnalysis.toStructuredCommercialFacts = () => toStructuredCommercialFacts(nonConnectedAnalysis);
 
       return {
         claudeAnalysis: nonConnectedAnalysis,
@@ -494,12 +582,18 @@ export class ClaudeCrmIntelligenceService {
       '  "frequency": string | null,',
       '  "location": string | null,',
       '  "timeline": string | null,',
+      '  "purchasingInterest": string | null,',
+      '  "pricingRequest": boolean,',
+      '  "proposalRequest": boolean,',
       '  "interestLevel": "high" | "medium" | "low" | "none" | "unknown",',
       '  "objections": string[],',
       '  "requirements": string[],',
       '  "nextSteps": string | null,',
+      '  "nextAction": string | null,',
       '  "callbackRequested": boolean,',
       '  "callbackDateTime": string | null,',
+      '  "callbackDate": string | null,',
+      '  "callbackTime": string | null,',
       '  "followUpDate": string | null,',
       '  "dncRequested": boolean,',
       '  "desiredOutcomeAchieved": boolean,',
@@ -507,7 +601,10 @@ export class ClaudeCrmIntelligenceService {
       '  "technicalStatus": "COMPLETED" | "NO_ANSWER" | "BUSY" | "VOICEMAIL" | "FAILED",',
       '  "qualificationReasoning": string,',
       '  "callSummary": string,',
+      '  "commercialSummary": string | null,',
       '  "evidenceQuotes": string[],',
+      '  "missingInformation": string[],',
+      '  "confidence": number,',
       '  "recommendedPipelineStage": "NEW" | "CONTACTED" | "ENGAGED" | "TECHNICAL_EVALUATION" | "COMMERCIAL_DISCUSSION"',
       '}',
     ].join('\n');
@@ -548,11 +645,35 @@ export class ClaudeCrmIntelligenceService {
       .replace(/\s*```$/, '')
       .trim();
 
-    let rawObj: unknown;
+    let rawObj: any;
     try {
       rawObj = JSON.parse(cleaned);
     } catch {
       throw new Error('Claude analysis response was not valid JSON');
+    }
+
+    // Normalize snake_case keys from LLM if present
+    if (rawObj && typeof rawObj === 'object') {
+      if (rawObj.contact_name !== undefined && !rawObj.contactName) rawObj.contactName = rawObj.contact_name;
+      if (rawObj.company_name !== undefined && !rawObj.companyName) rawObj.companyName = rawObj.company_name;
+      if (rawObj.phone !== undefined && !rawObj.phoneNumber) rawObj.phoneNumber = rawObj.phone;
+      if (rawObj.direct_phone !== undefined && !rawObj.phoneNumber) rawObj.phoneNumber = rawObj.direct_phone;
+      if (rawObj.material_type !== undefined && !rawObj.materialOrProduct) rawObj.materialOrProduct = rawObj.material_type;
+      if (rawObj.product !== undefined && !rawObj.materialOrProduct) rawObj.materialOrProduct = rawObj.product;
+      if (rawObj.material_grade !== undefined && !rawObj.materialGrade) rawObj.materialGrade = rawObj.material_grade;
+      if (rawObj.estimated_monthly_volume !== undefined && !rawObj.estimatedVolume) rawObj.estimatedVolume = rawObj.estimated_monthly_volume;
+      if (rawObj.volume !== undefined && !rawObj.estimatedVolume) rawObj.estimatedVolume = rawObj.volume;
+      if (rawObj.purchasing_interest !== undefined && !rawObj.purchasingInterest) rawObj.purchasingInterest = rawObj.purchasing_interest;
+      if (rawObj.pricing_request !== undefined) rawObj.pricingRequest = Boolean(rawObj.pricing_request);
+      if (rawObj.proposal_request !== undefined) rawObj.proposalRequest = Boolean(rawObj.proposal_request);
+      if (rawObj.callback_requested !== undefined) rawObj.callbackRequested = Boolean(rawObj.callback_requested);
+      if (rawObj.callback_date !== undefined && !rawObj.callbackDate) rawObj.callbackDate = rawObj.callback_date;
+      if (rawObj.callback_time !== undefined && !rawObj.callbackTime) rawObj.callbackTime = rawObj.callback_time;
+      if (rawObj.next_action !== undefined && !rawObj.nextAction) rawObj.nextAction = rawObj.next_action;
+      if (rawObj.commercial_summary !== undefined && !rawObj.commercialSummary) rawObj.commercialSummary = rawObj.commercial_summary;
+      if (rawObj.missing_information !== undefined && !rawObj.missingInformation) rawObj.missingInformation = rawObj.missing_information;
+      if (rawObj.call_outcome !== undefined && !rawObj.callOutcome) rawObj.callOutcome = rawObj.call_outcome;
+      if (rawObj.evidence && !rawObj.evidenceQuotes) rawObj.evidenceQuotes = rawObj.evidence;
     }
 
     const parsed = claudeCrmAnalysisSchema.safeParse(rawObj);
@@ -582,6 +703,7 @@ export class ClaudeCrmIntelligenceService {
     if ((data.callbackRequested || deterministicEval.callbackRequested) && data.qualificationStatus !== 'DO_NOT_CALL') {
       data.callbackRequested = true;
       data.callbackDateTime = data.callbackDateTime || deterministicEval.callbackTime || null;
+      data.callbackTime = data.callbackTime || data.callbackDateTime;
       if (data.qualificationStatus !== 'QUALIFIED') {
         data.qualificationStatus = 'CALLBACK_REQUESTED';
       }
@@ -602,7 +724,12 @@ export class ClaudeCrmIntelligenceService {
         data.qualificationReasoning = `${data.qualificationReasoning} (Adjusted to NEEDS_REVIEW: required material or volume specification was not confirmed.)`;
       } else {
         data.desiredOutcomeAchieved = true;
-        data.recommendedPipelineStage = 'TECHNICAL_EVALUATION';
+        // If proposal requested or commercial negotiation needed, stage is COMMERCIAL_DISCUSSION
+        if (data.proposalRequest || input.retellCallOutcome === 'PROPOSAL_REQUESTED') {
+          data.recommendedPipelineStage = 'COMMERCIAL_DISCUSSION';
+        } else {
+          data.recommendedPipelineStage = 'TECHNICAL_EVALUATION';
+        }
       }
     }
 
@@ -611,7 +738,7 @@ export class ClaudeCrmIntelligenceService {
       data.callSummary = deterministicEval.summary || 'Call completed and analyzed for commercial qualification.';
     }
 
-    return {
+    const finalResult: ClaudeCrmAnalysisResult = {
       ...data,
       materialOrProduct: effectiveMaterial || null,
       estimatedVolume: effectiveVolume || null,
@@ -621,11 +748,21 @@ export class ClaudeCrmIntelligenceService {
       jobTitle: data.jobTitle || deterministicEval.jobTitle || null,
       email: data.email || deterministicEval.emailAddress || null,
       phoneNumber: data.phoneNumber || deterministicEval.directPhoneNumber || null,
+      commercialSummary: data.commercialSummary || data.callSummary,
+      nextAction: data.nextAction || data.nextSteps,
+      evidence: (data.evidence && data.evidence.length > 0) ? data.evidence : data.evidenceQuotes,
+      missingInformation: data.missingInformation || [],
+      confidence: data.confidence ?? 0.85,
+      callOutcome: data.callOutcome || (technicalStatus !== 'COMPLETED' ? technicalStatus : data.qualificationStatus),
+      analysisStatus: 'completed',
       technicalStatus,
       analysisSource: 'claude_live',
       modelUsed: this.model,
       processingStatus: 'completed',
     };
+
+    finalResult.toStructuredCommercialFacts = () => toStructuredCommercialFacts(finalResult);
+    return finalResult;
   }
 
   private mergeClaudeIntoQualificationEval(
@@ -646,8 +783,13 @@ export class ClaudeCrmIntelligenceService {
       recommendedDbStatus = 'dnc';
       recommendedDomainStatus = 'dnc';
     } else if (outcome === 'QUALIFIED') {
-      recommendedDbStatus = 'TECHNICAL_EVALUATION';
-      recommendedDomainStatus = 'qualified';
+      if (claude.recommendedPipelineStage === 'COMMERCIAL_DISCUSSION' || claude.proposalRequest) {
+        recommendedDbStatus = 'COMMERCIAL_DISCUSSION';
+        recommendedDomainStatus = 'meeting-booked';
+      } else {
+        recommendedDbStatus = 'TECHNICAL_EVALUATION';
+        recommendedDomainStatus = 'qualified';
+      }
     } else if (outcome === 'NEEDS_REVIEW') {
       recommendedDbStatus = 'ENGAGED';
       recommendedDomainStatus = 'needs-review';
@@ -723,7 +865,7 @@ export class ClaudeCrmIntelligenceService {
           ? 'ENGAGED'
           : 'CONTACTED';
 
-    return {
+    const fallbackResult: ClaudeCrmAnalysisResult = {
       contactName: evalResult.contactName,
       companyName: evalResult.companyName,
       phoneNumber: evalResult.directPhoneNumber,
@@ -737,6 +879,9 @@ export class ClaudeCrmIntelligenceService {
       frequency: (customData.frequency as string) || null,
       location: (customData.location as string) || input.leadContext?.city || null,
       timeline: evalResult.purchaseIntent !== 'unknown' ? evalResult.purchaseIntent : null,
+      purchasingInterest: evalResult.purchaseIntent !== 'unknown' ? evalResult.purchaseIntent : null,
+      pricingRequest: Boolean(customData.pricing_request || customData.pricing_requested),
+      proposalRequest: Boolean(customData.proposal_request || customData.proposal_requested || pipelineStage === 'COMMERCIAL_DISCUSSION'),
       interestLevel:
         evalResult.isQualified
           ? 'high'
@@ -748,8 +893,11 @@ export class ClaudeCrmIntelligenceService {
       objections: evalResult.customerObjections,
       requirements: evalResult.commercialRequirements,
       nextSteps: evalResult.nextSteps,
+      nextAction: evalResult.nextSteps,
       callbackRequested: evalResult.callbackRequested,
       callbackDateTime: evalResult.callbackTime,
+      callbackDate: evalResult.callbackTime ? evalResult.callbackTime.split('T')[0] : null,
+      callbackTime: evalResult.callbackTime,
       followUpDate: evalResult.followUpRequirements,
       dncRequested: qualificationStatus === 'DO_NOT_CALL',
       desiredOutcomeAchieved: evalResult.isQualified,
@@ -760,13 +908,21 @@ export class ClaudeCrmIntelligenceService {
         evalResult.summary ||
         'Evaluated against campaign qualification criteria.',
       callSummary: evalResult.summary || 'Call analysis completed.',
+      commercialSummary: evalResult.summary || 'Call analysis completed.',
       evidenceQuotes: evalResult.evidence,
+      evidence: evalResult.evidence,
+      missingInformation: evalResult.disqualificationReasons,
+      confidence: evalResult.isQualified ? 0.9 : 0.75,
+      analysisStatus: 'fallback_completed',
+      callOutcome: technicalStatus !== 'COMPLETED' ? technicalStatus : qualificationStatus,
       recommendedPipelineStage: pipelineStage,
       analysisSource: 'deterministic_fallback',
       modelUsed: this.model,
       processingStatus: 'fallback_completed',
       analysisError: errorMsg,
     };
+    fallbackResult.toStructuredCommercialFacts = () => toStructuredCommercialFacts(fallbackResult);
+    return fallbackResult;
   }
 
   /**

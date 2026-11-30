@@ -412,7 +412,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span
                     className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-sidebar ${currentUser.status === 'in-call'
                       ? 'bg-amber-400'
-                      : 'bg-[#7EAEA0]'
+                      : 'bg-[#4E8B72]'
                       }`}
                   />
                 </div>

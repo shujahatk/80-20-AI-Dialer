@@ -115,7 +115,7 @@ it('maps domain filter strings back to database enum queries accurately', () => 
   assert.deepStrictEqual(toDbLeadStatuses('new'), ['NEW']);
   assert.deepStrictEqual(toDbLeadStatuses('contacted'), ['CONTACTED']);
   assert.deepStrictEqual(toDbLeadStatuses('needs-review'), ['ENGAGED']);
-  assert.deepStrictEqual(toDbLeadStatuses('qualified'), ['TECHNICAL_EVALUATION']);
+  assert.deepStrictEqual(toDbLeadStatuses('qualified'), ['TECHNICAL_EVALUATION', 'COMMERCIAL_DISCUSSION']);
   assert.deepStrictEqual(toDbLeadStatuses('meeting-booked'), ['COMMERCIAL_DISCUSSION']);
   assert.deepStrictEqual(toDbLeadStatuses('all'), []);
   assert.deepStrictEqual(toDbLeadStatuses(undefined), []);

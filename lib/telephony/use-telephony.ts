@@ -31,6 +31,7 @@ export function useTelephony() {
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
+      clearTimeout(pollRef.current);
       clearInterval(pollRef.current);
       pollRef.current = null;
     }
@@ -171,66 +172,96 @@ export function useTelephony() {
       stopTimer();
       stopPolling();
 
-      // Poll server for authoritative telephony lifecycle transitions
+      // Poll server for authoritative telephony lifecycle transitions with adaptive backoff
       const targetCallId = call.id;
       let hasStartedConnectedTimer = false;
+      const pollStartTime = Date.now();
+      const MAX_POLL_DURATION_MS = 15 * 60 * 1000; // 15-minute max guard
 
-      pollRef.current = setInterval(async () => {
-        try {
-          const checkRes = await authenticatedFetch(`/api/calls/${targetCallId}`);
-          if (!checkRes.ok) return;
-          const checkJson = await checkRes.json();
-          if (!checkJson.success || !checkJson.data) return;
+      let pollInterval = 2000;
+      let isPollActive = true;
 
-          const serverCall = checkJson.data;
-          const rawStatus = String(serverCall.status || '').toLowerCase();
+      const scheduleNextPoll = () => {
+        if (!isPollActive) return;
+        if (Date.now() - pollStartTime > MAX_POLL_DURATION_MS) {
+          stopPolling();
+          return;
+        }
 
-          // 1. Ringing
-          if (rawStatus === 'ringing') {
-            setCallState('ringing');
-            return;
-          }
+        // Adaptive polling: 2000ms initially, 3500ms after 15s to minimize unnecessary requests
+        pollInterval = Date.now() - pollStartTime > 15000 ? 3500 : 2000;
 
-          // 2. Connected / In-Progress
-          if (rawStatus === 'in_progress' || rawStatus === 'connected' || serverCall.connected_at) {
-            setCallState('connected');
+        pollRef.current = setTimeout(async () => {
+          try {
+            const checkRes = await authenticatedFetch(`/api/calls/${targetCallId}`);
+            if (!checkRes.ok) {
+              scheduleNextPoll();
+              return;
+            }
+            const checkJson = await checkRes.json();
+            if (!checkJson.success || !checkJson.data) {
+              scheduleNextPoll();
+              return;
+            }
 
-            if (!hasStartedConnectedTimer) {
-              hasStartedConnectedTimer = true;
+            const serverCall = checkJson.data;
+            const rawStatus = String(serverCall.status || '').toLowerCase();
+
+            // 1. Ringing
+            if (rawStatus === 'ringing') {
+              setCallState('ringing');
+              scheduleNextPoll();
+              return;
+            }
+
+            // 2. Connected / In-Progress
+            if (rawStatus === 'in_progress' || rawStatus === 'connected' || serverCall.connected_at) {
+              setCallState('connected');
+
+              if (!hasStartedConnectedTimer) {
+                hasStartedConnectedTimer = true;
+                stopTimer();
+
+                const connectTimeMs = serverCall.connected_at
+                  ? Date.parse(serverCall.connected_at)
+                  : (serverCall.started_at ? Date.parse(serverCall.started_at) : Date.now());
+
+                const initialElapsed = Math.max(0, Math.floor((Date.now() - connectTimeMs) / 1000));
+                setDurationSeconds(initialElapsed);
+
+                timerRef.current = setInterval(() => {
+                  setDurationSeconds((prev) => prev + 1);
+                }, 1000);
+              }
+              scheduleNextPoll();
+              return;
+            }
+
+            // 3. Terminal states
+            const terminalStates: CallState[] = ['completed', 'no_answer', 'busy', 'failed', 'cancelled'];
+            if (terminalStates.includes(rawStatus as CallState)) {
+              isPollActive = false;
+              stopPolling();
               stopTimer();
 
-              const connectTimeMs = serverCall.connected_at
-                ? Date.parse(serverCall.connected_at)
-                : (serverCall.started_at ? Date.parse(serverCall.started_at) : Date.now());
+              setCallState(rawStatus as CallState);
+              const isNonConnected = ['no_answer', 'busy', 'failed', 'cancelled'].includes(rawStatus);
+              setDurationSeconds(isNonConnected ? 0 : Number(serverCall.duration_seconds || 0));
 
-              const initialElapsed = Math.max(0, Math.floor((Date.now() - connectTimeMs) / 1000));
-              setDurationSeconds(initialElapsed);
-
-              timerRef.current = setInterval(() => {
-                setDurationSeconds((prev) => prev + 1);
-              }, 1000);
+              if (serverCall.failure_reason || serverCall.disconnection_reason) {
+                setErrorMessage(serverCall.failure_reason || serverCall.disconnection_reason);
+              }
+              return;
             }
-            return;
+
+            scheduleNextPoll();
+          } catch {
+            scheduleNextPoll();
           }
+        }, pollInterval);
+      };
 
-          // 3. Terminal states
-          const terminalStates: CallState[] = ['completed', 'no_answer', 'busy', 'failed', 'cancelled'];
-          if (terminalStates.includes(rawStatus as CallState)) {
-            stopPolling();
-            stopTimer();
-
-            setCallState(rawStatus as CallState);
-            const isNonConnected = ['no_answer', 'busy', 'failed', 'cancelled'].includes(rawStatus);
-            setDurationSeconds(isNonConnected ? 0 : Number(serverCall.duration_seconds || 0));
-
-            if (serverCall.failure_reason || serverCall.disconnection_reason) {
-              setErrorMessage(serverCall.failure_reason || serverCall.disconnection_reason);
-            }
-          }
-        } catch {
-          // Ignore transient polling network errors
-        }
-      }, 1500);
+      scheduleNextPoll();
     } catch (err: unknown) {
       if (activeCall?.callId && ['dialing', 'ringing', 'connected'].includes(callState)) {
         console.warn('[useTelephony] Ignored error for duplicate attempt while active call exists:', err);
