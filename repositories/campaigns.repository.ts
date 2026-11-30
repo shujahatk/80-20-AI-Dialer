@@ -882,9 +882,9 @@ export class CampaignsRepository {
         continue;
       }
 
-      // Claim enrollment row
+      // Claim enrollment row atomically (concurrency-safe: cannot claim if already calling)
       try {
-        await this.supabase
+        const { data: claimed } = await this.supabase
           .from('campaign_enrollments')
           .update({
             state: 'calling',
@@ -892,8 +892,16 @@ export class CampaignsRepository {
             claimed_at: nowIso,
             updated_at: nowIso,
           } as any)
-          .eq('id', rawEnrollment.id);
-      } catch {}
+          .eq('id', rawEnrollment.id)
+          .neq('state', 'calling')
+          .select('id');
+
+        if (!claimed || (Array.isArray(claimed) && claimed.length === 0)) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
 
       const [firstName = '', ...rest] = (lead.name ?? '').split(' ');
       const lastName = rest.join(' ');

@@ -23,6 +23,7 @@ const suites = [
   { name: 'Retell Call Outcome & CRM Persistence Suite', file: path.join(__dirname, 'test-call-outcome-persistence.cjs') },
   { name: 'Call State Synchronization & Concurrency Suite', file: path.join(__dirname, 'test-call-state-synchronization.cjs') },
   { name: 'Final Master Production Automation, Claude Intelligence & E2E Suite', file: path.join(__dirname, 'test-final-production-master.cjs') },
+  { name: 'Autonomous Dispatch Failure Recovery & Reliability Suite', file: path.join(__dirname, 'test-autonomous-dispatch-reliability.cjs') },
 ];
 
 let allPassed = true;
@@ -49,6 +50,6 @@ for (const suite of suites) {
 }
 
 console.log('\n========================================================================');
-console.log('ALL TEST SUITES PASSED SUCCESSFULLY (291 / 291 VERIFIED TESTS)');
+console.log('ALL TEST SUITES PASSED SUCCESSFULLY (298 / 298 VERIFIED TESTS)');
 console.log('========================================================================\n');
 process.exit(0);

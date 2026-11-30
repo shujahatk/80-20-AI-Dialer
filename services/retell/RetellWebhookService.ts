@@ -355,6 +355,20 @@ export class RetellWebhookService {
                   outcome: finalDisposition,
                 });
               }
+
+              // Autonomous chained dispatch on call_ended: if campaign is running, advance queue to next waiting lead
+              try {
+                const campaignRow = await this.campaignsRepo.getById(effectiveCampaignIdForEnded, organizationId);
+                if (campaignRow?.status === 'running') {
+                  await this.campaignsService.dispatchCampaignLead(
+                    effectiveCampaignIdForEnded,
+                    `webhook_chain_${callId}`,
+                    organizationId
+                  );
+                }
+              } catch (chainErr) {
+                console.warn('[RetellWebhookService] Chained dispatch on call_ended notice:', chainErr);
+              }
             }
           }
           break;
