@@ -840,7 +840,8 @@ export class RetellWebhookService {
 
         // 9b. Autonomous event-driven chained dispatch: if campaign is running, immediately advance queue to next waiting lead
         try {
-          if (campaignRow?.status === 'running') {
+          const freshCamp = campaignRow || (await this.campaignsRepo.getById(effectiveCampaignId, organizationId));
+          if (freshCamp?.status === 'running') {
             await this.campaignsService.dispatchCampaignLead(
               effectiveCampaignId,
               `webhook_chain_${callId}`,
