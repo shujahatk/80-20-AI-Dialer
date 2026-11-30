@@ -60,21 +60,25 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await authenticateRequest(req, { allowedRoles: ['admin', 'manager'] });
+    const auth = await authenticateRequest(req, { allowedRoles: ['admin'] });
     if (!isAuthContext(auth)) return auth;
 
     const { id } = await params;
+    const { searchParams } = new URL(req.url);
+    const permanent = searchParams.get('permanent') !== 'false';
+
     const supabase = await createServerClient();
     const service = new CampaignsService(supabase);
 
-    const archived = await service.archiveCampaign(id, auth.organizationId, auth.user.id);
+    const result = await service.deleteCampaign(id, auth.organizationId, auth.user.id, { permanent });
     return NextResponse.json({
       success: true,
-      message: 'Campaign successfully archived',
-      data: archived,
+      message: result.message,
+      data: result.details,
     });
   } catch (error: unknown) {
     const err = sanitizeError(error);
-    return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+    const status = (error as any)?.statusCode || err.statusCode || 500;
+    return NextResponse.json({ success: false, error: err.message }, { status });
   }
 }

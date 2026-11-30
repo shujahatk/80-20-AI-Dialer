@@ -59,7 +59,7 @@ export const campaignLeadEnrollSchema = z.object({
 export type CampaignLeadEnrollInput = z.infer<typeof campaignLeadEnrollSchema>;
 
 export const campaignActionSchema = z.object({
-  action: z.enum(['start', 'pause', 'resume', 'complete', 'cancel', 'schedule']),
+  action: z.enum(['start', 'pause', 'resume', 'complete', 'cancel', 'schedule', 'archive', 'restore']),
   scheduledAt: z.string().optional().nullable(),
 });
 export type CampaignActionInput = z.infer<typeof campaignActionSchema>;

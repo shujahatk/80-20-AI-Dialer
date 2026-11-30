@@ -11,6 +11,7 @@ import { NewCampaignModal } from '@/features/campaigns/NewCampaignModal';
 import { NewCampaignStudio } from '@/features/campaigns/NewCampaignStudio';
 import { EditCampaignModal } from '@/features/campaigns/EditCampaignModal';
 import { CampaignDrawer } from '@/features/campaigns/CampaignDrawer';
+import { DeleteCampaignModal } from '@/features/campaigns/DeleteCampaignModal';
 import type { Campaign } from '@/types';
 
 function CampaignsContent() {
@@ -22,11 +23,13 @@ function CampaignsContent() {
     return <NewCampaignStudio />;
   }
 
-  return <CampaignsMainView statusFilter={statusParam} />;
+  return <CampaignsMainView initialStatusFilter={statusParam} />;
 }
 
-function CampaignsMainView({ statusFilter }: { statusFilter?: string | null }) {
+function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: string | null }) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [archivedCampaigns, setArchivedCampaigns] = useState<Campaign[]>([]);
+  const [activeTabFilter, setActiveTabFilter] = useState<string>(initialStatusFilter || 'active');
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -34,6 +37,7 @@ function CampaignsMainView({ statusFilter }: { statusFilter?: string | null }) {
   const [isNewCampaignOpen, setIsNewCampaignOpen] = useState(false);
   const [selectedCampaignForEdit, setSelectedCampaignForEdit] = useState<Campaign | null>(null);
   const [selectedCampaignIdForDrawer, setSelectedCampaignIdForDrawer] = useState<string | null>(null);
+  const [selectedCampaignForDelete, setSelectedCampaignForDelete] = useState<Campaign | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -43,12 +47,24 @@ function CampaignsMainView({ statusFilter }: { statusFilter?: string | null }) {
   const loadCampaigns = useCallback(async () => {
     try {
       setIsLoading(true);
-      const res = await fetch('/api/campaigns?limit=50');
+      setErrorMessage(null);
+
+      // Fetch active/all campaigns
+      const queryStatus = activeTabFilter === 'all' ? 'all' : activeTabFilter === 'archived' ? 'archived' : 'active';
+      const res = await fetch(`/api/campaigns?status=${queryStatus}&limit=100`);
       const json = await res.json();
+
       if (json.success && Array.isArray(json.data)) {
         setCampaigns(json.data);
       } else {
         setErrorMessage(json.error || 'Failed to load campaigns');
+      }
+
+      // Also fetch count of archived campaigns for telemetry
+      const archivedRes = await fetch('/api/campaigns?status=archived&limit=100');
+      const archivedJson = await archivedRes.json();
+      if (archivedJson.success && Array.isArray(archivedJson.data)) {
+        setArchivedCampaigns(archivedJson.data);
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error fetching campaigns';
@@ -56,7 +72,7 @@ function CampaignsMainView({ statusFilter }: { statusFilter?: string | null }) {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [activeTabFilter]);
 
   useEffect(() => {
     loadCampaigns();
@@ -82,23 +98,57 @@ function CampaignsMainView({ statusFilter }: { statusFilter?: string | null }) {
     }
   };
 
+  const handleArchiveCampaign = async (campaign: Campaign) => {
+    try {
+      const res = await fetch(`/api/campaigns/${campaign.id}/actions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'archive' }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        showToast(data.error || 'Failed to archive campaign');
+        return;
+      }
+      showToast(`Campaign "${campaign.name}" archived.`);
+      await loadCampaigns();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Archive failed';
+      showToast(message);
+    }
+  };
+
+  const handleRestoreCampaign = async (campaign: Campaign) => {
+    try {
+      const res = await fetch(`/api/campaigns/${campaign.id}/actions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore' }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        showToast(data.error || 'Failed to restore campaign');
+        return;
+      }
+      showToast(`Campaign "${campaign.name}" restored to draft.`);
+      await loadCampaigns();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Restore failed';
+      showToast(message);
+    }
+  };
+
   const headerMetrics = {
     running: campaigns.filter((c) => c.status === 'running' || c.status === 'live').length,
     scheduled: campaigns.filter((c) => c.status === 'scheduled').length,
     paused: campaigns.filter((c) => c.status === 'paused').length,
     completed: campaigns.filter((c) => c.status === 'completed').length,
+    archived: archivedCampaigns.length,
   };
 
-  const filteredCampaigns = statusFilter
-    ? campaigns.filter((c) => {
-        if (statusFilter === 'running') return c.status === 'running' || c.status === 'live';
-        return c.status === statusFilter;
-      })
-    : campaigns;
-
   const featuredCampaign =
-    filteredCampaigns.find((c) => c.status === 'running' || c.status === 'live') ||
-    filteredCampaigns.find((c) => c.status === 'scheduled') ||
+    campaigns.find((c) => c.status === 'running' || c.status === 'live') ||
+    campaigns.find((c) => c.status === 'scheduled') ||
     null;
 
   return (
@@ -106,17 +156,24 @@ function CampaignsMainView({ statusFilter }: { statusFilter?: string | null }) {
       <div className="flex flex-col gap-4">
         <CampaignsHeader
           metrics={headerMetrics}
+          activeFilter={activeTabFilter}
+          onFilterChange={(filter) => setActiveTabFilter(filter)}
           onCreateCampaign={() => setIsNewCampaignOpen(true)}
         />
 
-        {statusFilter && (
-          <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2 text-xs">
-            <span className="font-medium text-on-surface-variant">
-              Filtered by status: <strong className="font-mono uppercase text-primary">{statusFilter}</strong> ({filteredCampaigns.length})
+        {activeTabFilter === 'archived' && (
+          <div className="flex items-center justify-between rounded-lg border border-[#1E2B25] bg-[#0E1412] px-4 py-2.5 text-xs text-[#9BA7A1]">
+            <span>
+              Viewing <strong className="text-[#F2F5F3] font-semibold">Archived Campaigns</strong> ({campaigns.length}).
+              Archived campaigns are hidden from active dialer runs and can be restored or permanently deleted.
             </span>
-            <a href="/campaigns" className="font-semibold text-primary hover:underline">
-              Show All Campaigns
-            </a>
+            <button
+              onClick={() => setActiveTabFilter('active')}
+              className="font-semibold text-primary hover:underline"
+              type="button"
+            >
+              Back to Active Campaigns
+            </button>
           </div>
         )}
 
@@ -135,23 +192,29 @@ function CampaignsMainView({ statusFilter }: { statusFilter?: string | null }) {
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            {featuredCampaign && (
+            {featuredCampaign && activeTabFilter !== 'archived' && (
               <CampaignCard
                 campaign={featuredCampaign}
                 onStart={() => handleCampaignAction(featuredCampaign.id, 'start')}
                 onPause={() => handleCampaignAction(featuredCampaign.id, 'pause')}
                 onResume={() => handleCampaignAction(featuredCampaign.id, 'resume')}
                 onEdit={() => setSelectedCampaignForEdit(featuredCampaign)}
+                onArchive={() => handleArchiveCampaign(featuredCampaign)}
+                onRestore={() => handleRestoreCampaign(featuredCampaign)}
+                onDelete={() => setSelectedCampaignForDelete(featuredCampaign)}
                 onViewDetails={() => setSelectedCampaignIdForDrawer(featuredCampaign.id)}
               />
             )}
 
             <SecondaryCampaignsList
-              campaigns={filteredCampaigns}
+              campaigns={campaigns}
               onStartCampaign={(campaign) => handleCampaignAction(campaign.id, 'start')}
               onPauseCampaign={(campaign) => handleCampaignAction(campaign.id, 'pause')}
               onResumeCampaign={(campaign) => handleCampaignAction(campaign.id, 'resume')}
               onEditCampaign={(campaign) => setSelectedCampaignForEdit(campaign)}
+              onArchiveCampaign={(campaign) => handleArchiveCampaign(campaign)}
+              onRestoreCampaign={(campaign) => handleRestoreCampaign(campaign)}
+              onDeleteCampaign={(campaign) => setSelectedCampaignForDelete(campaign)}
               onViewCampaignDetails={(campaign) => setSelectedCampaignIdForDrawer(campaign.id)}
             />
           </div>
@@ -172,6 +235,16 @@ function CampaignsMainView({ statusFilter }: { statusFilter?: string | null }) {
           onClose={() => setSelectedCampaignForEdit(null)}
           onUpdated={() => {
             showToast('Campaign settings updated.');
+            loadCampaigns();
+          }}
+        />
+
+        <DeleteCampaignModal
+          isOpen={Boolean(selectedCampaignForDelete)}
+          campaign={selectedCampaignForDelete}
+          onClose={() => setSelectedCampaignForDelete(null)}
+          onDeleted={() => {
+            showToast('Campaign deleted successfully with full audit retention.');
             loadCampaigns();
           }}
         />

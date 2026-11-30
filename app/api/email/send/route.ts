@@ -119,7 +119,14 @@ export async function POST(request: NextRequest) {
       const lead = leadMap.get(item.leadId);
       const recipient = (item.toEmail || lead?.email || '').trim().toLowerCase();
 
-      // Guard: Suppression and DNC
+      // Guard: Qualification, Suppression and DNC
+      const isQualified = String(lead?.status || '').toUpperCase() === 'QUALIFIED';
+      if (!isQualified && !item.isManuallyApproved) {
+        suppressedCount++;
+        errors.push(`${recipient}: Lead status (${lead?.status || 'UNKNOWN'}) is not QUALIFIED.`);
+        continue;
+      }
+
       if (!recipient || !recipient.includes('@') || lead?.do_not_call || suppressedSet.has(recipient)) {
         suppressedCount++;
         continue;
@@ -242,7 +249,7 @@ export async function POST(request: NextRequest) {
               operatorId: auth.user.id,
             },
           });
-        } catch {}
+        } catch { }
       } else {
         const errorMsg = 'error' in sendRes ? sendRes.error : 'Failed to send';
         failedCount++;
@@ -253,7 +260,7 @@ export async function POST(request: NextRequest) {
               .from('email_jobs')
               .update({ status: 'failed', last_error: errorMsg, updated_at: nowIso })
               .eq('id', jobId);
-          } catch {}
+          } catch { }
         }
       }
     }

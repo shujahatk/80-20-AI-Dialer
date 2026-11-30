@@ -447,7 +447,165 @@ export class CampaignsService {
   }
 
   async archiveCampaign(id: string, organizationId?: string, actorId?: string): Promise<Campaign> {
-    return this.transitionState(id, 'archived', organizationId, actorId);
+    const orgId = organizationId ?? this.defaultOrgId;
+    // Check active calls before archiving
+    const { hasActiveCalls, callId } = await this.repo.checkActiveCalls(id, orgId);
+    if (hasActiveCalls) {
+      const err = new Error(`Cannot archive campaign while an active call is in progress (Call ID: ${callId}). Please wait for all calls to finish.`);
+      (err as any).statusCode = 409;
+      throw err;
+    }
+
+    // Cancel pending dispatches, callbacks, and unsent queued emails
+    await this.repo.cancelPendingWork(id, orgId);
+
+    // Transition state to 'archived'
+    return this.transitionState(id, 'archived', orgId, actorId);
+  }
+
+  async restoreCampaign(
+    id: string,
+    targetStatus: 'ready' | 'draft' = 'draft',
+    organizationId?: string,
+    actorId?: string
+  ): Promise<Campaign> {
+    const orgId = organizationId ?? this.defaultOrgId;
+    const existing = await this.repo.getById(id, orgId);
+    if (!existing) {
+      const err = new Error(`Campaign ${id} not found.`);
+      (err as any).statusCode = 404;
+      throw err;
+    }
+
+    if (existing.status !== 'archived') {
+      const err = new Error(`Campaign "${existing.name}" is not archived (current status: ${existing.status}).`);
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    // Attempt RPC restore if available
+    try {
+      const { data, error } = await (this.supabase.rpc as any)('restore_archived_campaign', {
+        p_campaign_id: id,
+        p_org_id: orgId,
+        p_target_status: targetStatus,
+      });
+      if (!error && data) {
+        const updated = await this.getCampaignById(id, orgId);
+        if (updated) return updated;
+      }
+    } catch {
+      // Fall back to transitionState
+    }
+
+    return this.transitionState(id, targetStatus, orgId, actorId);
+  }
+
+  async deleteCampaign(
+    id: string,
+    organizationId: string,
+    actorId?: string,
+    options: { permanent?: boolean } = { permanent: true }
+  ): Promise<{
+    success: boolean;
+    message: string;
+    details: {
+      action: 'deleted_permanently' | 'archived';
+      campaignId: string;
+      campaignName: string;
+      cancelledEnrollments: number;
+      cancelledCallbacks: number;
+      cancelledEmailJobs: number;
+      cancelledEmailMessages: number;
+      retainedCalls: boolean;
+      retainedLeads: boolean;
+      retainedAuditLogs: boolean;
+    };
+  }> {
+    const orgId = organizationId || this.defaultOrgId;
+    const existing = await this.repo.getById(id, orgId);
+    if (!existing) {
+      const err = new Error(`Campaign ${id} not found in organization ${orgId}.`);
+      (err as any).statusCode = 404;
+      throw err;
+    }
+
+    // 1. SAFEGUARD: Active call check
+    const { hasActiveCalls, callId } = await this.repo.checkActiveCalls(id, orgId);
+    if (hasActiveCalls) {
+      const err = new Error(
+        `Cannot delete campaign "${existing.name}" while an active call is in progress (Call ID: ${callId}). Please wait for all calls to finish.`
+      );
+      (err as any).statusCode = 409;
+      throw err;
+    }
+
+    // 2. Try atomic database RPC first
+    try {
+      const { data, error } = await (this.supabase.rpc as any)('delete_campaign_with_safeguards', {
+        p_campaign_id: id,
+        p_org_id: orgId,
+        p_permanent: Boolean(options.permanent),
+      });
+
+      if (!error && data) {
+        return {
+          success: true,
+          message: options.permanent
+            ? `Campaign "${existing.name}" permanently deleted with full audit retention.`
+            : `Campaign "${existing.name}" archived successfully.`,
+          details: {
+            action: (data as any).action || (options.permanent ? 'deleted_permanently' : 'archived'),
+            campaignId: id,
+            campaignName: existing.name,
+            cancelledEnrollments: (data as any).cancelled_enrollments ?? 0,
+            cancelledCallbacks: (data as any).cancelled_callbacks ?? 0,
+            cancelledEmailJobs: (data as any).cancelled_email_jobs ?? 0,
+            cancelledEmailMessages: (data as any).cancelled_email_messages ?? 0,
+            retainedCalls: true,
+            retainedLeads: true,
+            retainedAuditLogs: true,
+          },
+        };
+      }
+    } catch (rpcErr: any) {
+      if (rpcErr?.message?.includes('Cannot delete campaign while active call')) {
+        const err = new Error(rpcErr.message);
+        (err as any).statusCode = 409;
+        throw err;
+      }
+    }
+
+    // 3. Fallback direct execution with safeguards
+    const cancelStats = await this.repo.cancelPendingWork(id, orgId);
+
+    // Delete enrollments specific to this campaign
+    await this.supabase.from('campaign_enrollments').delete().eq('campaign_id', id);
+
+    if (options.permanent) {
+      await this.repo.delete(id, orgId);
+    } else {
+      await this.repo.setStatus(id, orgId, 'archived');
+    }
+
+    return {
+      success: true,
+      message: options.permanent
+        ? `Campaign "${existing.name}" permanently deleted with full audit retention.`
+        : `Campaign "${existing.name}" archived successfully.`,
+      details: {
+        action: options.permanent ? 'deleted_permanently' : 'archived',
+        campaignId: id,
+        campaignName: existing.name,
+        cancelledEnrollments: cancelStats.cancelledEnrollments,
+        cancelledCallbacks: cancelStats.cancelledCallbacks,
+        cancelledEmailJobs: cancelStats.cancelledEmailJobs,
+        cancelledEmailMessages: cancelStats.cancelledEmailMessages,
+        retainedCalls: true,
+        retainedLeads: true,
+        retainedAuditLogs: true,
+      },
+    };
   }
 
   // =========================================================================

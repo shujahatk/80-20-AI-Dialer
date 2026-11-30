@@ -11,6 +11,9 @@ interface CampaignCardProps {
   onResume?: () => void;
   onViewDetails?: () => void;
   onEdit?: () => void;
+  onArchive?: () => void;
+  onRestore?: () => void;
+  onDelete?: () => void;
 }
 
 export const CampaignCard: React.FC<CampaignCardProps> = ({
@@ -20,6 +23,9 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
   onResume,
   onViewDetails,
   onEdit,
+  onArchive,
+  onRestore,
+  onDelete,
 }) => {
   const isRunning = campaign.status === 'running' || campaign.status === 'live';
   const isPaused = campaign.status === 'paused';
@@ -27,8 +33,16 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
   const isScheduled = campaign.status === 'scheduled';
   const isCompleted = campaign.status === 'completed';
   const isCancelled = campaign.status === 'cancelled';
+  const isArchived = campaign.status === 'archived';
 
   const getStatusBadge = () => {
+    if (isArchived) {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded text-[12px] font-semibold bg-surface-elevated text-on-surface-variant border border-border">
+          Archived
+        </span>
+      );
+    }
     if (isRunning) {
       return (
         <span className="inline-flex items-center px-2.5 py-0.5 rounded text-[12px] font-semibold bg-success-surface text-success border border-success/20">
@@ -204,7 +218,7 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
             </button>
           )}
 
-          {!isCompleted && !isCancelled && (
+          {!isCompleted && !isCancelled && !isArchived && (
             <button
               onClick={onEdit}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-surface hover:bg-surface-secondary text-on-surface font-medium transition-colors border border-border"
@@ -215,6 +229,38 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
               <span>Edit</span>
             </button>
           )}
+
+          {isArchived ? (
+            <button
+              onClick={onRestore}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-primary hover:bg-primary-hover text-on-primary font-semibold transition-colors shadow-sm"
+              type="button"
+              title="Restore archived campaign to draft"
+            >
+              <Icon name="restore" size={16} />
+              <span>Restore</span>
+            </button>
+          ) : (
+            <button
+              onClick={onArchive}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-surface hover:bg-surface-secondary text-on-surface-variant hover:text-on-surface font-medium transition-colors border border-border"
+              type="button"
+              title="Archive campaign (hides from active lists)"
+            >
+              <Icon name="archive" size={16} />
+              <span>Archive</span>
+            </button>
+          )}
+
+          <button
+            onClick={onDelete}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-surface hover:bg-red-950/40 text-on-surface-variant hover:text-red-400 font-medium transition-colors border border-border hover:border-red-900/40"
+            type="button"
+            title="Permanently delete campaign (Admin only)"
+          >
+            <Icon name="delete" size={16} />
+            <span className="hidden sm:inline">Delete</span>
+          </button>
 
           <button
             onClick={onViewDetails}

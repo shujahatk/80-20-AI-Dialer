@@ -10,6 +10,9 @@ interface SecondaryCampaignsListProps {
   onResumeCampaign?: (campaign: Campaign) => void;
   onEditCampaign?: (campaign: Campaign) => void;
   onViewCampaignDetails?: (campaign: Campaign) => void;
+  onArchiveCampaign?: (campaign: Campaign) => void;
+  onRestoreCampaign?: (campaign: Campaign) => void;
+  onDeleteCampaign?: (campaign: Campaign) => void;
 }
 
 export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
@@ -19,8 +22,11 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
   onResumeCampaign,
   onEditCampaign,
   onViewCampaignDetails,
+  onArchiveCampaign,
+  onRestoreCampaign,
+  onDeleteCampaign,
 }) => {
-  const [activeFilter, setActiveFilter] = useState<'all' | 'running' | 'scheduled' | 'paused' | 'completed' | 'draft'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'running' | 'scheduled' | 'paused' | 'completed' | 'draft' | 'archived'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'created' | 'name' | 'progress' | 'leads'>('created');
 
@@ -32,6 +38,7 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
       paused: campaigns.filter((c) => c.status === 'paused').length,
       completed: campaigns.filter((c) => c.status === 'completed').length,
       draft: campaigns.filter((c) => c.status === 'draft').length,
+      archived: campaigns.filter((c) => c.status === 'archived').length,
     };
   }, [campaigns]);
 
@@ -85,6 +92,13 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
         </span>
       );
     }
+    if (status === 'archived') {
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-[12px] font-semibold bg-surface-elevated text-on-surface-variant border border-border">
+          Archived
+        </span>
+      );
+    }
     if (status === 'completed') {
       return (
         <span className="inline-flex items-center px-2 py-0.5 rounded text-[12px] font-semibold bg-surface-secondary text-on-surface border border-border">
@@ -104,7 +118,7 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
       {/* Filters Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface p-4 rounded-xl border border-border shadow-sm">
         <div className="flex items-center gap-1.5 flex-wrap">
-          {(['all', 'running', 'scheduled', 'paused', 'completed'] as const).map((tab) => (
+          {(['all', 'running', 'scheduled', 'paused', 'completed', 'archived'] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveFilter(tab)}
@@ -209,6 +223,30 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
                         className="px-2.5 py-1 rounded text-[12px] font-semibold bg-surface-elevated hover:bg-surface-secondary text-on-surface border border-border"
                       >
                         Details
+                      </button>
+                      {camp.status === 'archived' ? (
+                        <button
+                          onClick={() => onRestoreCampaign?.(camp)}
+                          className="px-2.5 py-1 rounded text-[12px] font-semibold bg-primary hover:bg-primary-hover text-on-primary shadow-sm"
+                          title="Restore campaign to draft"
+                        >
+                          Restore
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => onArchiveCampaign?.(camp)}
+                          className="px-2.5 py-1 rounded text-[12px] font-medium bg-surface hover:bg-surface-secondary text-on-surface-variant hover:text-on-surface border border-border"
+                          title="Archive campaign"
+                        >
+                          Archive
+                        </button>
+                      )}
+                      <button
+                        onClick={() => onDeleteCampaign?.(camp)}
+                        className="px-2.5 py-1 rounded text-[12px] font-medium bg-surface hover:bg-red-950/40 text-on-surface-variant hover:text-red-400 border border-border hover:border-red-900/40"
+                        title="Delete campaign"
+                      >
+                        Delete
                       </button>
                     </div>
                   </td>

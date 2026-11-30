@@ -2116,6 +2116,22 @@ export interface Database {
       [_ in never]: never;
     };
     Functions: {
+      delete_campaign_with_safeguards: {
+        Args: {
+          p_campaign_id: string;
+          p_org_id: string;
+          p_permanent?: boolean;
+        };
+        Returns: Json;
+      };
+      restore_archived_campaign: {
+        Args: {
+          p_campaign_id: string;
+          p_org_id: string;
+          p_target_status?: string;
+        };
+        Returns: Json;
+      };
       archive_lead_records: {
         Args: {
           p_lead_ids: string[];

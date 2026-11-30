@@ -64,7 +64,7 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
 
   if (!isOpen || !campaignId) return null;
 
-  const handleAction = async (action: 'start' | 'pause' | 'resume' | 'complete' | 'cancel') => {
+  const handleAction = async (action: 'start' | 'pause' | 'resume' | 'complete' | 'cancel' | 'archive' | 'restore') => {
     setActionLoading(true);
     setStatusMessage(null);
     try {
@@ -245,6 +245,28 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
               >
                 <Icon name="cancel" size={14} />
                 <span>Cancel</span>
+              </button>
+            )}
+
+            {campaign.status === 'archived' ? (
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => handleAction('restore')}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-on-primary font-semibold transition-all shadow-sm"
+              >
+                <Icon name="restore" size={14} />
+                <span>Restore</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => handleAction('archive')}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-high text-on-surface-variant hover:text-on-surface font-medium transition-all"
+              >
+                <Icon name="archive" size={14} />
+                <span>Archive</span>
               </button>
             )}
           </div>

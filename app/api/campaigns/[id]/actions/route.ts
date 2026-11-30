@@ -73,6 +73,12 @@ export async function POST(
       case 'cancel':
         updated = await service.cancelCampaign(id, auth.organizationId, auth.user.id);
         break;
+      case 'archive':
+        updated = await service.archiveCampaign(id, auth.organizationId, auth.user.id);
+        break;
+      case 'restore':
+        updated = await service.restoreCampaign(id, 'draft', auth.organizationId, auth.user.id);
+        break;
     }
 
     return NextResponse.json({

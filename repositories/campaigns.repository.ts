@@ -77,12 +77,12 @@ export interface CampaignEmailConfig {
 export function packCampaignInstructions(input: Record<string, any>): string | null {
   const qualCriteria = input.qualificationCriteria
     ? {
-        ...input.qualificationCriteria,
-        ...(input.desiredOutcome ? { desiredOutcome: input.desiredOutcome } : {}),
-      }
+      ...input.qualificationCriteria,
+      ...(input.desiredOutcome ? { desiredOutcome: input.desiredOutcome } : {}),
+    }
     : input.desiredOutcome
-    ? { desiredOutcome: input.desiredOutcome }
-    : null;
+      ? { desiredOutcome: input.desiredOutcome }
+      : null;
 
   const structured: CampaignEmailConfig = {
     instructions: input.emailInstructions ?? input.email_instructions ?? null,
@@ -140,7 +140,7 @@ export class CampaignsRepository {
         row.retry_delay_minutes = rp.retryDelayMinutes ?? row.retry_delay_minutes ?? 60;
         row.concurrency_limit = rp.concurrencyLimit ?? row.concurrency_limit ?? 10;
         row.daily_attempt_limit = rp.dailyAttemptLimit ?? row.daily_attempt_limit ?? 500;
-      } catch {}
+      } catch { }
     } else {
       row.max_attempts_per_lead = row.max_attempts_per_lead ?? 3;
       row.retry_delay_minutes = row.retry_delay_minutes ?? 60;
@@ -199,7 +199,7 @@ export class CampaignsRepository {
             row.desiredOutcome = unpacked.desiredOutcome;
           }
         }
-      } catch {}
+      } catch { }
     }
     return row as CampaignRow;
   }
@@ -222,8 +222,12 @@ export class CampaignsRepository {
         query = query.neq('status', 'archived');
       } else if (options.status === 'live' || options.status === 'running') {
         query = query.in('status', ['ready', 'running']);
-      } else if (options.status === 'completed' || options.status === 'cancelled' || options.status === 'archived') {
-        query = query.in('status', ['archived', 'completed', 'cancelled']);
+      } else if (options.status === 'archived') {
+        query = query.eq('status', 'archived');
+      } else if (options.status === 'completed') {
+        query = query.eq('status', 'completed');
+      } else if (options.status === 'cancelled') {
+        query = query.eq('status', 'cancelled');
       } else {
         query = query.eq('status', options.status as CampaignStatusDb);
       }
@@ -383,8 +387,8 @@ export class CampaignsRepository {
         (input as any).scheduledAt !== undefined
           ? (input as any).scheduledAt
           : (input as any).startDate !== undefined
-          ? (input as any).startDate
-          : existingWindow.scheduledAt ?? null,
+            ? (input as any).startDate
+            : existingWindow.scheduledAt ?? null,
       startedAt: (input as any).started_at ?? (input as any).startedAt ?? existingWindow.startedAt ?? null,
       completedAt: (input as any).completed_at ?? (input as any).completedAt ?? existingWindow.completedAt ?? null,
       desiredOutcome: (input as any).desiredOutcome ?? existingWindow.desiredOutcome ?? null,
@@ -417,6 +421,114 @@ export class CampaignsRepository {
       status: status as CampaignStatusDb,
       ...additionalUpdates,
     });
+  }
+
+  async checkActiveCalls(campaignId: string, orgId?: string): Promise<{ hasActiveCalls: boolean; callId?: string }> {
+    let query = this.supabase
+      .from('call_sessions')
+      .select('id, status')
+      .eq('campaign_id', campaignId)
+      .in('status', ['queued', 'ringing', 'in_progress'] as any)
+      .is('ended_at', null)
+      .limit(1);
+
+    if (orgId) {
+      query = query.eq('organization_id', orgId);
+    }
+
+    const { data: activeSessions } = await query;
+    if (activeSessions && activeSessions.length > 0) {
+      return { hasActiveCalls: true, callId: activeSessions[0].id };
+    }
+
+    return { hasActiveCalls: false };
+  }
+
+  async cancelPendingWork(campaignId: string, _orgId?: string): Promise<{
+    cancelledEnrollments: number;
+    cancelledCallbacks: number;
+    cancelledEmailJobs: number;
+    cancelledEmailMessages: number;
+  }> {
+    // 1. Cancel queued/calling enrollments
+    const { data: cancelledEnrollments } = await this.supabase
+      .from('campaign_enrollments')
+      .update({
+        state: 'cancelled',
+        next_attempt_at: null,
+        claimed_by: null,
+        claimed_at: null,
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('campaign_id', campaignId)
+      .in('state', ['queued', 'calling'])
+      .select('id');
+
+    // 2. Cancel pending callbacks
+    const { data: cancelledCallbacks } = await this.supabase
+      .from('callbacks')
+      .update({
+        status: 'cancelled',
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('campaign_id', campaignId)
+      .eq('status', 'pending')
+      .select('id');
+
+    // 3. Cancel unsent queued email jobs
+    const { data: cancelledEmailJobs } = await this.supabase
+      .from('email_jobs')
+      .update({
+        status: 'cancelled',
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('campaign_id', campaignId)
+      .in('status', ['queued', 'draft'])
+      .select('id');
+
+    // 4. Cancel unsent queued email messages
+    const { data: cancelledEmailMessages } = await this.supabase
+      .from('email_messages')
+      .update({
+        status: 'cancelled',
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('campaign_id', campaignId)
+      .in('status', ['queued', 'sending'])
+      .select('id');
+
+    // 5. Dissociate completed call records and accepted emails so transcripts/recordings are 100% preserved
+    await this.supabase
+      .from('call_sessions')
+      .update({ campaign_id: null } as any)
+      .eq('campaign_id', campaignId);
+
+    await this.supabase
+      .from('email_jobs')
+      .update({ campaign_id: null } as any)
+      .eq('campaign_id', campaignId);
+
+    await this.supabase
+      .from('email_messages')
+      .update({ campaign_id: null } as any)
+      .eq('campaign_id', campaignId);
+
+    return {
+      cancelledEnrollments: cancelledEnrollments?.length ?? 0,
+      cancelledCallbacks: cancelledCallbacks?.length ?? 0,
+      cancelledEmailJobs: cancelledEmailJobs?.length ?? 0,
+      cancelledEmailMessages: cancelledEmailMessages?.length ?? 0,
+    };
+  }
+
+  async delete(id: string, orgId: string): Promise<boolean> {
+    const { error } = await this.supabase
+      .from('campaigns')
+      .delete()
+      .eq('id', id)
+      .eq('organization_id', orgId);
+    if (error) throw error;
+    return true;
   }
 
   async getProgress(id: string): Promise<CampaignProgressMetrics> {
@@ -452,7 +564,7 @@ export class CampaignsRepository {
         .select('id, status')
         .eq('campaign_id', id);
       emailList = emails ?? [];
-    } catch {}
+    } catch { }
 
     const outcomeByCallId = new Map<string, string>();
     for (const o of outcomeList) {
@@ -683,10 +795,10 @@ export class CampaignsRepository {
         r.state && r.state !== 'queued'
           ? r.state
           : attempts > 0 && !r.next_attempt_at
-          ? status === 'completed' || status === 'qualified'
-            ? 'completed'
-            : r.state || 'queued'
-          : 'queued';
+            ? status === 'completed' || status === 'qualified'
+              ? 'completed'
+              : r.state || 'queued'
+            : 'queued';
 
       return {
         id: r.id,
@@ -840,9 +952,9 @@ export class CampaignsRepository {
         const lastCall = leadCalls[leadCalls.length - 1];
         const lastOutcome = String(
           rawEnrollment.outcome ||
-            lastCall?.status ||
-            lastCall?.disconnection_reason ||
-            ''
+          lastCall?.status ||
+          lastCall?.disconnection_reason ||
+          ''
         ).toLowerCase();
 
         const isRetryable =
@@ -878,7 +990,7 @@ export class CampaignsRepository {
             .from('campaign_enrollments')
             .update({ state: 'completed', outcome: 'dnc', updated_at: nowIso } as any)
             .eq('id', rawEnrollment.id);
-        } catch {}
+        } catch { }
         continue;
       }
 
@@ -1010,7 +1122,7 @@ export class CampaignsRepository {
           updated_at: nowIso,
         } as any)
         .eq('id', campaignLeadId);
-    } catch {}
+    } catch { }
   }
 
   async recordAttemptAndScheduleRetry(params: {
@@ -1045,7 +1157,7 @@ export class CampaignsRepository {
           .maybeSingle();
         enrollmentRow = data;
       }
-    } catch {}
+    } catch { }
 
     let callCount = 0;
     if (params.leadId) {
@@ -1056,7 +1168,7 @@ export class CampaignsRepository {
           .eq('campaign_id', params.campaignId)
           .eq('lead_id', params.leadId);
         callCount = count ?? 0;
-      } catch {}
+      } catch { }
     }
 
     const prevAttempts = Number(enrollmentRow?.attempt_count ?? 0);
@@ -1089,7 +1201,7 @@ export class CampaignsRepository {
             updated_at: nowIso,
           } as any)
           .eq('id', enrollmentRow.id);
-      } catch {}
+      } catch { }
     }
 
     return {
@@ -1128,7 +1240,7 @@ export class CampaignsRepository {
           .maybeSingle();
         enrollmentRow = data;
       }
-    } catch {}
+    } catch { }
 
     let callCount = 0;
     if (params.leadId) {
@@ -1139,7 +1251,7 @@ export class CampaignsRepository {
           .eq('campaign_id', params.campaignId)
           .eq('lead_id', params.leadId);
         callCount = count ?? 0;
-      } catch {}
+      } catch { }
     }
 
     if (enrollmentRow?.id) {
@@ -1160,7 +1272,7 @@ export class CampaignsRepository {
             updated_at: nowIso,
           } as any)
           .eq('id', enrollmentRow.id);
-      } catch {}
+      } catch { }
     }
   }
 
@@ -1185,7 +1297,7 @@ export class CampaignsRepository {
           updated_at: nowIso,
         } as any)
         .eq('id', campaignLeadId);
-    } catch {}
+    } catch { }
   }
 
   async completeLead(campaignLeadId: string, outcome: string): Promise<void> {
@@ -1221,6 +1333,6 @@ export class CampaignsRepository {
           updated_at: nowIso,
         } as any)
         .eq('id', campaignLeadId);
-    } catch {}
+    } catch { }
   }
 }

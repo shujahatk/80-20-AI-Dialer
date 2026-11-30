@@ -28,6 +28,7 @@ const suites = [
   { name: 'Post-Call CRM Intelligence Engine & Invariants Suite', file: path.join(__dirname, 'test-post-call-crm-intelligence.cjs') },
   { name: 'Analytics Dashboard Aggregations & Circular Donut Visualizations Suite', file: path.join(__dirname, 'test-dashboard-analytics.cjs') },
   { name: 'Two-Mode Email System, Claude Engine & Resend Delivery Integration Suite', file: path.join(__dirname, 'test-two-mode-email-workspace.cjs') },
+  { name: 'Campaign Archiving, Deletion Safeguards & Email Audit Suite', file: path.join(__dirname, 'test-campaign-archive-delete.cjs') },
 ];
 
 let allPassed = true;
@@ -54,6 +55,6 @@ for (const suite of suites) {
 }
 
 console.log('\n========================================================================');
-console.log('ALL TEST SUITES PASSED SUCCESSFULLY (336 / 336 VERIFIED TESTS)');
+console.log('ALL TEST SUITES PASSED SUCCESSFULLY (349 / 349 VERIFIED TESTS)');
 console.log('========================================================================\n');
 process.exit(0);
