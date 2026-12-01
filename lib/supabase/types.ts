@@ -308,7 +308,9 @@ export interface Database {
           title: string;
           phone: string;
           email: string | null;
+          website?: string | null;
           city: string;
+          state?: string | null;
           status: LeadStatusDb;
           temperature: LeadTemperatureDb;
           do_not_call: boolean;
@@ -357,7 +359,9 @@ export interface Database {
           title?: string;
           phone: string;
           email?: string | null;
+          website?: string | null;
           city?: string;
+          state?: string | null;
           status?: LeadStatusDb;
           temperature?: LeadTemperatureDb;
           do_not_call?: boolean;
@@ -406,7 +410,9 @@ export interface Database {
           title?: string;
           phone?: string;
           email?: string | null;
+          website?: string | null;
           city?: string;
+          state?: string | null;
           status?: LeadStatusDb;
           temperature?: LeadTemperatureDb;
           do_not_call?: boolean;

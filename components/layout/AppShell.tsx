@@ -54,7 +54,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   }, [toggleCollapsed]);
 
   return (
-    <div className="flex min-h-screen bg-background text-on-surface">
+    <div className="flex min-h-screen w-full overflow-x-hidden bg-background text-on-surface">
       <a href="#main-content" className="fixed left-4 top-4 z-[100] -translate-y-24 rounded-lg bg-primary px-4 py-3 text-on-primary focus:translate-y-0">
         Skip to content
       </a>

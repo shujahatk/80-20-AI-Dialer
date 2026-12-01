@@ -11,16 +11,26 @@ export interface CampaignProgressMetrics {
   totalLeads: number;
   attempted: number;
   remaining: number;
+  pending?: number;
+  dispatching?: number;
+  dialing?: number;
+  ringing?: number;
   connected: number;
   qualified: number;
   appointments: number;
   callbacks: number;
   dnc: number;
+  noAnswer?: number;
+  rejected?: number;
   failed: number;
   completed: number;
   progressPercent: number;
   unqualified?: number;
   pendingRetries?: number;
+  activeCalls?: number;
+  lastDispatchedAt?: string | null;
+  lastError?: string | null;
+  nextEligibleLead?: { name: string; phone: string; nextAttemptAt?: string | null } | null;
   emailsSent?: number;
   emailsDelivered?: number;
   emailsBounced?: number;
@@ -31,6 +41,7 @@ export interface CampaignLeadMembership {
   campaignId: string;
   leadId: string;
   state: 'queued' | 'calling' | 'completed' | 'abandoned' | string;
+  callingStatus?: string;
   attemptCount: number;
   maxAttempts?: number;
   outcome?: string | null;
@@ -38,6 +49,7 @@ export interface CampaignLeadMembership {
   priority?: number;
   nextAttemptAt?: string | null;
   lastAttemptAt?: string | null;
+  lastError?: string | null;
   lead: {
     id: string;
     fullName: string;
@@ -72,6 +84,7 @@ export interface CampaignEmailConfig {
   emailBody?: string | null;
   companySignature?: string | null;
   attachments?: string[] | null;
+  outcomeTemplates?: Record<string, any> | null;
 }
 
 export function packCampaignInstructions(input: Record<string, any>): string | null {
@@ -93,6 +106,7 @@ export function packCampaignInstructions(input: Record<string, any>): string | n
     emailBody: input.emailBody ?? null,
     companySignature: input.companySignature ?? null,
     attachments: input.attachments ?? [],
+    outcomeTemplates: input.outcomeTemplates ?? null,
   };
   if (
     structured.desiredOutcome ||
@@ -101,6 +115,7 @@ export function packCampaignInstructions(input: Record<string, any>): string | n
     structured.emailSubject ||
     structured.emailBody ||
     structured.companySignature ||
+    structured.outcomeTemplates ||
     (structured.attachments && structured.attachments.length > 0)
   ) {
     return JSON.stringify(structured);
@@ -193,6 +208,7 @@ export class CampaignsRepository {
           row.emailBody = unpacked.emailBody;
           row.companySignature = unpacked.companySignature;
           row.attachments = unpacked.attachments;
+          row.outcomeTemplates = unpacked.outcomeTemplates;
           row.qualificationCriteria = unpacked.qualificationCriteria;
           row.requiredCommercialInfo = unpacked.requiredCommercialInfo;
           if (!row.desiredOutcome && unpacked.desiredOutcome) {
@@ -275,9 +291,9 @@ export class CampaignsRepository {
 
     const scheduleWindowData = {
       window: {
-        start: (input as any).calling_window_start ?? (input as any).callingWindowStart ?? '09:00',
-        end: (input as any).calling_window_end ?? (input as any).callingWindowEnd ?? '17:00',
-        days: (input as any).calling_days ?? (input as any).callingDays ?? [1, 2, 3, 4, 5],
+        start: (input as any).calling_window_start ?? (input as any).callingWindowStart ?? '00:00',
+        end: (input as any).calling_window_end ?? (input as any).callingWindowEnd ?? '23:59',
+        days: (input as any).calling_days ?? (input as any).callingDays ?? [0, 1, 2, 3, 4, 5, 6],
         timezone: (input as any).timezone ?? 'UTC',
       },
       description: (input as any).description ?? '',
@@ -563,12 +579,13 @@ export class CampaignsRepository {
     const [enrollsRes, callsRes, emailsRes] = await Promise.all([
       this.supabase
         .from('campaign_enrollments')
-        .select('campaign_id, state, attempt_count')
+        .select('campaign_id, lead_id, state, attempt_count, next_attempt_at, last_attempt_at, outcome, qualification_outcome, last_error')
         .in('campaign_id', campaignIds),
       this.supabase
         .from('call_sessions')
-        .select('id, campaign_id, lead_id, status')
-        .in('campaign_id', campaignIds),
+        .select('id, campaign_id, lead_id, status, failure_reason, created_at')
+        .in('campaign_id', campaignIds)
+        .order('created_at', { ascending: false }),
       this.supabase
         .from('email_messages')
         .select('campaign_id, status')
@@ -607,16 +624,29 @@ export class CampaignsRepository {
       let connected = 0;
       let completed = 0;
       let failed = 0;
+      let noAnswer = 0;
+      let dialing = 0;
+      let ringing = 0;
+      let activeCalls = 0;
       let qualified = 0;
       let unqualified = 0;
       let callbacks = 0;
       let dnc = 0;
+      let lastDispatchedAt: string | null = null;
+      let lastError: string | null = null;
 
       for (const call of cCalls) {
         if (call.lead_id) attemptedLeads.add(call.lead_id);
-        if (call.status === 'completed' || call.status === 'in_progress') connected++;
-        if (call.status === 'completed') completed++;
-        if (call.status === 'failed' || call.status === 'busy' || call.status === 'no_answer') failed++;
+        if (!lastDispatchedAt && call.created_at) lastDispatchedAt = call.created_at;
+        if (!lastError && call.failure_reason) lastError = call.failure_reason;
+        const st = String(call.status || '');
+        if (st === 'queued' || st === 'registered' || st === 'initiated') { dialing++; activeCalls++; }
+        if (st === 'ringing') { ringing++; activeCalls++; }
+        if (st === 'in_progress') { activeCalls++; }
+        if (st === 'completed' || st === 'in_progress') connected++;
+        if (st === 'completed') completed++;
+        if (st === 'no_answer') noAnswer++;
+        if (st === 'failed' || st === 'busy' || st === 'no_answer') failed++;
 
         const disp = outcomeByCallId.get(call.id) || '';
         if (disp === 'QUALIFIED') qualified++;
@@ -627,13 +657,20 @@ export class CampaignsRepository {
 
       let pendingRetries = 0;
       let processedLeads = 0;
+      let pending = 0;
+      let dispatching = 0;
       for (const e of cEnrolls) {
         const eState = String(e.state || 'queued');
         const eAttempts = Number(e.attempt_count ?? 0);
+        if (!lastError && (e as any).last_error) lastError = (e as any).last_error;
         if (eState === 'completed' || eState === 'dnc' || eState === 'abandoned') {
           processedLeads++;
+        } else if (eState === 'calling') {
+          dispatching++;
         } else if (eState === 'queued' && eAttempts > 0) {
           pendingRetries++;
+        } else if (eState === 'queued') {
+          pending++;
         }
       }
 
@@ -646,16 +683,25 @@ export class CampaignsRepository {
         totalLeads,
         attempted,
         remaining,
+        pending,
+        dispatching: Math.max(0, dispatching - activeCalls),
+        dialing,
+        ringing,
         connected,
         qualified,
         appointments: qualified,
         callbacks,
         dnc,
+        noAnswer,
+        rejected: unqualified,
         failed,
         completed: effectiveCompleted,
         progressPercent,
         unqualified,
         pendingRetries,
+        activeCalls,
+        lastDispatchedAt,
+        lastError,
         emailsSent: cEmails.filter((m) => ['accepted', 'delivered', 'sending', 'bounced'].includes(String(m.status))).length,
         emailsDelivered: cEmails.filter((m) => m.status === 'delivered' || m.status === 'accepted').length,
         emailsBounced: cEmails.filter((m) => m.status === 'bounced' || m.status === 'failed').length,
@@ -917,16 +963,23 @@ export class CampaignsRepository {
     // Query calls in this campaign to determine state
     const { data: callsData } = await this.supabase
       .from('call_sessions')
-      .select('id, lead_id, status, created_at')
+      .select('id, lead_id, status, failure_reason, created_at')
       .eq('campaign_id', campaignId)
-      .in('lead_id', leadIds);
+      .in('lead_id', leadIds)
+      .order('created_at', { ascending: false });
 
     const callsByLead = new Map<string, number>();
     const latestCallStatus = new Map<string, string>();
+    const latestCallFailure = new Map<string, string>();
+    const latestCallTime = new Map<string, string>();
     for (const c of callsData ?? []) {
       if (c.lead_id) {
         callsByLead.set(c.lead_id, (callsByLead.get(c.lead_id) ?? 0) + 1);
-        latestCallStatus.set(c.lead_id, c.status);
+        if (!latestCallStatus.has(c.lead_id)) {
+          latestCallStatus.set(c.lead_id, c.status);
+          if (c.created_at) latestCallTime.set(c.lead_id, c.created_at);
+          if ((c as any).failure_reason) latestCallFailure.set(c.lead_id, (c as any).failure_reason);
+        }
       }
     }
 
@@ -934,7 +987,8 @@ export class CampaignsRepository {
       const lead = leadMap.get(r.lead_id);
       const callAttempts = callsByLead.get(r.lead_id) ?? 0;
       const attempts = Math.max(Number(r.attempt_count ?? 0), callAttempts);
-      const status = r.outcome || latestCallStatus.get(r.lead_id);
+      const latestCallSt = latestCallStatus.get(r.lead_id);
+      const status = r.outcome || latestCallSt;
       const state =
         r.state && r.state !== 'queued'
           ? r.state
@@ -944,17 +998,31 @@ export class CampaignsRepository {
               : r.state || 'queued'
             : 'queued';
 
+      let callingStatus = 'pending';
+      if (latestCallSt === 'ringing') callingStatus = 'ringing';
+      else if (latestCallSt === 'in_progress') callingStatus = 'connected';
+      else if (latestCallSt === 'registered' || latestCallSt === 'queued' || latestCallSt === 'initiated') callingStatus = 'dialing';
+      else if (state === 'calling') callingStatus = 'dispatching';
+      else if (state === 'queued' && attempts > 0) callingStatus = 'retry_pending';
+      else if (r.qualification_outcome === 'QUALIFIED') callingStatus = 'qualified';
+      else if (['NOT_QUALIFIED', 'NOT_INTERESTED', 'REJECTED'].includes(String(r.qualification_outcome || '').toUpperCase())) callingStatus = 'rejected';
+      else if (latestCallSt === 'no_answer' || r.outcome === 'no_answer') callingStatus = 'no_answer';
+      else if (latestCallSt === 'failed' || r.outcome === 'provider_failed' || r.outcome === 'invalid_number') callingStatus = 'failed';
+      else if (state === 'completed') callingStatus = 'completed';
+
       return {
         id: r.id,
         campaignId: r.campaign_id,
         leadId: r.lead_id,
         state,
+        callingStatus,
         attemptCount: attempts,
         maxAttempts: Number(r.max_attempts ?? 3),
         outcome: status ?? null,
         qualificationOutcome: r.qualification_outcome ?? null,
         nextAttemptAt: r.next_attempt_at ?? null,
-        lastAttemptAt: r.last_attempt_at ?? null,
+        lastAttemptAt: r.last_attempt_at ?? latestCallTime.get(r.lead_id) ?? null,
+        lastError: r.last_error ?? latestCallFailure.get(r.lead_id) ?? null,
         lead: {
           id: r.lead_id,
           fullName: lead?.name || 'Unknown Contact',
@@ -1180,10 +1248,30 @@ export class CampaignsRepository {
     return null;
   }
 
+  async clearPostponedBlocks(campaignId: string): Promise<void> {
+    if (isMockDevMode()) return;
+    try {
+      await this.supabase
+        .from('campaign_enrollments')
+        .update({
+          next_attempt_at: null,
+          last_error: null,
+          updated_at: new Date().toISOString(),
+        } as any)
+        .eq('campaign_id', campaignId)
+        .eq('state', 'queued')
+        .eq('attempt_count', 0)
+        .in('outcome', ['canary_filtered', 'outside_local_hours']);
+    } catch {
+      // Non-blocking
+    }
+  }
+
   async updateAttempt(
     campaignLeadId: string,
     outcome: string,
-    nextAttemptAt: string | null
+    nextAttemptAt: string | null,
+    lastError?: string | null
   ): Promise<void> {
     const nowIso = new Date().toISOString();
 
@@ -1238,6 +1326,7 @@ export class CampaignsRepository {
           .update({
             state: 'completed',
             outcome,
+            last_error: lastError ?? null,
             next_attempt_at: null,
             claimed_by: null,
             claimed_at: null,
@@ -1256,11 +1345,12 @@ export class CampaignsRepository {
       await this.supabase
         .from('campaign_enrollments')
         .update({
-          state: canRetry ? 'queued' : 'completed',
+          state: isPostpone ? 'queued' : canRetry ? 'queued' : 'completed',
           attempt_count: nextAttempts,
           outcome,
-          next_attempt_at: canRetry ? nextAttemptAt : null,
-          last_attempt_at: nowIso,
+          last_error: lastError ?? null,
+          next_attempt_at: isPostpone ? nextAttemptAt : canRetry ? nextAttemptAt : null,
+          last_attempt_at: isPostpone ? row.last_attempt_at : nowIso,
           claimed_by: null,
           claimed_at: null,
           updated_at: nowIso,

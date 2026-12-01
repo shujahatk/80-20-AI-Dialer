@@ -1,7 +1,8 @@
 /**
  * 80/20 AI DIALER — Sidebar Structure & RBAC Navigation Suite
- * Verifies the simplified 3-item primary navigation (Dashboard, Leads, Campaigns)
- * and 12-item collapsible More secondary navigation.
+ * Verifies the simplified 9-item navigation (Dashboard, Leads, Campaigns,
+ * Workstation, Qualified Pipeline, Email Workspace, DNC Search List,
+ * Manual Dialpad, Settings & Gateways) and absence of removed legacy items.
  */
 
 const assert = require('assert');
@@ -16,53 +17,53 @@ const expectedMain = [
   { id: 'dashboard', href: '/dashboard', name: 'Dashboard', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
   { id: 'leads', href: '/leads', name: 'Leads', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
   { id: 'campaigns', href: '/campaigns', name: 'Campaigns', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive'] },
+  { id: 'workstation', href: '/workstation', name: 'Workstation', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
+  { id: 'qualified-pipeline', href: '/leads?status=qualified', name: 'Qualified Pipeline', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
+  { id: 'emails', href: '/emails', name: 'Email Workspace', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive'] },
+  { id: 'dnc-search', href: '/leads?status=dnc', name: 'DNC Search List', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
+  { id: 'manual-dialpad', href: '/workstation?action=dial', name: 'Manual Dialpad', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
+  { id: 'settings', href: '/settings', name: 'Settings & Gateways', allowedRoles: ['admin'] },
 ];
 
-const expectedMore = [
-  { id: 'workstation', href: '/workstation', name: 'Workstation', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
-  { id: 'active-call', href: '/workstation?tab=console', name: 'Active Call Console', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
-  { id: 'callback-queue', href: '/workstation?tab=callbacks', name: 'Callback Queue', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
-  { id: 'calls', href: '/calls', name: 'Calls & Recordings', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
-  { id: 'qualified-pipeline', href: '/leads?status=qualified', name: 'Qualified Pipeline', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
-  { id: 'analytics', href: '/analytics', name: 'Analytics', allowedRoles: ['admin', 'manager', 'executive', 'viewer'] },
-  { id: 'import-csv', href: '/leads?action=import', name: 'Import CSV', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
-  { id: 'dnc-search', href: '/leads?status=dnc', name: 'DNC Search List', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
-  { id: 'handoff-queue', href: '/workstation?tab=handoffs', name: 'Handoff Queue', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
-  { id: 'manual-dialpad', href: '/workstation?action=dial', name: 'Manual Dialpad', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
-  { id: 'agents', href: '/agents', name: 'AI Agents Studio', allowedRoles: ['admin', 'manager'] },
-  { id: 'settings', href: '/settings', name: 'Settings & Gateways', allowedRoles: ['admin'] },
+const removedIds = [
+  'active-call',
+  'callback-queue',
+  'calls',
+  'analytics',
+  'import-csv',
+  'handoff-queue',
+  'agents',
 ];
 
 const sidebarSource = fs.readFileSync(path.join(__dirname, '..', 'components', 'layout', 'Sidebar.tsx'), 'utf8');
 
-console.log('--- 1. ESSENTIAL PRIMARY MODULES (EXACTLY 3 REQUIRED: Dashboard, Leads, Campaigns) ---');
-assert.strictEqual(expectedMain.length, 3, 'Must have exactly 3 primary items');
+console.log('--- 1. ESSENTIAL PRIMARY MODULES (EXACTLY 9 REQUIRED) ---');
+assert.strictEqual(expectedMain.length, 9, 'Must have exactly 9 primary items');
 assert.ok(sidebarSource.includes('w-[212px]'), 'Sidebar expanded width must be compact (212px)');
 assert.ok(sidebarSource.includes('w-[68px]'), 'Sidebar collapsed width must be compact (68px)');
 expectedMain.forEach((item, idx) => {
   assert.ok(sidebarSource.includes(`id: '${item.id}'`), `Sidebar must define primary item ${item.id}`);
-  console.log(`[PASS] Main [${idx + 1}/3]: "${item.name}" -> ${item.href}`);
+  console.log(`[PASS] Main [${idx + 1}/9]: "${item.name}" -> ${item.href}`);
 });
 
-console.log('\n--- 2. SECONDARY / ADMIN MODULES IN "MORE" SECTION ---');
-expectedMore.forEach((item, idx) => {
-  assert.ok(sidebarSource.includes(`id: '${item.id}'`), `Sidebar More section must preserve ${item.id}`);
-  console.log(`[PASS] More [${idx + 1}/${expectedMore.length}]: "${item.name}" -> ${item.href}`);
+console.log('\n--- 2. REMOVED LEGACY ITEMS ARE ABSENT ---');
+removedIds.forEach((id) => {
+  assert.ok(!sidebarSource.includes(`id: '${id}'`), `Removed sidebar item "${id}" must not exist`);
+  console.log(`[PASS] Removed item "${id}" is absent`);
 });
 
 console.log('\n--- 3. ROLE-BASED ACCESS CONTROL (RBAC) MATRIX ---');
 const roles = ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'];
 roles.forEach((role) => {
   const visibleMain = expectedMain.filter((i) => i.allowedRoles.includes(role));
-  const visibleMore = expectedMore.filter((i) => i.allowedRoles.includes(role));
   assert.ok(visibleMain.length > 0, `Role ${role} must see at least 1 main module`);
-  console.log(`[PASS] Role "${role}": ${visibleMain.length} main modules, ${visibleMore.length} more modules`);
+  console.log(`[PASS] Role "${role}": ${visibleMain.length} modules visible`);
 });
 
 console.log('\n--- 4. QUERY-AWARE ROUTE MATCHING & DISAMBIGUATION ---');
 function matchScore(href, pathname, search) {
-  const [path, query = ''] = href.split('?');
-  if (path !== pathname) return -1;
+  const [p, query = ''] = href.split('?');
+  if (p !== pathname) return -1;
   const wanted = new URLSearchParams(query);
   const current = new URLSearchParams(search);
   for (const [key, value] of wanted.entries()) {
@@ -71,27 +72,20 @@ function matchScore(href, pathname, search) {
   return Array.from(wanted.keys()).length;
 }
 
-const allItems = [...expectedMain, ...expectedMore];
 const testCases = [
   { url: '/dashboard', search: '', expectedId: 'dashboard' },
   { url: '/leads', search: '', expectedId: 'leads' },
   { url: '/campaigns', search: '', expectedId: 'campaigns' },
   { url: '/workstation', search: '', expectedId: 'workstation' },
-  { url: '/workstation', search: 'tab=console', expectedId: 'active-call' },
-  { url: '/workstation', search: 'tab=callbacks', expectedId: 'callback-queue' },
-  { url: '/workstation', search: 'tab=handoffs', expectedId: 'handoff-queue' },
   { url: '/workstation', search: 'action=dial', expectedId: 'manual-dialpad' },
-  { url: '/leads', search: 'action=import', expectedId: 'import-csv' },
   { url: '/leads', search: 'status=qualified', expectedId: 'qualified-pipeline' },
   { url: '/leads', search: 'status=dnc', expectedId: 'dnc-search' },
-  { url: '/calls', search: '', expectedId: 'calls' },
-  { url: '/analytics', search: '', expectedId: 'analytics' },
-  { url: '/agents', search: '', expectedId: 'agents' },
+  { url: '/emails', search: '', expectedId: 'emails' },
   { url: '/settings', search: '', expectedId: 'settings' },
 ];
 
 testCases.forEach((tc) => {
-  const scored = allItems.map((item) => ({
+  const scored = expectedMain.map((item) => ({
     id: item.id,
     score: matchScore(item.href, tc.url, tc.search),
   }));
@@ -102,6 +96,6 @@ testCases.forEach((tc) => {
 });
 
 console.log('\n========================================================================');
-console.log('SIDEBAR NAVIGATION TESTS: ALL PASSED (36 / 36 CHECKS)');
+console.log('SIDEBAR NAVIGATION TESTS: ALL PASSED');
 console.log('========================================================================\n');
 process.exit(0);

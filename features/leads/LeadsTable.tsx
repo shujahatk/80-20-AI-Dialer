@@ -185,7 +185,14 @@ export const LeadsTable: React.FC<LeadsTableProps> = ({
                       </div>
                     </TableCell>
                     <TableCell className="py-2.5 text-[13px] font-medium text-on-surface">
-                      {lead.company || '—'}
+                      <div className="truncate">{lead.company || '—'}</div>
+                      {(lead.city || lead.state || lead.website) && (
+                        <div className="truncate text-[11px] text-on-surface-variant">
+                          {[lead.city, lead.state].filter(Boolean).join(', ')}
+                          {(lead.city || lead.state) && lead.website ? ' · ' : ''}
+                          {lead.website || ''}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="min-w-[160px] py-2.5">
                       <div className="font-mono text-[12.5px] tabular-nums text-on-surface">

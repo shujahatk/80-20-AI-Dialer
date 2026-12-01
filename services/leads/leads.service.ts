@@ -107,10 +107,15 @@ export class LeadsService {
     return {
       id: row.id,
       name: row.full_name || row.name || 'Unnamed lead',
+      firstName: (row as any).first_name || '',
+      lastName: (row as any).last_name || '',
       company: row.company_name || row.company || '—',
       phone: formatDisplayPhone(row.phone_e164 || row.phone || ''),
       title: row.job_title || row.title || '',
       email: row.email ?? undefined,
+      website: (row as any).website || '',
+      city: row.city || '',
+      state: (row as any).state || row.region || '',
       timezone: tzDisplay,
       localTime: '02:45 PM CST',
       fleetSize,
@@ -476,9 +481,11 @@ export class LeadsService {
       phone: validated.phone,
       phone_e164: phoneE164 || validated.phone,
       email: validated.email ? validated.email.toLowerCase() : null,
+      website: validated.website || null,
       country: validated.country,
-      region: validated.region,
+      region: validated.state || validated.region,
       city: validated.city,
+      state: validated.state || validated.region || null,
       timezone: validated.timezone,
       source: validated.source,
       status: validated.status,
@@ -573,8 +580,15 @@ export class LeadsService {
       updatePayload.job_title = validated.jobTitle;
     }
     if (validated.email !== undefined) updatePayload.email = validated.email ? validated.email.toLowerCase() : null;
-    if (validated.city) updatePayload.city = validated.city;
-    if (validated.region) updatePayload.region = validated.region;
+    if (validated.website !== undefined) (updatePayload as any).website = validated.website || null;
+    if (validated.city !== undefined) updatePayload.city = validated.city;
+    if (validated.state !== undefined) {
+      (updatePayload as any).state = validated.state || null;
+      updatePayload.region = validated.state || updatePayload.region;
+    } else if (validated.region) {
+      updatePayload.region = validated.region;
+      (updatePayload as any).state = validated.region;
+    }
     if (validated.country) updatePayload.country = validated.country;
     if (validated.timezone) updatePayload.timezone = validated.timezone;
     if (validated.status) updatePayload.status = validated.status;

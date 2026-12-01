@@ -31,6 +31,7 @@ import {
 import { PageShell } from '@/components/ui/page-shell';
 import { Badge } from '@/components/ui/badge';
 import { authenticatedFetch } from '@/lib/api/client';
+import { OutcomeTemplatesEditor } from '@/features/emails/OutcomeTemplatesEditor';
 
 interface LeadItem {
   id: string;
@@ -82,7 +83,7 @@ interface EmailHistoryItem {
 }
 
 export default function EmailWorkspacePage() {
-  const [activeTab, setActiveTab] = useState<'compose' | 'history'>('compose');
+  const [activeTab, setActiveTab] = useState<'templates' | 'compose' | 'history'>('templates');
   const [mode, setMode] = useState<'mode_a_uploaded' | 'mode_b_generated'>('mode_a_uploaded');
 
   // Campaigns & Leads Data
@@ -441,18 +442,28 @@ export default function EmailWorkspacePage() {
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-bold tracking-tight text-white">Commercial Email Workspace</h1>
             <span className="flex items-center gap-1.5 rounded-full bg-[#13241D] px-2.5 py-0.5 text-[11px] font-semibold text-[#5FA788] border border-[#283B32]">
-              <Sparkles className="h-3 w-3" />
-              Two-Mode Claude Engine
+              <Mail className="h-3 w-3" />
+              Automated Outcome Templates • Resend
             </span>
           </div>
           <p className="mt-1 text-[12.5px] text-zinc-400">
-            Resend-powered autonomous follow-up, Mode A uploaded content personalization, and Mode B zero-hallucination B2B composition.
+            Configure No Answer, Qualified, and Rejected email templates per campaign, preview dynamic fields, and track Resend delivery status.
           </p>
         </div>
 
         {/* Tab Switcher & Quick Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center rounded-lg border border-border bg-[#0E1412] p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('templates')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
+                activeTab === 'templates' ? 'bg-[#192E25] text-[#5FA788] shadow-xs' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5" />
+              <span>Outcome Templates</span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveTab('compose')}
@@ -461,7 +472,7 @@ export default function EmailWorkspacePage() {
               }`}
             >
               <Sliders className="h-3.5 w-3.5" />
-              <span>Studio & Compose</span>
+              <span>Manual Send</span>
             </button>
             <button
               type="button"
@@ -512,6 +523,9 @@ export default function EmailWorkspacePage() {
           </button>
         </div>
       )}
+
+      {/* TAB 0: OUTCOME TEMPLATES */}
+      {activeTab === 'templates' && <OutcomeTemplatesEditor />}
 
       {/* TAB 1: COMPOSE & STUDIO */}
       {activeTab === 'compose' && (

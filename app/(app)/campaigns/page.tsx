@@ -46,6 +46,7 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
   const [isNewCampaignOpen, setIsNewCampaignOpen] = useState(false);
   const [selectedCampaignForEdit, setSelectedCampaignForEdit] = useState<Campaign | null>(null);
   const [selectedCampaignIdForDrawer, setSelectedCampaignIdForDrawer] = useState<string | null>(null);
+  const [drawerInitialTab, setDrawerInitialTab] = useState<'overview' | 'leads' | 'calls' | 'performance' | 'configuration'>('overview');
   const [selectedCampaignForDelete, setSelectedCampaignForDelete] = useState<Campaign | null>(null);
 
   const showToast = (msg: string) => {
@@ -105,6 +106,15 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
     loadCampaigns();
   }, [loadCampaigns]);
 
+  useEffect(() => {
+    const hasRunning = campaigns.some((c) => c.status === 'running' || c.status === 'live');
+    if (!hasRunning) return;
+    const timer = setInterval(() => {
+      loadCampaigns({ force: true });
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [campaigns, loadCampaigns]);
+
   const handleCampaignAction = async (campaignId: string, action: 'start' | 'pause' | 'resume') => {
     try {
       const res = await fetch(`/api/campaigns/${campaignId}/actions`, {
@@ -117,7 +127,7 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
         showToast(data.error || `Failed to ${action} campaign`);
         return;
       }
-      showToast(`Campaign ${action}ed successfully.`);
+      showToast(data.warning ? data.warning : `Campaign ${action}ed successfully.`);
       invalidateCachePrefix('/api/campaigns');
       await loadCampaigns({ force: true });
     } catch (err: unknown) {
@@ -232,7 +242,14 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
                 onArchive={() => handleArchiveCampaign(featuredCampaign)}
                 onRestore={() => handleRestoreCampaign(featuredCampaign)}
                 onDelete={() => setSelectedCampaignForDelete(featuredCampaign)}
-                onViewDetails={() => setSelectedCampaignIdForDrawer(featuredCampaign.id)}
+                onViewDetails={() => {
+                  setDrawerInitialTab('overview');
+                  setSelectedCampaignIdForDrawer(featuredCampaign.id);
+                }}
+                onViewLeads={() => {
+                  setDrawerInitialTab('leads');
+                  setSelectedCampaignIdForDrawer(featuredCampaign.id);
+                }}
               />
             )}
 
@@ -264,7 +281,10 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
               onArchiveCampaign={(campaign) => handleArchiveCampaign(campaign)}
               onRestoreCampaign={(campaign) => handleRestoreCampaign(campaign)}
               onDeleteCampaign={(campaign) => setSelectedCampaignForDelete(campaign)}
-              onViewCampaignDetails={(campaign) => setSelectedCampaignIdForDrawer(campaign.id)}
+              onViewCampaignDetails={(campaign) => {
+                setDrawerInitialTab('overview');
+                setSelectedCampaignIdForDrawer(campaign.id);
+              }}
             />
           </div>
         )}
@@ -329,6 +349,7 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
         <CampaignDrawer
           isOpen={Boolean(selectedCampaignIdForDrawer)}
           campaignId={selectedCampaignIdForDrawer}
+          initialTab={drawerInitialTab}
           onClose={() => setSelectedCampaignIdForDrawer(null)}
           onActionComplete={() => {
             invalidateCachePrefix('/api/campaigns');

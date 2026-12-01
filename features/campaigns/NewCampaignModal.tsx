@@ -107,10 +107,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   // Scheduling
   const [launchMode, setLaunchMode] = useState<'now' | 'schedule'>('now');
   const [scheduledDateTime, setScheduledDateTime] = useState('');
-  const [callingDays, setCallingDays] = useState<number[]>([1, 2, 3, 4, 5]); // Mon-Fri
-  const [callingWindowStart, setCallingWindowStart] = useState('09:00');
-  const [callingWindowEnd, setCallingWindowEnd] = useState('17:00');
-  const [timezone, setTimezone] = useState('America/New_York');
+  const [callingDays, setCallingDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]); // Immediate / All days
+  const [callingWindowStart, setCallingWindowStart] = useState('00:00');
+  const [callingWindowEnd, setCallingWindowEnd] = useState('23:59');
+  const [timezone, setTimezone] = useState('UTC');
 
   // Load leads and agents when modal opens
   useEffect(() => {
@@ -140,8 +140,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
           const rawAgents = Array.isArray(agentsJson.data)
             ? agentsJson.data
             : Array.isArray(agentsJson.agents)
-            ? agentsJson.agents
-            : [];
+              ? agentsJson.agents
+              : [];
           if (rawAgents.length > 0) {
             setAvailableAgents(rawAgents);
             setAgentId(rawAgents[0].id);
@@ -392,22 +392,20 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                   onClick={() => {
                     if (s.num < step) setStep(s.num as any);
                   }}
-                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left transition-all ${
-                    isCurrent
-                      ? 'bg-primary/10 border border-primary/25 text-primary'
-                      : isPast
+                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left transition-all ${isCurrent
+                    ? 'bg-primary/10 border border-primary/25 text-primary'
+                    : isPast
                       ? 'hover:bg-surface-secondary text-on-surface'
                       : 'text-on-surface-muted opacity-60 cursor-not-allowed'
-                  }`}
+                    }`}
                 >
                   <div
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-semibold ${
-                      isPast
-                        ? 'bg-primary text-white'
-                        : isCurrent
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-semibold ${isPast
+                      ? 'bg-primary text-white'
+                      : isCurrent
                         ? 'bg-primary text-white'
                         : 'border border-border bg-surface-secondary text-on-surface-muted'
-                    }`}
+                      }`}
                   >
                     {isPast ? <Check className="h-3.5 w-3.5" /> : s.num}
                   </div>
@@ -483,11 +481,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                       <div
                         key={ag.id}
                         onClick={() => setAgentId(ag.id)}
-                        className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-all ${
-                          isSelected
-                            ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
-                            : 'border-border bg-surface hover:bg-surface-secondary'
-                        }`}
+                        className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-all ${isSelected
+                          ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                          : 'border-border bg-surface hover:bg-surface-secondary'
+                          }`}
                       >
                         <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${isSelected ? 'bg-primary text-white' : 'bg-surface-secondary text-on-surface-variant'}`}>
                           <PhoneCall className="h-4 w-4" />
@@ -535,11 +532,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                           setSelectedPresetId(preset.id);
                           setDesiredOutcome(preset.description);
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                          isSelected
-                            ? 'bg-primary text-white shadow-xs'
-                            : 'bg-surface border border-border text-on-surface hover:bg-surface-secondary'
-                        }`}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${isSelected
+                          ? 'bg-primary text-white shadow-xs'
+                          : 'bg-surface border border-border text-on-surface hover:bg-surface-secondary'
+                          }`}
                       >
                         <span>{preset.title}</span>
                         <span className={`text-[10px] px-1 rounded ${isSelected ? 'bg-white/20' : 'bg-surface-secondary text-on-surface-muted'}`}>
@@ -576,11 +572,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 </div>
                 {/* Capacity Counter */}
                 <div className="flex items-center gap-2 self-start sm:self-auto">
-                  <div className={`px-3 py-1 rounded-lg border font-mono text-[12px] font-semibold ${
-                    leadStats.isOverCapacity
-                      ? 'border-error bg-error-surface text-error'
-                      : 'border-primary/20 bg-primary/10 text-primary'
-                  }`}>
+                  <div className={`px-3 py-1 rounded-lg border font-mono text-[12px] font-semibold ${leadStats.isOverCapacity
+                    ? 'border-error bg-error-surface text-error'
+                    : 'border-primary/20 bg-primary/10 text-primary'
+                    }`}>
                     {leadStats.totalSelected} / {leadStats.capacityLimit} Leads Selected
                   </div>
                 </div>
@@ -603,18 +598,16 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setLeadEligibilityFilter('all')}
-                    className={`h-7 px-2.5 rounded text-[11.5px] font-medium transition-colors ${
-                      leadEligibilityFilter === 'all' ? 'bg-primary text-white' : 'border border-border hover:bg-surface-secondary text-on-surface'
-                    }`}
+                    className={`h-7 px-2.5 rounded text-[11.5px] font-medium transition-colors ${leadEligibilityFilter === 'all' ? 'bg-primary text-white' : 'border border-border hover:bg-surface-secondary text-on-surface'
+                      }`}
                   >
                     All ({availableLeads.length})
                   </button>
                   <button
                     type="button"
                     onClick={() => setLeadEligibilityFilter('callable')}
-                    className={`h-7 px-2.5 rounded text-[11.5px] font-medium transition-colors ${
-                      leadEligibilityFilter === 'callable' ? 'bg-primary text-white' : 'border border-border hover:bg-surface-secondary text-on-surface'
-                    }`}
+                    className={`h-7 px-2.5 rounded text-[11.5px] font-medium transition-colors ${leadEligibilityFilter === 'callable' ? 'bg-primary text-white' : 'border border-border hover:bg-surface-secondary text-on-surface'
+                      }`}
                   >
                     Callable Only ({leadStats.availableCallableTotal})
                   </button>
@@ -756,11 +749,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div
                     onClick={() => setLaunchMode('now')}
-                    className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-all ${
-                      launchMode === 'now'
-                        ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
-                        : 'border-border bg-surface hover:bg-surface-secondary'
-                    }`}
+                    className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-all ${launchMode === 'now'
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                      : 'border-border bg-surface hover:bg-surface-secondary'
+                      }`}
                   >
                     <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${launchMode === 'now' ? 'bg-primary text-white' : 'bg-surface-secondary text-on-surface-variant'}`}>
                       <Rocket className="h-4 w-4" />
@@ -778,11 +770,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
 
                   <div
                     onClick={() => setLaunchMode('schedule')}
-                    className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-all ${
-                      launchMode === 'schedule'
-                        ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
-                        : 'border-border bg-surface hover:bg-surface-secondary'
-                    }`}
+                    className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-all ${launchMode === 'schedule'
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                      : 'border-border bg-surface hover:bg-surface-secondary'
+                      }`}
                   >
                     <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${launchMode === 'schedule' ? 'bg-primary text-white' : 'bg-surface-secondary text-on-surface-variant'}`}>
                       <CalendarClock className="h-4 w-4" />
@@ -850,11 +841,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         key={d.num}
                         type="button"
                         onClick={() => toggleDay(d.num)}
-                        className={`h-7 px-3 rounded-md text-[12px] font-medium transition-colors ${
-                          isSelected
-                            ? 'bg-primary text-white'
-                            : 'border border-border bg-surface text-on-surface-variant hover:bg-surface-secondary'
-                        }`}
+                        className={`h-7 px-3 rounded-md text-[12px] font-medium transition-colors ${isSelected
+                          ? 'bg-primary text-white'
+                          : 'border border-border bg-surface text-on-surface-variant hover:bg-surface-secondary'
+                          }`}
                       >
                         {d.label}
                       </button>
@@ -1081,8 +1071,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     {isSubmitting
                       ? 'Creating...'
                       : launchMode === 'now'
-                      ? 'Launch Campaign'
-                      : 'Schedule Campaign'}
+                        ? 'Launch Campaign'
+                        : 'Schedule Campaign'}
                   </span>
                 </button>
               </>

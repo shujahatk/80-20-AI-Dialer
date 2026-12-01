@@ -19,8 +19,8 @@ export const EditCampaignModal: React.FC<EditCampaignModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [callingWindowStart, setCallingWindowStart] = useState('09:00');
-  const [callingWindowEnd, setCallingWindowEnd] = useState('17:00');
+  const [callingWindowStart, setCallingWindowStart] = useState('00:00');
+  const [callingWindowEnd, setCallingWindowEnd] = useState('23:59');
   const [maxAttempts, setMaxAttempts] = useState('4');
   const [retryDelayMinutes, setRetryDelayMinutes] = useState('60');
   const [concurrencyLimit, setConcurrencyLimit] = useState('10');
@@ -31,8 +31,8 @@ export const EditCampaignModal: React.FC<EditCampaignModalProps> = ({
     if (campaign) {
       setName(campaign.name);
       setDescription(campaign.description || '');
-      setCallingWindowStart(campaign.callingWindowStart || '09:00');
-      setCallingWindowEnd(campaign.callingWindowEnd || '17:00');
+      setCallingWindowStart(campaign.callingWindowStart || '00:00');
+      setCallingWindowEnd(campaign.callingWindowEnd || '23:59');
       setMaxAttempts(String(campaign.maxAttempts || 4));
       setRetryDelayMinutes(String(campaign.retryDelayMinutes || 60));
       setConcurrencyLimit(String(campaign.concurrentLines || 10));

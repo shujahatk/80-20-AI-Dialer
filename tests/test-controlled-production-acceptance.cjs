@@ -616,8 +616,8 @@ async function runControlledProductionAcceptance() {
   // ---------------------------------------------------------------------------
   // SECTION 6: Email Safeguards (Zero Live Emails Sent)
   // ---------------------------------------------------------------------------
-  await check('Step 6.1: Verify SENDABLE_STATUSES contains ONLY QUALIFIED', async () => {
-    assert.deepStrictEqual(SENDABLE_STATUSES, ['QUALIFIED'], 'Email pipeline must strictly gate on QUALIFIED status');
+  await check('Step 6.1: Verify SENDABLE_STATUSES supports QUALIFIED, NO_ANSWER, and NOT_INTERESTED outcome templates', async () => {
+    assert.deepStrictEqual(SENDABLE_STATUSES, ['QUALIFIED', 'NO_ANSWER', 'NOT_INTERESTED'], 'Email pipeline must gate on supported outcome statuses');
   });
 
   await check('Step 6.2: Qualified Lead A with valid email is eligible for personalized follow-up', async () => {

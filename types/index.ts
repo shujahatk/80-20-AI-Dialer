@@ -85,10 +85,15 @@ export interface LeadNextAction {
 export interface Lead {
   id: string;
   name: string;
+  firstName?: string;
+  lastName?: string;
   company: string;
   phone: string;
   title?: string;
   email?: string;
+  website?: string;
+  city?: string;
+  state?: string;
   timezone?: string;
   localTime?: string;
   fleetSize?: string;
@@ -277,6 +282,15 @@ export interface CampaignProgressMetrics {
   progressPercent: number;
   unqualified?: number;
   pendingRetries?: number;
+  pending?: number;
+  dispatching?: number;
+  dialing?: number;
+  ringing?: number;
+  noAnswer?: number;
+  rejected?: number;
+  activeCalls?: number;
+  lastDispatchedAt?: string | null;
+  lastError?: string | null;
   emailsSent?: number;
   emailsDelivered?: number;
   emailsBounced?: number;
@@ -324,6 +338,13 @@ export interface Campaign {
   emailInstructions?: string | null;
   emailLawfulBasis?: string | null;
   emailLawfulBasisNote?: string | null;
+  outcomeTemplates?: Partial<Record<'no_answer' | 'qualified' | 'rejected', {
+    enabled: boolean;
+    subject: string;
+    body: string;
+    signature?: string | null;
+    attachments?: string[];
+  }>> | null;
 }
 
 // =============================================================================

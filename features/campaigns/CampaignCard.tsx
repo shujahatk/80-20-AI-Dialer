@@ -10,6 +10,7 @@ interface CampaignCardProps {
   onPause?: () => void;
   onResume?: () => void;
   onViewDetails?: () => void;
+  onViewLeads?: () => void;
   onEdit?: () => void;
   onArchive?: () => void;
   onRestore?: () => void;
@@ -22,6 +23,7 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
   onPause,
   onResume,
   onViewDetails,
+  onViewLeads,
   onEdit,
   onArchive,
   onRestore,
@@ -89,6 +91,19 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
   const connectedCount = campaign.detailedMetrics?.connected ?? campaign.stats?.connectedPickups ?? 0;
   const qualifiedCount = campaign.detailedMetrics?.qualified ?? campaign.stats?.aiQualified ?? 0;
   const appointmentsCount = campaign.detailedMetrics?.appointments ?? campaign.stats?.bookedAppointments ?? 0;
+  const m = campaign.detailedMetrics;
+  const pendingCount = m?.pending ?? m?.remaining ?? Math.max(0, campaign.leadCount - calledCount);
+  const dispatchingCount = m?.dispatching ?? 0;
+  const dialingCount = m?.dialing ?? 0;
+  const ringingCount = m?.ringing ?? 0;
+  const completedCount = m?.completed ?? 0;
+  const noAnswerCount = m?.noAnswer ?? 0;
+  const rejectedCount = m?.rejected ?? m?.unqualified ?? 0;
+  const failedCount = m?.failed ?? 0;
+  const retryPendingCount = m?.pendingRetries ?? 0;
+  const activeCallsCount = m?.activeCalls ?? (dispatchingCount + dialingCount + ringingCount);
+  const lastDispatchedAt = m?.lastDispatchedAt;
+  const lastError = m?.lastError;
 
   return (
     <div className="rm-card flex flex-col gap-4 p-5">
@@ -171,6 +186,55 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
             {appointmentsCount.toLocaleString()}
           </span>
         </div>
+      </div>
+
+      {/* Real-Time Telemetry & Status Breakdown */}
+      <div className="flex flex-col gap-2.5 rounded-lg bg-surface-secondary/70 p-3 border border-border">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+          <div className="flex items-center gap-3 flex-wrap">
+            {isRunning && (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-success">
+                <span className="h-2 w-2 rounded-full bg-success animate-pulse" />
+                Live Telemetry
+              </span>
+            )}
+            <span className="text-on-surface-variant">
+              Active Calls: <strong className="text-on-surface">{activeCallsCount}</strong>
+            </span>
+            <span className="text-on-surface-variant">
+              Last Dispatch:{' '}
+              <strong className="text-on-surface">
+                {lastDispatchedAt ? new Date(lastDispatchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Not yet dispatched'}
+              </strong>
+            </span>
+          </div>
+          {campaign.startedAt && (
+            <span className="text-on-surface-variant">
+              Started: <strong className="text-on-surface">{new Date(campaign.startedAt).toLocaleString()}</strong>
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Pending: <strong className="text-on-surface">{pendingCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Dispatching: <strong className="text-on-surface">{dispatchingCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Dialing: <strong className="text-on-surface">{dialingCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Ringing: <strong className="text-on-surface">{ringingCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Connected: <strong className="text-success">{connectedCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Completed: <strong className="text-on-surface">{completedCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Qualified: <strong className="text-primary">{qualifiedCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">No Answer: <strong className="text-on-surface">{noAnswerCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Rejected: <strong className="text-on-surface">{rejectedCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Failed: <strong className="text-error">{failedCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Retry Pending: <strong className="text-warning">{retryPendingCount}</strong></span>
+        </div>
+
+        {lastError && (
+          <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-surface px-2.5 py-2 text-[12px] text-warning">
+            <Icon name="warning" size={16} className="shrink-0 mt-0.5" />
+            <span>Last Dispatch Block / Error: <strong>{lastError}</strong></span>
+          </div>
+        )}
       </div>
 
       {/* Footer: AI Persona & Actions */}
@@ -263,10 +327,10 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
           </button>
 
           <button
-            onClick={onViewDetails}
+            onClick={onViewLeads || onViewDetails}
             className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-surface-secondary text-on-surface hover:bg-surface-elevated font-semibold transition-colors border border-border"
             type="button"
-            title="View campaign details"
+            title="View campaign leads"
           >
             <span>View Leads</span>
             <Icon name="arrow_forward" size={16} />

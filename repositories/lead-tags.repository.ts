@@ -6,7 +6,7 @@ export type LeadTagInsert = Database['public']['Tables']['lead_tags']['Insert'];
 export type LeadTagUpdate = Database['public']['Tables']['lead_tags']['Update'];
 
 export class LeadTagsRepository {
-  constructor(private readonly supabase: SupabaseClient<Database>) {}
+  constructor(private readonly supabase: SupabaseClient<Database>) { }
 
   async getTagsForLead(leadId: string): Promise<LeadTagRow[]> {
     const { data: assignments, error: assignError } = await this.supabase

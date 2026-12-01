@@ -1,5 +1,4 @@
 import { getServerEnv } from '@/lib/env';
-import { createAnthropicJsonClient } from './claude-json';
 import { hasDocumentedLawfulBasis } from './eligibility';
 import { processFollowUp, type EngineDeps } from './engine';
 import { assessAutomationReadiness } from './readiness';
@@ -9,7 +8,6 @@ import { SupabaseEmailStore } from './supabase-store';
 function productionDeps(): EngineDeps {
   const env = getServerEnv();
   return {
-    claude: createAnthropicJsonClient(),
     sender: createResendSender(),
     now: () => new Date(),
     appUrl: env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL,
@@ -54,7 +52,7 @@ export async function scheduleFollowUp(callId: string, trigger: 'analyzed' | 'co
       senderDomainVerified: settings.senderDomainVerified,
       campaignAuthorized: Boolean(
         dueCall.campaign?.emailFollowupEnabled &&
-          hasDocumentedLawfulBasis(dueCall.campaign.lawfulBasis, dueCall.campaign.lawfulBasisNote)
+        hasDocumentedLawfulBasis(dueCall.campaign.lawfulBasis, dueCall.campaign.lawfulBasisNote)
       ),
     });
     await processFollowUp(store, { ...deps, providerReady: dueReadiness.canEnable, providerBlockers: dueReadiness.blockers }, dueCall);

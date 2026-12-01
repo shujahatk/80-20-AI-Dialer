@@ -470,8 +470,8 @@ async function runSuite() {
   // =========================================================================
   console.log('\n2. Resend Email Automation (Strictly Qualified Leads Only):');
 
-  await itAsync('Test 2.1: SENDABLE_STATUSES contains ONLY QUALIFIED', async () => {
-    assert.deepStrictEqual(SENDABLE_STATUSES, ['QUALIFIED']);
+  await itAsync('Test 2.1: SENDABLE_STATUSES supports QUALIFIED, NO_ANSWER, and NOT_INTERESTED outcome templates', async () => {
+    assert.deepStrictEqual(SENDABLE_STATUSES, ['QUALIFIED', 'NO_ANSWER', 'NOT_INTERESTED']);
   });
 
   await itAsync('Test 2.2: Qualified lead with valid email receives personalized campaign email via Resend', async () => {

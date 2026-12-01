@@ -152,6 +152,8 @@ it('sanitizes input payload to strictly physical columns of remote leads table',
 
   // Must have physical columns
   assert.strictEqual(clean.name, 'John Doe');
+  assert.strictEqual(clean.first_name, 'John');
+  assert.strictEqual(clean.last_name, 'Doe');
   assert.strictEqual(clean.company, 'Acme Corp');
   assert.strictEqual(clean.title, 'Director');
   assert.strictEqual(clean.phone, '+14155550199');
@@ -160,8 +162,6 @@ it('sanitizes input payload to strictly physical columns of remote leads table',
   assert.strictEqual(clean.status, 'TECHNICAL_EVALUATION');
 
   // Must NOT leak virtual fields into remote query
-  assert.strictEqual(clean.first_name, undefined);
-  assert.strictEqual(clean.last_name, undefined);
   assert.strictEqual(clean.company_name, undefined);
   assert.strictEqual(clean.job_title, undefined);
   assert.strictEqual(clean.phone_e164, undefined);

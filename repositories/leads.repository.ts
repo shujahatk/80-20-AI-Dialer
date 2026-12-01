@@ -32,7 +32,7 @@ export interface LeadFilterOptions {
 }
 
 const LEAD_LIST_COLUMNS =
-  'id, organization_id, assigned_to, created_by, name, company, title, email, phone, city, status, temperature, score, deal_value, product, next_action, deleted_at, created_at, updated_at, do_not_call';
+  'id, organization_id, assigned_to, created_by, name, first_name, last_name, company, title, email, phone, website, city, state, status, temperature, score, deal_value, product, next_action, deleted_at, created_at, updated_at, do_not_call';
 
 /**
  * Projects an input payload to only columns physically existing on the remote 'leads' table:
@@ -63,11 +63,18 @@ export function sanitizeRemoteLeadPayload(input: Record<string, any>): Record<st
   if (input.id) clean.id = input.id;
   if (input.organization_id) clean.organization_id = input.organization_id;
   clean.name = computedName;
+  if (input.first_name !== undefined) clean.first_name = String(input.first_name || '').trim() || null;
+  if (input.last_name !== undefined) clean.last_name = String(input.last_name || '').trim() || null;
   if (company !== undefined) clean.company = company;
   if (title !== undefined) clean.title = title;
   if (phone) clean.phone = phone;
   if (input.email !== undefined) clean.email = input.email ? String(input.email).toLowerCase().trim() : null;
+  if (input.website !== undefined) clean.website = input.website ? String(input.website).trim() : null;
   if (input.city !== undefined) clean.city = input.city;
+  if (input.state !== undefined || input.region !== undefined) {
+    const st = input.state !== undefined ? input.state : input.region;
+    clean.state = st ? String(st).trim() : null;
+  }
   if (input.assigned_to !== undefined) clean.assigned_to = input.assigned_to;
   if (input.created_by !== undefined) clean.created_by = input.created_by;
   if (input.notes !== undefined) clean.notes = input.notes;
@@ -111,8 +118,10 @@ export class LeadsRepository {
       is_dnc: row.is_dnc ?? row.do_not_call ?? false,
       is_archived: row.is_archived ?? Boolean(row.deleted_at),
       country: row.country || 'US',
-      region: row.region || '',
+      region: row.region || row.state || '',
       city: row.city || '',
+      state: row.state || row.region || '',
+      website: row.website || '',
       timezone: row.timezone || 'America/Chicago',
       source: row.source || 'manual',
       priority: row.priority || 'medium',

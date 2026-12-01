@@ -106,17 +106,18 @@ export class CampaignsService {
     const qualifiedRate = metrics.connected > 0 ? (metrics.qualified / metrics.connected) * 100 : 0;
     const conversionRate = metrics.connected > 0 ? (metrics.appointments / metrics.connected) * 100 : 0;
 
-    let winStart = row.calling_window_start ?? '09:00';
-    let winEnd = row.calling_window_end ?? '17:00';
+    let winStart = row.calling_window_start ?? '00:00';
+    let winEnd = row.calling_window_end ?? '23:59';
     let tz = row.timezone ?? 'UTC';
-    let days = row.calling_days ?? [1, 2, 3, 4, 5];
+    let days = row.calling_days ?? [0, 1, 2, 3, 4, 5, 6];
     if (row.schedule_window) {
       try {
         const parsed = JSON.parse(row.schedule_window);
-        if (parsed.start) winStart = parsed.start;
-        if (parsed.end) winEnd = parsed.end;
-        if (parsed.timezone) tz = parsed.timezone;
-        if (parsed.days) days = parsed.days;
+        const w = parsed.window || parsed;
+        if (w.start) winStart = w.start;
+        if (w.end) winEnd = w.end;
+        if (w.timezone) tz = w.timezone;
+        if (w.days) days = w.days;
       } catch {
         // Plain string
       }
@@ -186,6 +187,7 @@ export class CampaignsService {
       emailInstructions: unpackCampaignInstructions(row.email_instructions).instructions ?? row.email_instructions ?? null,
       emailLawfulBasis: row.email_lawful_basis ?? null,
       emailLawfulBasisNote: row.email_lawful_basis_note ?? null,
+      outcomeTemplates: unpackCampaignInstructions(row.email_instructions).outcomeTemplates ?? null,
     };
   }
 
@@ -1138,6 +1140,59 @@ export class CampaignsService {
       candidate,
       reason,
     };
+  }
+
+  /**
+   * Immediately dispatches up to min(concurrencyLimit, 3) eligible leads
+   * when a campaign is started or resumed.
+   */
+  async dispatchCampaignBatch(
+    campaignId: string,
+    workerId: string,
+    organizationId?: string,
+    operatorId?: string
+  ): Promise<{
+    dispatchedCount: number;
+    blockedReason: string | null;
+    lastError: string | null;
+    results: unknown[];
+  }> {
+    const orgId = organizationId ?? this.defaultOrgId;
+    await this.repo.clearPostponedBlocks(campaignId);
+
+    const campaign = await this.repo.getById(campaignId, orgId);
+    let concurrency = Number((campaign as any)?.concurrency_limit ?? 3);
+    if ((campaign as any)?.retry_policy && typeof (campaign as any).retry_policy === 'string') {
+      try {
+        const rp = JSON.parse((campaign as any).retry_policy);
+        if (rp.concurrencyLimit) concurrency = Number(rp.concurrencyLimit);
+      } catch { }
+    }
+    const batchSize = Math.max(1, Math.min(concurrency, 3));
+
+    const results: unknown[] = [];
+    let dispatchedCount = 0;
+    let blockedReason: string | null = null;
+    let lastError: string | null = null;
+
+    for (let i = 0; i < batchSize; i++) {
+      const res = await this.dispatchCampaignLead(
+        campaignId,
+        `${workerId}_${i}`,
+        orgId,
+        operatorId
+      );
+      results.push(res);
+      if ((res as any)?.dispatched) {
+        dispatchedCount++;
+      } else {
+        if ((res as any)?.error) lastError = String((res as any).error);
+        if ((res as any)?.reason) blockedReason = String((res as any).reason);
+        break;
+      }
+    }
+
+    return { dispatchedCount, blockedReason, lastError, results };
   }
 
   /**

@@ -32,14 +32,19 @@ export async function POST(
       case 'start':
         updated = await service.startCampaign(id, auth.organizationId, auth.user.id);
         try {
-          dispatchResult = await service.dispatchCampaignLead(
+          dispatchResult = await service.dispatchCampaignBatch(
             id,
             `start_${auth.user.id}`,
             auth.organizationId,
             auth.user.id
           );
-        } catch {
-          // Non-blocking initial dispatch trigger
+        } catch (dispatchErr: any) {
+          dispatchResult = {
+            dispatchedCount: 0,
+            blockedReason: null,
+            lastError: dispatchErr?.message || 'Initial dispatch failed',
+            results: [],
+          };
         }
         break;
       case 'schedule':
@@ -57,14 +62,19 @@ export async function POST(
       case 'resume':
         updated = await service.resumeCampaign(id, auth.organizationId, auth.user.id);
         try {
-          dispatchResult = await service.dispatchCampaignLead(
+          dispatchResult = await service.dispatchCampaignBatch(
             id,
             `resume_${auth.user.id}`,
             auth.organizationId,
             auth.user.id
           );
-        } catch {
-          // Non-blocking initial dispatch trigger
+        } catch (dispatchErr: any) {
+          dispatchResult = {
+            dispatchedCount: 0,
+            blockedReason: null,
+            lastError: dispatchErr?.message || 'Resume dispatch failed',
+            results: [],
+          };
         }
         break;
       case 'complete':
@@ -86,6 +96,7 @@ export async function POST(
       message: `Campaign successfully transitioned to ${action}ed state`,
       data: updated,
       dispatch: dispatchResult,
+      warning: (dispatchResult as any)?.lastError || (dispatchResult as any)?.blockedReason || null,
     });
   } catch (error: unknown) {
     const err = sanitizeError(error);

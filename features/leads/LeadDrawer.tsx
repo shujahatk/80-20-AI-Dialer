@@ -135,10 +135,15 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
         setTags(data.data.tagsList || []);
         setEditForm({
           name: data.data.name || '',
+          firstName: data.data.firstName || '',
+          lastName: data.data.lastName || '',
           title: data.data.title || '',
           company: data.data.company || '',
           phone: data.data.phone || '',
           email: data.data.email || '',
+          website: data.data.website || '',
+          city: data.data.city || '',
+          state: data.data.state || '',
           status: data.data.status || 'new',
           priority: data.data.priority || 'medium',
         });
@@ -314,9 +319,8 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
     if (!lead) return;
     setIsSaving(true);
     try {
-      const parts = editForm.name.trim().split(/\s+/);
-      const firstName = parts[0] || '';
-      const lastName = parts.slice(1).join(' ') || '';
+      const firstName = editForm.firstName?.trim() || editForm.name.trim().split(/\s+/)[0] || '';
+      const lastName = editForm.lastName?.trim() ?? (editForm.name.trim().split(/\s+/).slice(1).join(' ') || '');
 
       const res = await authenticatedFetch(`/api/leads/${lead.id}`, {
         method: 'PATCH',
@@ -324,10 +328,13 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
         body: JSON.stringify({
           firstName,
           lastName,
-          title: editForm.title,
+          jobTitle: editForm.title,
           companyName: editForm.company,
           phone: editForm.phone,
           email: editForm.email || null,
+          website: editForm.website || '',
+          city: editForm.city || '',
+          state: editForm.state || '',
           status: editForm.status,
           priority: editForm.priority,
         }),
@@ -517,13 +524,23 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
             /* EDIT FORM */
             <div className="flex flex-col gap-space-md p-space-md rounded-xl bg-surface-container border border-outline-variant/10">
               <h3 className="font-semibold text-sm text-on-surface">Edit Lead Information</h3>
-              <div>
-                <label className="text-xs text-on-surface-variant block mb-1">Full Name</label>
-                <input
-                  value={editForm.name}
-                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                  className="w-full px-space-sm py-1.5 rounded bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
-                />
+              <div className="grid grid-cols-2 gap-space-sm">
+                <div>
+                  <label className="text-xs text-on-surface-variant block mb-1">First Name</label>
+                  <input
+                    value={editForm.firstName || ''}
+                    onChange={(e) => setEditForm({ ...editForm, firstName: e.target.value })}
+                    className="w-full px-space-sm py-1.5 rounded bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-on-surface-variant block mb-1">Last Name</label>
+                  <input
+                    value={editForm.lastName || ''}
+                    onChange={(e) => setEditForm({ ...editForm, lastName: e.target.value })}
+                    className="w-full px-space-sm py-1.5 rounded bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
+                  />
+                </div>
               </div>
               <div>
                 <label className="text-xs text-on-surface-variant block mb-1">Job Title</label>
@@ -556,6 +573,33 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                   onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                   className="w-full px-space-sm py-1.5 rounded bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
                 />
+              </div>
+              <div>
+                <label className="text-xs text-on-surface-variant block mb-1">Website</label>
+                <input
+                  value={editForm.website || ''}
+                  onChange={(e) => setEditForm({ ...editForm, website: e.target.value })}
+                  className="w-full px-space-sm py-1.5 rounded bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
+                  placeholder="https://company.com"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-space-sm">
+                <div>
+                  <label className="text-xs text-on-surface-variant block mb-1">City</label>
+                  <input
+                    value={editForm.city || ''}
+                    onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
+                    className="w-full px-space-sm py-1.5 rounded bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-on-surface-variant block mb-1">State / Region</label>
+                  <input
+                    value={editForm.state || ''}
+                    onChange={(e) => setEditForm({ ...editForm, state: e.target.value })}
+                    className="w-full px-space-sm py-1.5 rounded bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
+                  />
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-space-sm">
                 <div>
@@ -634,6 +678,16 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                       <div className="col-span-2">
                         <span className="text-xs text-on-surface-variant block">Email</span>
                         <span className="text-sm text-on-surface">{lead.email || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-on-surface-variant block">Website</span>
+                        <span className="text-sm text-on-surface break-all">{lead.website || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-on-surface-variant block">Location</span>
+                        <span className="text-sm text-on-surface">
+                          {[lead.city, lead.state].filter(Boolean).join(', ') || '—'}
+                        </span>
                       </div>
                     </div>
                   </div>

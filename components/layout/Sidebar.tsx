@@ -70,7 +70,7 @@ const leadRoles: UserRole[] = ['admin', 'manager', 'operator', 'sdr', 'executive
 const campaignRoles: UserRole[] = ['admin', 'manager', 'operator', 'sdr', 'executive'];
 
 /**
- * 3 Primary Navigation Modules — Dashboard, Leads, Campaigns
+ * Simplified 9-Module Sidebar Navigation
  */
 export const mainNavItems: SidebarNavItem[] = [
   {
@@ -84,7 +84,7 @@ export const mainNavItems: SidebarNavItem[] = [
   {
     id: 'leads',
     name: 'Leads',
-    subtitle: 'Contacts and pipeline',
+    subtitle: 'Contacts and CSV import',
     href: '/leads',
     icon: Users,
     allowedRoles: leadRoles,
@@ -97,43 +97,13 @@ export const mainNavItems: SidebarNavItem[] = [
     icon: Megaphone,
     allowedRoles: campaignRoles,
   },
-];
-
-/**
- * Secondary & Operational Modules organized inside the compact More menu
- */
-export const moreNavItems: SidebarNavItem[] = [
   {
     id: 'workstation',
     name: 'Workstation',
-    subtitle: 'Call & lead workspace',
+    subtitle: 'Active calls, history & callbacks',
     href: '/workstation',
     icon: PhoneCall,
     allowedRoles: workstationRoles,
-  },
-  {
-    id: 'active-call',
-    name: 'Active Call Console',
-    subtitle: 'Live calling console',
-    href: '/workstation?tab=console',
-    icon: Headset,
-    allowedRoles: workstationRoles,
-  },
-  {
-    id: 'callback-queue',
-    name: 'Callback Queue',
-    subtitle: 'Scheduled callbacks',
-    href: '/workstation?tab=callbacks',
-    icon: PhoneForwarded,
-    allowedRoles: workstationRoles,
-  },
-  {
-    id: 'calls',
-    name: 'Calls & Recordings',
-    subtitle: 'Transcripts and outcomes',
-    href: '/calls',
-    icon: History,
-    allowedRoles: allStandardRoles,
   },
   {
     id: 'qualified-pipeline',
@@ -146,26 +116,10 @@ export const moreNavItems: SidebarNavItem[] = [
   {
     id: 'emails',
     name: 'Email Workspace',
-    subtitle: 'Two-mode AI outreach',
+    subtitle: 'Outcome-based templates',
     href: '/emails',
     icon: Mail,
     allowedRoles: campaignRoles,
-  },
-  {
-    id: 'analytics',
-    name: 'Analytics',
-    subtitle: 'Telephony and conversion reports',
-    href: '/analytics',
-    icon: BarChart3,
-    allowedRoles: ['admin', 'manager', 'executive', 'viewer'],
-  },
-  {
-    id: 'import-csv',
-    name: 'Import CSV',
-    subtitle: 'Import contacts',
-    href: '/leads?action=import',
-    icon: Upload,
-    allowedRoles: leadRoles,
   },
   {
     id: 'dnc-search',
@@ -176,28 +130,12 @@ export const moreNavItems: SidebarNavItem[] = [
     allowedRoles: leadRoles,
   },
   {
-    id: 'handoff-queue',
-    name: 'Handoff Queue',
-    subtitle: 'Calls ready for handoff',
-    href: '/workstation?tab=handoffs',
-    icon: ArrowRightLeft,
-    allowedRoles: workstationRoles,
-  },
-  {
     id: 'manual-dialpad',
     name: 'Manual Dialpad',
     subtitle: 'Place a manual call',
     href: '/workstation?action=dial',
     icon: Grid3x3,
     allowedRoles: workstationRoles,
-  },
-  {
-    id: 'agents',
-    name: 'AI Agents Studio',
-    subtitle: 'Train & publish agents',
-    href: '/agents',
-    icon: Bot,
-    allowedRoles: ['admin', 'manager'],
   },
   {
     id: 'settings',
@@ -209,16 +147,13 @@ export const moreNavItems: SidebarNavItem[] = [
   },
 ];
 
+export const moreNavItems: SidebarNavItem[] = [];
+
 export const sidebarSections: SidebarSection[] = [
   {
     id: 'main',
-    title: 'MAIN',
+    title: 'WORKSPACE',
     items: mainNavItems,
-  },
-  {
-    id: 'more',
-    title: 'MORE',
-    items: moreNavItems,
   },
 ];
 

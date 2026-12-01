@@ -13,6 +13,8 @@ export type QualificationStatus = (typeof QUALIFICATION_STATUSES)[number];
 
 export const SENDABLE_STATUSES: readonly QualificationStatus[] = [
   'QUALIFIED',
+  'NO_ANSWER',
+  'NOT_INTERESTED',
 ];
 
 export type InterestLevel = 'none' | 'low' | 'medium' | 'high' | 'unknown';
@@ -69,7 +71,11 @@ export interface FollowUpLead {
   id: string;
   firstName: string;
   lastName: string;
+  title?: string | null;
   companyName: string;
+  website?: string | null;
+  city?: string | null;
+  state?: string | null;
   email: string | null;
   country: string;
   region: string;
@@ -94,6 +100,13 @@ export interface FollowUpCampaign {
   attachments?: string[] | null;
   qualificationCriteria?: Record<string, unknown> | null;
   requiredCommercialInfo?: string[] | null;
+  outcomeTemplates?: Record<string, {
+    enabled: boolean;
+    subject: string;
+    body: string;
+    signature?: string | null;
+    attachments?: string[];
+  }> | null;
 }
 
 export interface FollowUpCall {

@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import {
-  claudeCrmIntelligenceService,
-  type ModeAUploadedEmailInput,
-  type ModeBGeneratedEmailInput,
-} from '@/services/ai/claude-crm-intelligence.service';
+import { renderOutcomeEmailTemplate } from '@/services/email/outcome-templates';
 
 export async function POST(request: NextRequest) {
   const auth = await authenticateRequest(request, {
@@ -68,7 +64,7 @@ export async function POST(request: NextRequest) {
     // 1. Fetch leads strictly scoped to organization
     const { data: leads, error: leadsError } = await db
       .from('leads')
-      .select('id, name, company, email, phone, city, product, status, do_not_call')
+      .select('id, name, first_name, last_name, title, company, email, phone, website, city, state, product, status, do_not_call')
       .eq('organization_id', auth.organizationId)
       .in('id', leadIds);
 
@@ -124,11 +120,11 @@ export async function POST(request: NextRequest) {
         const call = callsByLeadId.get(lead.id);
         const callContext = call
           ? {
-              materialOrProduct: lead.product || null,
-              location: lead.city || null,
-              callSummary: `Call session of ${call.duration_seconds || 0}s (${call.status})`,
-              qualificationStatus: lead.status,
-            }
+            materialOrProduct: lead.product || null,
+            location: lead.city || null,
+            callSummary: `Call session of ${call.duration_seconds || 0}s (${call.status})`,
+            qualificationStatus: lead.status,
+          }
           : null;
 
         // Eligibility assessment
@@ -143,51 +139,43 @@ export async function POST(request: NextRequest) {
 
         const eligible = eligibilityBlockers.length === 0;
 
-        let personalizationResult;
-        if (mode === 'mode_a_uploaded') {
-          const inputA: ModeAUploadedEmailInput = {
-            originalSubject,
-            originalBody,
-            lead: {
-              id: lead.id,
-              name: lead.name || 'Valued Prospect',
-              company: lead.company || null,
-              email: lead.email || null,
-              city: lead.city || null,
-              product: lead.product || null,
-            },
-            callContext,
-            campaignName,
-            senderName,
-            companySignature,
-            attachments,
-          };
-          personalizationResult = await claudeCrmIntelligenceService.personalizeUploadedEmail(inputA);
-        } else {
-          const inputB: ModeBGeneratedEmailInput = {
-            objective,
-            targetAudience: targetAudience || 'B2B Procurement & Materials Directors',
-            purpose: purpose || 'Commercial Introduction',
-            tone,
-            productInfo: productInfo || lead.product || 'Industrial raw materials and commercial trading',
-            cta,
-            referenceMaterial,
-            companySignature,
-            lead: {
-              id: lead.id,
-              name: lead.name || 'Valued Prospect',
-              company: lead.company || null,
-              email: lead.email || null,
-              city: lead.city || null,
-              product: lead.product || null,
-            },
-            callContext,
-            campaignName,
-            senderName,
-            attachments,
-          };
-          personalizationResult = await claudeCrmIntelligenceService.composeAiEmail(inputB);
-        }
+        const missingInfoWarnings: string[] = [];
+        if (!lead.company) missingInfoWarnings.push('Missing company name');
+        if (!lead.email) missingInfoWarnings.push('Missing email address');
+
+        const rendered = renderOutcomeEmailTemplate(
+          {
+            enabled: true,
+            subject: originalSubject || `Follow-up — ${lead.company || 'Your Team'}`,
+            body:
+              originalBody ||
+              `Hi {{first_name}},\n\nFollowing up regarding {{company_name}}.\n\n${cta || 'Please let us know a good time to connect.'}`,
+            signature: companySignature || '',
+            attachments: Array.isArray(attachments) ? attachments : [],
+          },
+          {
+            firstName: lead.first_name || (lead.name || '').split(' ')[0] || '',
+            lastName: lead.last_name || (lead.name || '').split(' ').slice(1).join(' ') || '',
+            fullName: lead.name || 'Valued Prospect',
+            title: lead.title || null,
+            companyName: lead.company || null,
+            website: lead.website || null,
+            city: lead.city || null,
+            state: lead.state || null,
+            email: lead.email || null,
+            materialInterest: lead.product || productInfo || null,
+            nextSteps: cta || null,
+          },
+          companySignature
+        );
+
+        const sourceFactsUsed = [
+          lead.name ? 'name' : '',
+          lead.company ? 'company' : '',
+          lead.city ? 'city' : '',
+          lead.state ? 'state' : '',
+          lead.website ? 'website' : '',
+        ].filter(Boolean);
 
         return {
           leadId: lead.id,
@@ -195,14 +183,14 @@ export async function POST(request: NextRequest) {
           leadCompany: lead.company || '—',
           leadEmail: lead.email || '—',
           leadStatus: lead.status,
-          subject: personalizationResult.subject,
-          textBody: personalizationResult.textBody,
-          htmlBody: personalizationResult.htmlBody,
-          sourceFactsUsed: personalizationResult.sourceFactsUsed,
-          missingInfoWarnings: personalizationResult.missingInfoWarnings,
+          subject: rendered.subject,
+          textBody: rendered.textBody,
+          htmlBody: rendered.htmlBody,
+          sourceFactsUsed,
+          missingInfoWarnings,
           eligible,
           eligibilityBlockers,
-          confidence: personalizationResult.confidence,
+          confidence: 1,
         };
       })
     );

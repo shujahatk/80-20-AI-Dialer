@@ -32,10 +32,10 @@ export const NewCampaignStudio: React.FC = () => {
   const [isLoadingLeads, setIsLoadingLeads] = useState(false);
 
   // Step 3: Schedule & Retries
-  const [callingDays, setCallingDays] = useState<number[]>([1, 2, 3, 4, 5]); // Mon-Fri
-  const [callingWindowStart, setCallingWindowStart] = useState('09:00');
-  const [callingWindowEnd, setCallingWindowEnd] = useState('17:00');
-  const [timezone, setTimezone] = useState('America/New_York');
+  const [callingDays, setCallingDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]); // All days
+  const [callingWindowStart, setCallingWindowStart] = useState('00:00');
+  const [callingWindowEnd, setCallingWindowEnd] = useState('23:59');
+  const [timezone, setTimezone] = useState('UTC');
   const [maxAttempts, setMaxAttempts] = useState('4');
   const [retryDelayMinutes, setRetryDelayMinutes] = useState('60');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);

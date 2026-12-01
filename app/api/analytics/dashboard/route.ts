@@ -206,7 +206,7 @@ export async function GET(request: NextRequest) {
         ? Math.round((qualifiedCallsCount / connectedCalls) * 1000) / 10
         : 0;
 
-    // 7. Data-viz Payloads for the 4 Donut Charts (MineTech design language color tokens)
+    // 7. Data-viz Payloads for the 4 Donut Charts (RM Group green design system tokens)
     // Donut 1: Call Outcome Distribution
     const callOutcomeDistribution = [
       { key: 'qual', label: 'Qualified', value: outcomeCounts['QUALIFIED'] || 0, color: '#4E8B72' },

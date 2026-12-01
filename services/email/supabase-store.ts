@@ -567,7 +567,7 @@ export class SupabaseEmailStore {
       call.lead_id
         ? db()
           .from('leads')
-          .select('id, name, company, email, city, do_not_call, notes, consent_at')
+          .select('id, name, first_name, last_name, title, company, email, website, city, state, do_not_call, notes, consent_at')
           .eq('id', call.lead_id)
           .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
@@ -606,8 +606,17 @@ export class SupabaseEmailStore {
       .filter((turn): turn is TranscriptTurn => Boolean(turn && turn.text));
     const leadRow = one<Record<string, unknown>>(leadResult, 'Lead');
     const campaignRow = one<Record<string, unknown>>(campaignResult, 'Campaign');
+    const outcomeRow = one<Record<string, unknown>>(outcomeResult, 'Call outcome');
+    const outcome = outcomeRow
+      ? { disposition: String(outcomeRow.disposition || ''), notes: String(outcomeRow.notes || '') }
+      : null;
+
     const analyzed =
-      analyzedHint || rows<Record<string, unknown>>(eventResult, 'Call events').some((row) => row.action === 'call.call_analysis_ready' || row.action === 'call_analysis_ready');
+      analyzedHint ||
+      rows<Record<string, unknown>>(eventResult, 'Call events').some(
+        (row) => row.action === 'call.call_analysis_ready' || row.action === 'call_analysis_ready'
+      ) ||
+      Boolean(outcome && ['QUALIFIED', 'NO_ANSWER', 'REJECTED', 'BUSY', 'UNREACHABLE'].includes(outcome.disposition.toUpperCase()));
     const [firstName = '', ...nameRest] = (leadRow?.name ? String(leadRow.name) : '').split(' ');
     const lastName = nameRest.join(' ');
     const leadMeta = (leadRow?.custom_fields as Record<string, unknown>) ?? {};
@@ -632,6 +641,7 @@ export class SupabaseEmailStore {
     let attachments: string[] | null = null;
     let qualificationCriteria: Record<string, unknown> | null = null;
     let requiredCommercialInfo: string[] | null = null;
+    let outcomeTemplates: FollowUpCampaign['outcomeTemplates'] = null;
 
     if (campInstructions && campInstructions.trim().startsWith('{')) {
       try {
@@ -642,6 +652,7 @@ export class SupabaseEmailStore {
         attachments = parsed.attachments || null;
         qualificationCriteria = parsed.qualificationCriteria || null;
         requiredCommercialInfo = parsed.requiredCommercialInfo || null;
+        outcomeTemplates = parsed.outcomeTemplates || null;
         campInstructions = parsed.instructions || campInstructions;
       } catch { }
     }
@@ -651,7 +662,11 @@ export class SupabaseEmailStore {
         id: String(leadRow.id),
         firstName: String(leadRow.first_name || firstName),
         lastName: String(leadRow.last_name || lastName),
+        title: leadRow.title ? String(leadRow.title) : null,
         companyName: String(leadRow.company || leadRow.company_name || ''),
+        website: leadRow.website ? String(leadRow.website) : null,
+        city: leadRow.city ? String(leadRow.city) : null,
+        state: leadRow.state ? String(leadRow.state) : null,
         email: leadRow.email ? String(leadRow.email) : null,
         country: String(leadRow.country || leadMeta.country || ''),
         region: String(leadRow.region || leadMeta.region || leadRow.city || ''),
@@ -677,11 +692,8 @@ export class SupabaseEmailStore {
         attachments,
         qualificationCriteria,
         requiredCommercialInfo,
+        outcomeTemplates,
       }
-      : null;
-    const outcomeRow = one<Record<string, unknown>>(outcomeResult, 'Call outcome');
-    const outcome = outcomeRow
-      ? { disposition: String(outcomeRow.disposition || ''), notes: String(outcomeRow.notes || '') }
       : null;
 
     return {

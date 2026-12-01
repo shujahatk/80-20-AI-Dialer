@@ -188,11 +188,7 @@ export default function DashboardPage() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-bold tracking-tight text-white">Operations & Analytics Cockpit</h1>
-            <span className="flex items-center gap-1.5 rounded-full bg-[#13241D] px-2.5 py-0.5 text-[11px] font-semibold text-[#5FA788] border border-[#283B32]">
-              <Sparkles className="h-3 w-3" />
-              MineTech SaaS Core
-            </span>
+            <h1 className="text-xl font-bold tracking-tight text-white">Operations &amp; Analytics Cockpit</h1>
           </div>
           <p className="mt-1 text-[12.5px] text-zinc-400">
             Real-time Supabase-backed intelligence telemetry, circular distributions, and autonomous campaign execution

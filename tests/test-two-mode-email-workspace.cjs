@@ -494,7 +494,7 @@ async function runTwoModeEmailSuite() {
   assert.ok(emailsPageSource.includes('/api/email/compose'), 'Emails page must call compose API');
   assert.ok(emailsPageSource.includes('/api/email/send'), 'Emails page must call send API');
   assert.ok(emailsPageSource.includes('/api/email/history'), 'Emails page must load history API');
-  assert.ok(emailsPageSource.includes('Two-Mode Claude Engine'), 'Emails page must feature Two-Mode badge');
+  assert.ok(emailsPageSource.includes('Automated Outcome Templates'), 'Emails page must feature Automated Outcome Templates badge');
   console.log('[PASS] Test 10.1: Email workspace UI and routes verified with complete two-mode integration');
   passedTests++;
 

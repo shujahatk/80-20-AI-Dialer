@@ -194,19 +194,18 @@ export const LeadContextPanel: React.FC<LeadContextPanelProps> = ({ lead, onLead
           onClick={toggleDnc}
           type="button"
           disabled={!lead.id || isSavingDnc}
-          className={`w-full py-2 px-3 rounded-md text-[13px] font-medium transition-colors border disabled:cursor-not-allowed disabled:opacity-50 flex items-center justify-center gap-1.5 ${
-            isDnc
-              ? 'bg-error/15 text-error border-error/40'
-              : 'bg-surface text-on-surface-variant hover:text-error border-border hover:bg-error/10'
-          }`}
+          className={`w-full py-2 px-3 rounded-md text-[13px] font-medium transition-colors border disabled:cursor-not-allowed disabled:opacity-50 flex items-center justify-center gap-1.5 ${isDnc
+            ? 'bg-error/15 text-error border-error/40'
+            : 'bg-surface text-on-surface-variant hover:text-error border-border hover:bg-error/10'
+            }`}
         >
           <Icon name={isDnc ? 'do_not_disturb_on' : 'block'} size={15} />
           <span>
             {isSavingDnc
               ? 'Updating DNC Status...'
               : isDnc
-              ? 'Marked as Do Not Call (DNC) — Click to Clear'
-              : 'Mark as Do Not Call (DNC)'}
+                ? 'Marked as Do Not Call (DNC) — Click to Clear'
+                : 'Mark as Do Not Call (DNC)'}
           </span>
         </button>
 

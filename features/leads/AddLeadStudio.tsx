@@ -15,6 +15,9 @@ export const AddLeadStudio: React.FC = () => {
     jobTitle: '',
     phone: '',
     email: '',
+    website: '',
+    city: '',
+    state: '',
     timezone: 'America/New_York',
     fleetSize: '',
     tags: 'Inbound, Tier-1',
@@ -44,6 +47,9 @@ export const AddLeadStudio: React.FC = () => {
           jobTitle: formData.jobTitle || undefined,
           phone: formData.phone,
           email: formData.email || undefined,
+          website: formData.website || undefined,
+          city: formData.city || undefined,
+          state: formData.state || undefined,
           timezone: formData.timezone,
           tags: tagsArray,
           initialNote: formData.initialNote || undefined,
@@ -173,6 +179,39 @@ export const AddLeadStudio: React.FC = () => {
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                 placeholder="a.wright@starlightlogistics.com"
+                className="px-3.5 py-2 rounded-lg bg-surface-elevated border border-border text-on-surface text-sm focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-on-surface">Website</label>
+              <input
+                type="text"
+                value={formData.website}
+                onChange={(e) => setFormData({ ...formData, website: e.target.value })}
+                placeholder="https://starlightlogistics.com"
+                className="px-3.5 py-2 rounded-lg bg-surface-elevated border border-border text-on-surface text-sm focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-on-surface">City</label>
+              <input
+                type="text"
+                value={formData.city}
+                onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                placeholder="Chicago"
+                className="px-3.5 py-2 rounded-lg bg-surface-elevated border border-border text-on-surface text-sm focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-on-surface">State / Region</label>
+              <input
+                type="text"
+                value={formData.state}
+                onChange={(e) => setFormData({ ...formData, state: e.target.value })}
+                placeholder="IL"
                 className="px-3.5 py-2 rounded-lg bg-surface-elevated border border-border text-on-surface text-sm focus:outline-none focus:border-primary"
               />
             </div>

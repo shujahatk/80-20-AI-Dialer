@@ -8,6 +8,7 @@ import { Icon } from '@/lib/ui/icons';
 interface CampaignDrawerProps {
   isOpen: boolean;
   campaignId: string | null;
+  initialTab?: 'overview' | 'leads' | 'calls' | 'performance' | 'configuration';
   onClose: () => void;
   onActionComplete?: () => void;
 }
@@ -15,10 +16,11 @@ interface CampaignDrawerProps {
 export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
   isOpen,
   campaignId,
+  initialTab = 'overview',
   onClose,
   onActionComplete,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'leads' | 'calls' | 'performance' | 'configuration'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'leads' | 'calls' | 'performance' | 'configuration'>(initialTab);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [leads, setLeads] = useState<CampaignLeadMembership[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -53,14 +55,23 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
 
   useEffect(() => {
     if (isOpen && campaignId) {
-      setActiveTab('overview');
+      setActiveTab(initialTab);
       setStatusMessage(null);
       fetchCampaignData();
     } else {
       setCampaign(null);
       setLeads([]);
     }
-  }, [isOpen, campaignId]);
+  }, [isOpen, campaignId, initialTab]);
+
+  // Real-time auto-refresh every 8s when drawer is open on a running campaign
+  useEffect(() => {
+    if (!isOpen || !campaignId || campaign?.status !== 'running') return;
+    const timer = setInterval(() => {
+      fetchCampaignData();
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [isOpen, campaignId, campaign?.status]);
 
   if (!isOpen || !campaignId) return null;
 
@@ -248,7 +259,7 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
               </button>
             )}
 
-            {campaign.status === 'archived' ? (
+            {campaign?.status === 'archived' ? (
               <button
                 type="button"
                 disabled={actionLoading}
@@ -258,7 +269,7 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                 <Icon name="restore" size={14} />
                 <span>Restore</span>
               </button>
-            ) : (
+            ) : campaign ? (
               <button
                 type="button"
                 disabled={actionLoading}
@@ -268,7 +279,7 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                 <Icon name="archive" size={14} />
                 <span>Archive</span>
               </button>
-            )}
+            ) : null}
           </div>
 
           {statusMessage && (
@@ -454,41 +465,54 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                           <tr>
                             <th className="p-2.5 font-semibold text-on-surface">Lead</th>
                             <th className="p-2.5 font-semibold text-on-surface">Company</th>
-                            <th className="p-2.5 font-semibold text-on-surface">Attempts</th>
                             <th className="p-2.5 font-semibold text-on-surface">Status</th>
-                            <th className="p-2.5 font-semibold text-on-surface">Outcome</th>
+                            <th className="p-2.5 font-semibold text-on-surface">Attempts</th>
+                            <th className="p-2.5 font-semibold text-on-surface">Last Attempt</th>
+                            <th className="p-2.5 font-semibold text-on-surface">Outcome / Error</th>
                             <th className="p-2.5 font-semibold text-on-surface text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-outline-variant/10">
                           {leads.map((m) => {
                             const isFinal = m.state === 'completed' || m.state === 'abandoned';
+                            const leadName = m.lead?.fullName || 'Unknown Contact';
+                            const leadPhone = m.lead?.phone || '—';
+                            const leadCompany = m.lead?.companyName || '—';
+                            const displayStatus = (m.callingStatus || m.state || 'pending').replace(/_/g, ' ');
                             return (
                               <tr key={m.id} className="hover:bg-surface-container/60 transition-colors">
                                 <td className="p-2.5 font-medium text-on-surface">
-                                  <div>{m.lead.fullName}</div>
+                                  <div>{leadName}</div>
                                   <div className="text-[0.6875rem] text-on-surface-variant font-mono">
-                                    {m.lead.phone}
+                                    {leadPhone}
                                   </div>
                                 </td>
-                                <td className="p-2.5 text-on-surface-variant">{m.lead.companyName}</td>
-                                <td className="p-2.5 text-on-surface font-semibold">{m.attemptCount}</td>
+                                <td className="p-2.5 text-on-surface-variant">{leadCompany}</td>
                                 <td className="p-2.5">
                                   <span
-                                    className={`px-2 py-0.5 rounded text-[0.625rem] font-semibold capitalize ${m.state === 'calling'
+                                    className={`px-2 py-0.5 rounded text-[0.625rem] font-semibold capitalize ${['dialing', 'ringing', 'connected', 'dispatching', 'calling'].includes(m.callingStatus || m.state)
                                       ? 'bg-tertiary-container/30 text-tertiary animate-pulse'
-                                      : m.state === 'completed'
-                                        ? 'bg-surface-container text-on-surface'
-                                        : m.state === 'abandoned'
+                                      : m.callingStatus === 'qualified' || m.state === 'completed'
+                                        ? 'bg-primary/15 text-primary'
+                                        : m.callingStatus === 'failed' || m.state === 'abandoned'
                                           ? 'bg-error-container/30 text-error'
                                           : 'bg-surface-container text-on-surface-variant'
                                       }`}
                                   >
-                                    {m.state}
+                                    {displayStatus}
                                   </span>
                                 </td>
-                                <td className="p-2.5 text-on-surface-variant capitalize">
-                                  {m.outcome || '—'}
+                                <td className="p-2.5 text-on-surface font-semibold tabular-nums">{m.attemptCount ?? 0}</td>
+                                <td className="p-2.5 text-on-surface-variant text-[0.6875rem] whitespace-nowrap">
+                                  {m.lastAttemptAt ? new Date(m.lastAttemptAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                                </td>
+                                <td className="p-2.5 text-on-surface-variant max-w-[200px]">
+                                  <div className="capitalize truncate">{m.qualificationOutcome || m.outcome || '—'}</div>
+                                  {m.lastError && (
+                                    <div className="text-[0.625rem] text-red-400 truncate" title={m.lastError}>
+                                      {m.lastError}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="p-2.5 text-right">
                                   {!isFinal ? (
@@ -538,7 +562,7 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                             .filter((m) => m.attemptCount > 0 || m.outcome)
                             .map((m) => (
                               <tr key={m.id}>
-                                <td className="p-2.5 font-medium text-on-surface">{m.lead.fullName}</td>
+                                <td className="p-2.5 font-medium text-on-surface">{m.lead?.fullName || 'Unknown Contact'}</td>
                                 <td className="p-2.5 tabular-nums text-on-surface">{m.attemptCount}</td>
                                 <td className="p-2.5 capitalize text-on-surface-variant">{m.state}</td>
                                 <td className="p-2.5 capitalize text-on-surface-variant">{m.outcome || '—'}</td>
@@ -600,21 +624,21 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                       <div>
                         <span className="text-on-surface-variant block text-[0.6875rem]">Calling Hours</span>
                         <span className="font-semibold text-on-surface">
-                          {campaign?.callingWindowStart || '09:00'} — {campaign?.callingWindowEnd || '17:00'}
+                          {campaign?.callingWindowStart || '00:00'} — {campaign?.callingWindowEnd || '23:59'}
                         </span>
                       </div>
                       <div>
                         <span className="text-on-surface-variant block text-[0.6875rem]">Campaign Timezone</span>
-                        <span className="font-semibold text-on-surface">{campaign?.timezone || 'America/New_York'}</span>
+                        <span className="font-semibold text-on-surface">{campaign?.timezone || 'UTC'}</span>
                       </div>
                       <div>
                         <span className="text-on-surface-variant block text-[0.6875rem]">Recipient Timezone Policy</span>
-                        <span className="font-semibold text-tertiary">Local Recipient Priority Enforced</span>
+                        <span className="font-semibold text-tertiary">Immediate / Configured Window</span>
                       </div>
                       <div>
                         <span className="text-on-surface-variant block text-[0.6875rem]">Allowed Days</span>
                         <span className="font-semibold text-on-surface">
-                          {campaign?.callingDays?.length ? 'Mon – Fri' : 'Configured Days'}
+                          {campaign?.callingDays?.length === 7 ? 'All Days' : campaign?.callingDays?.length ? 'Configured Days' : 'All Days'}
                         </span>
                       </div>
                     </div>

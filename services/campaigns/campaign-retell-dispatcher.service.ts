@@ -172,7 +172,12 @@ export class CampaignRetellDispatcher {
         if (!leadWindowCheck.isWithinWindow) {
           const postponeTime = new Date(Date.now() + 3600000 * 2).toISOString();
           await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
-          await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'outside_local_hours', postponeTime);
+          await this.campaignsRepo.updateAttempt(
+            candidate.campaignLeadId,
+            'outside_local_hours',
+            postponeTime,
+            `Outside recipient local calling hours (${candidate.timezone})`
+          );
           candidate = null;
           continue;
         }
@@ -195,7 +200,12 @@ export class CampaignRetellDispatcher {
     // 7. Verify Phone Number E.164
     const phoneNorm = normalizePhone(candidate.phone, 'US');
     if (!phoneNorm.isValid || !phoneNorm.e164) {
-      await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'invalid_number', null);
+      await this.campaignsRepo.updateAttempt(
+        candidate.campaignLeadId,
+        'invalid_number',
+        null,
+        `Invalid lead phone number: ${candidate.phone}`
+      );
       return {
         mode,
         dispatched: false,
@@ -252,17 +262,18 @@ export class CampaignRetellDispatcher {
         console.warn(
           `[RetellCampaignDispatcher:CANARY] Candidate '${candidate.leadId}' (${destinationE164}) not on canary allowlist. Postponing.`
         );
-        // Postpone attempt safely
+        const msg = `Canary mode active: Phone '${destinationE164}' is not on RETELL_CANARY_ALLOWLIST. Set RETELL_CAMPAIGN_MODE=live for full production dialing.`;
         const postponeTime = new Date(Date.now() + 3600000 * 4).toISOString();
         await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
-        await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'canary_filtered', postponeTime);
+        await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'canary_filtered', postponeTime, msg);
 
         return {
           mode: 'canary',
           dispatched: false,
           simulated: false,
           candidate,
-          reason: `Canary mode active: Phone '${destinationE164}' is not on the approved canary allowlist.`,
+          reason: msg,
+          error: msg,
         };
       }
     }

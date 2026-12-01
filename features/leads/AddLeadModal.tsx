@@ -20,7 +20,9 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onL
     jobTitle: '',
     phone: '',
     email: '',
+    website: '',
     city: '',
+    state: '',
     country: 'United States',
     status: 'new',
     priority: 'medium',
@@ -337,6 +339,19 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onL
 
             {showMoreDetails && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-space-md mt-space-sm pt-space-xs animate-in fade-in">
+                <div className="sm:col-span-2">
+                  <label className="block text-body-xs text-on-surface-variant mb-1">
+                    Website
+                  </label>
+                  <input
+                    name="website"
+                    value={formData.website || ''}
+                    onChange={handleChange}
+                    className="w-full px-space-md py-1.5 rounded-lg bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
+                    placeholder="e.g. https://starlightlogistics.com"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-body-xs text-on-surface-variant mb-1">
                     City
@@ -351,6 +366,19 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ isOpen, onClose, onL
                 </div>
 
                 <div>
+                  <label className="block text-body-xs text-on-surface-variant mb-1">
+                    State / Region
+                  </label>
+                  <input
+                    name="state"
+                    value={formData.state || ''}
+                    onChange={handleChange}
+                    className="w-full px-space-md py-1.5 rounded-lg bg-surface-container-lowest text-on-surface text-sm border border-outline-variant/15"
+                    placeholder="e.g. IL"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
                   <label className="block text-body-xs text-on-surface-variant mb-1">
                     Country
                   </label>

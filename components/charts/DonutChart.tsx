@@ -24,7 +24,7 @@ export interface DonutChartProps {
 }
 
 /**
- * Lightweight native SVG Donut Chart from MineTech design system.
+ * Lightweight native SVG Donut Chart for RM AI Dialer.
  * Zero chart libraries, zero bundle overhead, pure SVG with interactive hover and center stats.
  */
 export const DonutChart: React.FC<DonutChartProps> = ({
@@ -146,9 +146,8 @@ export const DonutChart: React.FC<DonutChartProps> = ({
                   onClick={interactive ? () => onSegmentClick?.(item) : undefined}
                   onMouseEnter={() => setHoverIndex(index)}
                   onMouseLeave={() => setHoverIndex(null)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left transition-colors ${
-                    isActive ? 'bg-surface-secondary text-on-surface' : 'text-on-surface-variant hover:bg-surface-secondary/50'
-                  } ${interactive ? 'cursor-pointer' : 'cursor-default'}`}
+                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left transition-colors ${isActive ? 'bg-surface-secondary text-on-surface' : 'text-on-surface-variant hover:bg-surface-secondary/50'
+                    } ${interactive ? 'cursor-pointer' : 'cursor-default'}`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span

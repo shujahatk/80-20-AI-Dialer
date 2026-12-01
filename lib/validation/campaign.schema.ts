@@ -17,8 +17,8 @@ export const campaignCreateSchema = z.object({
   description: z.string().max(500).optional().default(''),
   status: campaignStatusSchema.default('draft'),
   aiAgentId: z.string().optional().nullable(),
-  timezone: z.string().default('America/New_York'),
-  callingDays: z.array(z.number().int().min(0).max(7)).default([1, 2, 3, 4, 5]),
+  timezone: z.string().default('UTC'),
+  callingDays: z.array(z.number().int().min(0).max(7)).default([0, 1, 2, 3, 4, 5, 6]),
   startDate: z.string().optional().nullable(),
   endDate: z.string().optional().nullable(),
   scheduledAt: z.string().optional().nullable(),
@@ -26,11 +26,11 @@ export const campaignCreateSchema = z.object({
   callingWindowStart: z
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format HH:MM (e.g. 09:00)')
-    .default('09:00'),
+    .default('00:00'),
   callingWindowEnd: z
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format HH:MM (e.g. 17:00)')
-    .default('17:00'),
+    .default('23:59'),
   maxAttemptsPerLead: z.number().int().min(1).max(10).default(3),
   retryDelayMinutes: z.number().int().min(5).max(1440).default(60),
   concurrencyLimit: z.number().int().min(1).max(50).default(10),
@@ -45,6 +45,19 @@ export const campaignCreateSchema = z.object({
   emailInstructions: z.string().optional().nullable(),
   emailLawfulBasis: z.string().optional().nullable(),
   emailLawfulBasisNote: z.string().optional().nullable(),
+  outcomeTemplates: z
+    .record(
+      z.enum(['no_answer', 'qualified', 'rejected']),
+      z.object({
+        enabled: z.boolean().default(false),
+        subject: z.string().default(''),
+        body: z.string().default(''),
+        signature: z.string().optional().nullable(),
+        attachments: z.array(z.string()).optional().default([]),
+      })
+    )
+    .optional()
+    .nullable(),
 });
 
 export type CampaignCreateInput = z.input<typeof campaignCreateSchema>;

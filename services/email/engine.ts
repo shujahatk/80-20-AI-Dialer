@@ -1,7 +1,8 @@
-import { appendFooter, expectedCategory, generateFollowUpDraft, isDraftInvalid, textToHtml, validateDraft } from './draft';
+import { appendFooter, expectedCategory, isDraftInvalid, textToHtml, validateDraft } from './draft';
 import { evaluateEmailEligibility, isValidEmail, normalizeEmail } from './eligibility';
 import { DuplicateSendError, type MemoryEmailStore } from './memory-store';
-import { ClaudeResponseError, ClaudeUnavailableError, qualifyCall, type ClaudeJsonClient } from './qualification';
+import { mergeOutcomeTemplates, renderOutcomeEmailTemplate, resolveOutcomeTemplateKey } from './outcome-templates';
+import { type ClaudeJsonClient } from './qualification';
 import { createUnsubscribeToken } from './unsubscribe-token';
 import type { EligibilityReason, EmailDraft, FollowUpCall, QualificationResult } from './types';
 
@@ -48,7 +49,7 @@ export interface ResendSender {
 }
 
 export interface EngineDeps {
-  claude: ClaudeJsonClient;
+  claude?: ClaudeJsonClient;
   sender: ResendSender;
   now: () => Date;
   appUrl: string;
@@ -171,56 +172,72 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
     return { jobId: job.id, status: job.status, sent: false, duplicate: claim === 'busy', reasons: [claim] };
   }
 
-  let qualification: QualificationResult | undefined;
-  if (call.outcome && call.outcome.disposition === 'QUALIFIED') {
+  const disposition = (call.outcome?.disposition || '').trim().toUpperCase();
+  const outcomeKey = resolveOutcomeTemplateKey(disposition);
+  let qualification: QualificationResult;
+  if (disposition === 'DO_NOT_CALL') {
     qualification = {
-      status: 'QUALIFIED',
-      interestLevel: 'high',
-      customerRequirements: (call.campaign?.requiredCommercialInfo && call.campaign.requiredCommercialInfo.length > 0)
-        ? call.campaign.requiredCommercialInfo
-        : ['commercial interest confirmed'],
-      mainObjections: [],
-      requestedInformation: [],
-      nextRecommendedAction: 'Commercial follow-up with quotation and technical catalog',
-      emailFollowUpEligible: true,
-      evidence: [{ quote: call.outcome.notes || 'Prospect met qualification criteria during commercial call', speaker: 'ai' }],
-      insufficientEvidence: false,
-    };
-  } else if (call.outcome && ['NEEDS_REVIEW', 'ENGAGED', 'REJECTED', 'DO_NOT_CALL', 'NO_ANSWER', 'CALLBACK_REQUESTED'].includes(call.outcome.disposition)) {
-    qualification = {
-      status: call.outcome.disposition === 'DO_NOT_CALL' ? 'DO_NOT_CONTACT' : 'REVIEW_REQUIRED',
+      status: 'DO_NOT_CONTACT',
       interestLevel: 'none',
       customerRequirements: [],
       mainObjections: [],
       requestedInformation: [],
-      nextRecommendedAction: 'No marketing email authorized',
+      nextRecommendedAction: 'Do not contact',
       emailFollowUpEligible: false,
       evidence: [],
       insufficientEvidence: true,
     };
+  } else if (outcomeKey === 'qualified') {
+    qualification = {
+      status: 'QUALIFIED',
+      interestLevel: 'high',
+      customerRequirements:
+        call.campaign?.requiredCommercialInfo && call.campaign.requiredCommercialInfo.length > 0
+          ? call.campaign.requiredCommercialInfo
+          : ['commercial interest confirmed'],
+      mainObjections: [],
+      requestedInformation: [],
+      nextRecommendedAction: 'Commercial follow-up with quotation and technical catalog',
+      emailFollowUpEligible: true,
+      evidence: [{ quote: call.outcome?.notes || 'Prospect met qualification criteria during commercial call', speaker: 'ai' }],
+      insufficientEvidence: false,
+    };
+  } else if (outcomeKey === 'no_answer') {
+    qualification = {
+      status: 'NO_ANSWER',
+      interestLevel: 'unknown',
+      customerRequirements: [],
+      mainObjections: [],
+      requestedInformation: [],
+      nextRecommendedAction: 'Automated missed-call follow-up email',
+      emailFollowUpEligible: true,
+      evidence: [{ quote: call.outcome?.notes || 'Call ended with no answer', speaker: 'system' }],
+      insufficientEvidence: false,
+    };
+  } else if (outcomeKey === 'rejected') {
+    qualification = {
+      status: 'NOT_INTERESTED',
+      interestLevel: 'none',
+      customerRequirements: [],
+      mainObjections: [],
+      requestedInformation: [],
+      nextRecommendedAction: 'Automated polite closing follow-up email',
+      emailFollowUpEligible: true,
+      evidence: [{ quote: call.outcome?.notes || 'Prospect declined offer during call', speaker: 'lead' }],
+      insufficientEvidence: false,
+    };
   } else {
-    try {
-      qualification = await qualifyCall(call, deps.claude);
-    } catch (error) {
-      if (error instanceof ClaudeUnavailableError) {
-        const attempts = job.attempts + 1;
-        const permanent = attempts >= 5;
-        await store.updateJob(
-          job.id,
-          {
-            status: permanent ? 'failed' : 'retry',
-            attempts,
-            nextAttemptAt: permanent ? null : backoff(attempts, nowDate),
-            lastError: 'Claude is unavailable. The follow-up was not sent.',
-            lockedAt: null,
-          },
-          now
-        );
-        return { jobId: job.id, status: permanent ? 'failed' : 'retry', sent: false, duplicate: false, reasons: ['claude_unavailable'] };
-      }
-      const reasons = [{ code: 'qualification_invalid', message: error instanceof Error ? error.message : 'Qualification failed.' }];
-      return suppress(store, job.id, call, reasons, now);
-    }
+    qualification = {
+      status: 'REVIEW_REQUIRED',
+      interestLevel: 'unknown',
+      customerRequirements: [],
+      mainObjections: [],
+      requestedInformation: [],
+      nextRecommendedAction: 'No automated email authorized without terminal outcome',
+      emailFollowUpEligible: false,
+      evidence: [],
+      insufficientEvidence: true,
+    };
   }
 
   await store.updateJob(job.id, { qualification }, now);
@@ -260,64 +277,56 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
   }
 
   const recipient = normalizeEmail(call.lead.email);
-  let draft: EmailDraft;
-  try {
-    if (call.campaign?.emailSubject && call.campaign?.emailBody) {
-      let subj = call.campaign.emailSubject;
-      let textB = call.campaign.emailBody;
-      const contactName = call.lead?.firstName ? `${call.lead.firstName} ${call.lead.lastName || ''}`.trim() : 'there';
-      const companyName = call.lead?.companyName || 'your organization';
-      const material = qualification.customerRequirements.length > 0 ? qualification.customerRequirements.join(', ') : 'commercial material requirements';
-      const volume = qualification.requestedInformation.length > 0 ? qualification.requestedInformation.join(', ') : 'discussed volume';
-      const nextStep = qualification.nextRecommendedAction || 'commercial quotation and follow-up discussion';
-
-      const applyPlaceholders = (tpl: string) =>
-        tpl
-          .replace(/\{\{\s*contact_name\s*\}\}/gi, contactName)
-          .replace(/\{\{\s*name\s*\}\}/gi, contactName)
-          .replace(/\{\{\s*company_name\s*\}\}/gi, companyName)
-          .replace(/\{\{\s*company\s*\}\}/gi, companyName)
-          .replace(/\{\{\s*material_interest\s*\}\}/gi, material)
-          .replace(/\{\{\s*product_interest\s*\}\}/gi, material)
-          .replace(/\{\{\s*estimated_volume\s*\}\}/gi, volume)
-          .replace(/\{\{\s*volume\s*\}\}/gi, volume)
-          .replace(/\{\{\s*next_steps\s*\}\}/gi, nextStep);
-
-      subj = applyPlaceholders(subj);
-      textB = applyPlaceholders(textB);
-
-      const campaignEvidence = qualification.evidence.length > 0 && qualification.evidence[0].quote.length >= 8
-        ? [qualification.evidence[0].quote.slice(0, 240)]
-        : [];
-      draft = {
-        subject: subj,
-        textBody: textB,
-        htmlBody: textToHtml(textB),
-        category,
-        evidenceReferences: campaignEvidence,
-      };
-    } else {
-      draft = await generateFollowUpDraft(call, qualification, settings.senderName, settings.companyBlurb, deps.claude);
-    }
-  } catch (error) {
-    if (error instanceof ClaudeUnavailableError) {
-      const attempts = job.attempts + 1;
-      await store.updateJob(
-        job.id,
-        {
-          status: attempts >= 5 ? 'failed' : 'retry',
-          attempts,
-          nextAttemptAt: attempts >= 5 ? null : backoff(attempts, nowDate),
-          lastError: 'Claude is unavailable. The follow-up was not sent.',
-          lockedAt: null,
-        },
-        now
-      );
-      return { jobId: job.id, status: attempts >= 5 ? 'failed' : 'retry', sent: false, duplicate: false, reasons: ['claude_unavailable'] };
-    }
-    const message = error instanceof ClaudeResponseError ? error.message : 'The email draft could not be read.';
-    return suppress(store, job.id, call, [{ code: 'draft_rejected', message }], now, qualification);
+  const templates = mergeOutcomeTemplates(call.campaign.outcomeTemplates as any, {
+    emailSubject: call.campaign.emailSubject,
+    emailBody: call.campaign.emailBody,
+    companySignature: call.campaign.companySignature,
+    attachments: call.campaign.attachments,
+  });
+  const templateKey = outcomeKey || 'qualified';
+  const activeTemplate = templates[templateKey];
+  if (!activeTemplate.enabled) {
+    return suppress(
+      store,
+      job.id,
+      call,
+      [{ code: 'campaign_not_authorized', message: `Outcome email template "${templateKey}" is disabled for this campaign.` }],
+      now,
+      qualification
+    );
   }
+
+  const renderedTemplate = renderOutcomeEmailTemplate(
+    activeTemplate,
+    {
+      firstName: call.lead.firstName,
+      lastName: call.lead.lastName,
+      fullName: `${call.lead.firstName} ${call.lead.lastName}`.trim(),
+      title: call.lead.title,
+      companyName: call.lead.companyName,
+      website: call.lead.website,
+      city: call.lead.city,
+      state: call.lead.state,
+      email: call.lead.email,
+      materialInterest: qualification.customerRequirements.join(', '),
+      estimatedVolume: qualification.requestedInformation.join(', '),
+      nextSteps: qualification.nextRecommendedAction,
+    },
+    call.campaign.companySignature
+  );
+
+  const campaignEvidence =
+    qualification.evidence.length > 0 && qualification.evidence[0].quote.length >= 8
+      ? [qualification.evidence[0].quote.slice(0, 240)]
+      : [];
+
+  const draft: EmailDraft = {
+    subject: renderedTemplate.subject,
+    textBody: renderedTemplate.textBody,
+    htmlBody: renderedTemplate.htmlBody,
+    category,
+    evidenceReferences: campaignEvidence,
+  };
 
   const validated = validateDraft(draft, call, qualification);
   if (isDraftInvalid(validated)) {
