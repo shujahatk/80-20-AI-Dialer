@@ -7,6 +7,13 @@ import { checkRateLimit, rateLimitExceededResponse } from '@/lib/security/rate-l
 import { campaignCreateSchema } from '@/lib/validation';
 
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
 
 export async function GET(req: NextRequest) {
   try {
@@ -35,6 +42,8 @@ export async function GET(req: NextRequest) {
       totalCount: result.totalCount,
       counts: result.counts,
       userRole: auth.role,
+    }, {
+      headers: NO_CACHE_HEADERS,
     });
   } catch (error: unknown) {
     const err = sanitizeError(error);

@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { Icon } from '@/lib/ui/icons';
 import { PageShell } from '@/components/ui/page-shell';
+import { authenticatedFetch } from '@/lib/api/client';
 import { getCachedValue, setCachedValue, invalidateCachePrefix } from '@/lib/api/cache';
 import { CampaignsHeader } from '@/features/campaigns/CampaignsHeader';
 import { CampaignCard } from '@/features/campaigns/CampaignCard';
@@ -69,7 +70,7 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
     try {
       setErrorMessage(null);
 
-      const res = await fetch(cacheKey);
+      const res = await authenticatedFetch(cacheKey, { cache: 'no-store' });
       const json = await res.json();
 
       if (json.success && Array.isArray(json.data)) {
@@ -293,10 +294,12 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
           isOpen={Boolean(selectedCampaignForDelete)}
           campaign={selectedCampaignForDelete}
           onClose={() => setSelectedCampaignForDelete(null)}
-          onDeleted={() => {
+          onDeleted={(deletedId) => {
+            setCampaigns((prev) => prev.filter((c) => c.id !== deletedId));
+            setSelectedIds((prev) => prev.filter((id) => id !== deletedId));
             invalidateCachePrefix('/api/campaigns');
             invalidateCachePrefix('/api/analytics');
-            showToast('Campaign deleted successfully with full audit retention.');
+            showToast('Campaign deleted successfully.');
             loadCampaigns({ force: true });
           }}
         />

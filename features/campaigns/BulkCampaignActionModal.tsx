@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, Archive, Trash2, X, Loader2, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { authenticatedFetch } from '@/lib/api/client';
 import type { Campaign } from '@/types';
 
 export interface BlockedCampaignInfo {
@@ -28,7 +29,6 @@ export const BulkCampaignActionModal: React.FC<BulkCampaignActionModalProps> = (
   onClose,
   onCompleted,
 }) => {
-  const [confirmText, setConfirmText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [blockedList, setBlockedList] = useState<BlockedCampaignInfo[]>([]);
@@ -36,7 +36,6 @@ export const BulkCampaignActionModal: React.FC<BulkCampaignActionModalProps> = (
 
   useEffect(() => {
     if (!isOpen) {
-      setConfirmText('');
       setErrorMessage(null);
       setBlockedList([]);
       setSucceededCount(null);
@@ -49,18 +48,16 @@ export const BulkCampaignActionModal: React.FC<BulkCampaignActionModalProps> = (
   const activeRunningCampaigns = campaigns.filter(
     (c) => c.status === 'running' || c.status === 'live'
   );
-  const requiresTypedConfirm = isPermanent;
-  const isConfirmed = !requiresTypedConfirm || confirmText.trim().toUpperCase() === 'DELETE';
 
   const handleConfirm = async () => {
-    if (!isConfirmed || isSubmitting) return;
+    if (isSubmitting) return;
 
     try {
       setIsSubmitting(true);
       setErrorMessage(null);
       setBlockedList([]);
 
-      const res = await fetch('/api/campaigns/bulk', {
+      const res = await authenticatedFetch('/api/campaigns/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -212,23 +209,6 @@ export const BulkCampaignActionModal: React.FC<BulkCampaignActionModalProps> = (
               {errorMessage}
             </div>
           )}
-
-          {requiresTypedConfirm && isAdmin && blockedList.length === 0 && (
-            <div className="flex flex-col gap-2 pt-1">
-              <label className="text-[12px] font-medium text-[#F2F5F3]">
-                To confirm permanent bulk deletion, type{' '}
-                <span className="font-mono font-bold text-red-400">DELETE</span> below:
-              </label>
-              <input
-                type="text"
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-                placeholder="DELETE"
-                disabled={isSubmitting}
-                className="w-full rounded-lg border border-[#1E2B25] bg-[#0B0F10] px-3.5 py-2 text-xs text-[#F2F5F3] placeholder-[#9BA7A1]/40 focus:border-red-500/60 focus:outline-none font-mono"
-              />
-            </div>
-          )}
         </div>
 
         <div className="flex items-center justify-end gap-3 border-t border-[#1E2B25] px-6 py-4 bg-[#13241D]/20">
@@ -243,7 +223,7 @@ export const BulkCampaignActionModal: React.FC<BulkCampaignActionModalProps> = (
           {blockedList.length === 0 && (
             <button
               onClick={handleConfirm}
-              disabled={!isConfirmed || isSubmitting}
+              disabled={isSubmitting}
               type="button"
               className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed ${
                 isPermanent ? 'bg-red-600 hover:bg-red-500' : 'bg-amber-600 hover:bg-amber-500'

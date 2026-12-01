@@ -67,7 +67,7 @@ export async function DELETE(
     const { searchParams } = new URL(req.url);
     const permanent = searchParams.get('permanent') !== 'false';
 
-    const supabase = await createServerClient();
+    const supabase = await createServerClient(req);
     const service = new CampaignsService(supabase);
 
     const result = await service.deleteCampaign(id, auth.organizationId, auth.user.id, { permanent });

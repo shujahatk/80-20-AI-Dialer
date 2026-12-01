@@ -590,8 +590,16 @@ export class CampaignsService {
           },
         };
       }
+      if (error) {
+        if (error.message?.includes('Cannot delete campaign while active call')) {
+          const err = new Error(error.message);
+          (err as any).statusCode = 409;
+          throw err;
+        }
+        console.error('[CampaignsService.deleteCampaign] RPC error, falling back:', error.message);
+      }
     } catch (rpcErr: any) {
-      if (rpcErr?.message?.includes('Cannot delete campaign while active call')) {
+      if (rpcErr?.statusCode === 409 || rpcErr?.message?.includes('Cannot delete campaign while active call')) {
         const err = new Error(rpcErr.message);
         (err as any).statusCode = 409;
         throw err;
@@ -606,6 +614,12 @@ export class CampaignsService {
 
     if (options.permanent) {
       await this.repo.delete(id, orgId);
+      const stillExists = await this.repo.getById(id, orgId);
+      if (stillExists) {
+        const err = new Error(`Failed to delete campaign "${existing.name}" from database.`);
+        (err as any).statusCode = 500;
+        throw err;
+      }
     } else {
       await this.repo.setStatus(id, orgId, 'archived');
     }

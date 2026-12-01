@@ -524,16 +524,18 @@ export class LeadsRepository {
       .in('lead_id', ids)
       .in('state', ['queued', 'calling']);
 
-    const { error } = await this.supabase
+    const { data: updatedRows, error } = await this.supabase
       .from('leads')
       .update({
         deleted_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })
       .in('id', ids)
-      .eq('organization_id', orgId);
+      .eq('organization_id', orgId)
+      .select('id');
     if (error) throw new AppError(error.message || 'Failed to delete selected leads', 400);
-    return { archivedIds: ids, archivedCount: ids.length, blocked: [] };
+    const affectedCount = Array.isArray(updatedRows) ? updatedRows.length : ids.length;
+    return { archivedIds: ids, archivedCount: affectedCount, blocked: [] };
   }
 
   async bulkPermanentDeleteSafe(

@@ -61,11 +61,10 @@ export const CampaignsHeader: React.FC<CampaignsHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onFilterChange('active')}
-                className={`inline-flex items-center gap-1.5 rounded px-3 py-1 font-medium transition-colors ${
-                  activeFilter === 'active' || !activeFilter
-                    ? 'bg-[#192E25] text-[#5FA788] font-semibold shadow-sm'
-                    : 'text-[#9BA7A1] hover:text-[#F2F5F3]'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1 font-medium transition-colors ${activeFilter === 'active' || !activeFilter
+                  ? 'bg-[#192E25] text-[#5FA788] font-semibold shadow-sm'
+                  : 'text-[#9BA7A1] hover:text-[#F2F5F3]'
+                  }`}
               >
                 <Play className="h-3.5 w-3.5" />
                 <span>Active</span>
@@ -73,11 +72,10 @@ export const CampaignsHeader: React.FC<CampaignsHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onFilterChange('archived')}
-                className={`inline-flex items-center gap-1.5 rounded px-3 py-1 font-medium transition-colors ${
-                  activeFilter === 'archived'
-                    ? 'bg-[#192E25] text-[#5FA788] font-semibold shadow-sm'
-                    : 'text-[#9BA7A1] hover:text-[#F2F5F3]'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1 font-medium transition-colors ${activeFilter === 'archived'
+                  ? 'bg-[#192E25] text-[#5FA788] font-semibold shadow-sm'
+                  : 'text-[#9BA7A1] hover:text-[#F2F5F3]'
+                  }`}
               >
                 <Archive className="h-3.5 w-3.5" />
                 <span>Archived ({archivedCount})</span>
@@ -85,11 +83,10 @@ export const CampaignsHeader: React.FC<CampaignsHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onFilterChange('all')}
-                className={`inline-flex items-center gap-1.5 rounded px-3 py-1 font-medium transition-colors ${
-                  activeFilter === 'all'
-                    ? 'bg-[#192E25] text-[#5FA788] font-semibold shadow-sm'
-                    : 'text-[#9BA7A1] hover:text-[#F2F5F3]'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1 font-medium transition-colors ${activeFilter === 'all'
+                  ? 'bg-[#192E25] text-[#5FA788] font-semibold shadow-sm'
+                  : 'text-[#9BA7A1] hover:text-[#F2F5F3]'
+                  }`}
               >
                 <Layers className="h-3.5 w-3.5" />
                 <span>All</span>

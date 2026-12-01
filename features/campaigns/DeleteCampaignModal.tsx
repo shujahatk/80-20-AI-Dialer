@@ -1,14 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AlertTriangle, Trash2, X, Loader2, ShieldAlert } from 'lucide-react';
+import { authenticatedFetch } from '@/lib/api/client';
 import type { Campaign } from '@/types';
 
 interface DeleteCampaignModalProps {
   isOpen: boolean;
   campaign: Campaign | null;
   onClose: () => void;
-  onDeleted: () => void;
+  onDeleted: (deletedCampaignId: string) => void;
 }
 
 export const DeleteCampaignModal: React.FC<DeleteCampaignModalProps> = ({
@@ -17,22 +18,24 @@ export const DeleteCampaignModal: React.FC<DeleteCampaignModalProps> = ({
   onClose,
   onDeleted,
 }) => {
-  const [confirmationInput, setConfirmationInput] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    setErrorMessage(null);
+    setIsDeleting(false);
+  }, [isOpen, campaign?.id]);
+
   if (!isOpen || !campaign) return null;
 
-  const isConfirmed = confirmationInput.trim().toLowerCase() === campaign.name.trim().toLowerCase();
-
   const handleDelete = async () => {
-    if (!isConfirmed) return;
+    if (isDeleting) return;
 
     try {
       setIsDeleting(true);
       setErrorMessage(null);
 
-      const res = await fetch(`/api/campaigns/${campaign.id}?permanent=true`, {
+      const res = await authenticatedFetch(`/api/campaigns/${campaign.id}?permanent=true`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
       });
@@ -44,7 +47,7 @@ export const DeleteCampaignModal: React.FC<DeleteCampaignModalProps> = ({
         return;
       }
 
-      onDeleted();
+      onDeleted(campaign.id);
       onClose();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Deletion failed';
@@ -121,21 +124,6 @@ export const DeleteCampaignModal: React.FC<DeleteCampaignModalProps> = ({
               <span>{errorMessage}</span>
             </div>
           )}
-
-          {/* Explicit Confirmation Input */}
-          <div className="flex flex-col gap-2 pt-2">
-            <label className="text-[12px] font-medium text-[#F2F5F3]">
-              To confirm, type <span className="font-mono font-bold text-red-400 select-all">{campaign.name}</span> below:
-            </label>
-            <input
-              type="text"
-              value={confirmationInput}
-              onChange={(e) => setConfirmationInput(e.target.value)}
-              placeholder={campaign.name}
-              disabled={isDeleting}
-              className="w-full rounded-lg border border-[#1E2B25] bg-[#0B0F10] px-3.5 py-2 text-xs text-[#F2F5F3] placeholder-[#9BA7A1]/40 focus:border-red-500/60 focus:outline-none focus:ring-1 focus:ring-red-500/60 font-mono"
-            />
-          </div>
         </div>
 
         {/* Footer */}
@@ -150,7 +138,7 @@ export const DeleteCampaignModal: React.FC<DeleteCampaignModalProps> = ({
           </button>
           <button
             onClick={handleDelete}
-            disabled={!isConfirmed || isDeleting}
+            disabled={isDeleting}
             type="button"
             className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
           >

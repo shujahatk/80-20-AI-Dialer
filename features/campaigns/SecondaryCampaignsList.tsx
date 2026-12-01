@@ -136,11 +136,10 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
             <button
               key={tab}
               onClick={() => setActiveFilter(tab)}
-              className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition-colors capitalize ${
-                activeFilter === tab
-                  ? 'bg-primary text-on-primary font-semibold'
-                  : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-elevated'
-              }`}
+              className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition-colors capitalize ${activeFilter === tab
+                ? 'bg-primary text-on-primary font-semibold'
+                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-elevated'
+                }`}
             >
               {tab} ({counts[tab] ?? 0})
             </button>
@@ -235,100 +234,100 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
               filteredCampaigns.map((camp) => {
                 const isSelected = selectedIds.includes(camp.id);
                 return (
-                <tr key={camp.id} className={`transition-colors ${isSelected ? 'bg-primary/[0.07]' : 'hover:bg-surface-elevated'}`}>
-                  <td className="py-3.5 pl-4 pr-2">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${camp.name}`}
-                      checked={isSelected}
-                      onChange={(e) => onSelectCampaign?.(camp.id, e.target.checked)}
-                      className="h-3.5 w-3.5 cursor-pointer accent-primary"
-                    />
-                  </td>
-                  <td className="py-3.5 px-4 font-semibold text-on-surface">
-                    {camp.name}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    {getStatusBadge(camp.status)}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <div className="flex items-center gap-2 w-32">
-                      <div className="flex-1 h-2 rounded-full bg-surface-secondary overflow-hidden">
-                        <div
-                          className="h-full bg-primary rounded-full"
-                          style={{ width: `${Math.min(100, camp.progressPercent)}%` }}
-                        />
+                  <tr key={camp.id} className={`transition-colors ${isSelected ? 'bg-primary/[0.07]' : 'hover:bg-surface-elevated'}`}>
+                    <td className="py-3.5 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${camp.name}`}
+                        checked={isSelected}
+                        onChange={(e) => onSelectCampaign?.(camp.id, e.target.checked)}
+                        className="h-3.5 w-3.5 cursor-pointer accent-primary"
+                      />
+                    </td>
+                    <td className="py-3.5 px-4 font-semibold text-on-surface">
+                      {camp.name}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      {getStatusBadge(camp.status)}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center gap-2 w-32">
+                        <div className="flex-1 h-2 rounded-full bg-surface-secondary overflow-hidden">
+                          <div
+                            className="h-full bg-primary rounded-full"
+                            style={{ width: `${Math.min(100, camp.progressPercent)}%` }}
+                          />
+                        </div>
+                        <span className="text-[12px] text-on-surface-variant font-medium">
+                          {camp.progressPercent}%
+                        </span>
                       </div>
-                      <span className="text-[12px] text-on-surface-variant font-medium">
-                        {camp.progressPercent}%
-                      </span>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4 font-medium text-on-surface">
-                    {camp.completedLeads} / {camp.leadCount}
-                  </td>
-                  <td className="py-3.5 px-4 text-on-surface-variant">
-                    {camp.agentName}
-                  </td>
-                  <td className="py-3.5 px-4 text-right">
-                    <div className="inline-flex items-center gap-2">
-                      {camp.status === 'running' && (
+                    </td>
+                    <td className="py-3.5 px-4 font-medium text-on-surface">
+                      {camp.completedLeads} / {camp.leadCount}
+                    </td>
+                    <td className="py-3.5 px-4 text-on-surface-variant">
+                      {camp.agentName}
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <div className="inline-flex items-center gap-2">
+                        {camp.status === 'running' && (
+                          <button
+                            onClick={() => onPauseCampaign?.(camp)}
+                            className="px-2.5 py-1 rounded text-[12px] font-semibold bg-surface-elevated hover:bg-surface-secondary text-on-surface border border-border"
+                          >
+                            Pause
+                          </button>
+                        )}
+                        {camp.status === 'paused' && (
+                          <button
+                            onClick={() => onResumeCampaign?.(camp)}
+                            className="px-2.5 py-1 rounded text-[12px] font-semibold bg-primary hover:bg-primary-hover text-on-primary"
+                          >
+                            Resume
+                          </button>
+                        )}
+                        {(camp.status === 'draft' || camp.status === 'scheduled') && (
+                          <button
+                            onClick={() => onStartCampaign?.(camp)}
+                            className="px-2.5 py-1 rounded text-[12px] font-semibold bg-primary hover:bg-primary-hover text-on-primary"
+                          >
+                            Start
+                          </button>
+                        )}
                         <button
-                          onClick={() => onPauseCampaign?.(camp)}
+                          onClick={() => onViewCampaignDetails?.(camp)}
                           className="px-2.5 py-1 rounded text-[12px] font-semibold bg-surface-elevated hover:bg-surface-secondary text-on-surface border border-border"
                         >
-                          Pause
+                          Details
                         </button>
-                      )}
-                      {camp.status === 'paused' && (
+                        {camp.status === 'archived' ? (
+                          <button
+                            onClick={() => onRestoreCampaign?.(camp)}
+                            className="px-2.5 py-1 rounded text-[12px] font-semibold bg-primary hover:bg-primary-hover text-on-primary shadow-sm"
+                            title="Restore campaign to draft"
+                          >
+                            Restore
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => onArchiveCampaign?.(camp)}
+                            className="px-2.5 py-1 rounded text-[12px] font-medium bg-surface hover:bg-surface-secondary text-on-surface-variant hover:text-on-surface border border-border"
+                            title="Archive campaign"
+                          >
+                            Archive
+                          </button>
+                        )}
                         <button
-                          onClick={() => onResumeCampaign?.(camp)}
-                          className="px-2.5 py-1 rounded text-[12px] font-semibold bg-primary hover:bg-primary-hover text-on-primary"
+                          onClick={() => onDeleteCampaign?.(camp)}
+                          className="px-2.5 py-1 rounded text-[12px] font-medium bg-surface hover:bg-red-950/40 text-on-surface-variant hover:text-red-400 border border-border hover:border-red-900/40"
+                          title="Delete campaign"
                         >
-                          Resume
+                          Delete
                         </button>
-                      )}
-                      {(camp.status === 'draft' || camp.status === 'scheduled') && (
-                        <button
-                          onClick={() => onStartCampaign?.(camp)}
-                          className="px-2.5 py-1 rounded text-[12px] font-semibold bg-primary hover:bg-primary-hover text-on-primary"
-                        >
-                          Start
-                        </button>
-                      )}
-                      <button
-                        onClick={() => onViewCampaignDetails?.(camp)}
-                        className="px-2.5 py-1 rounded text-[12px] font-semibold bg-surface-elevated hover:bg-surface-secondary text-on-surface border border-border"
-                      >
-                        Details
-                      </button>
-                      {camp.status === 'archived' ? (
-                        <button
-                          onClick={() => onRestoreCampaign?.(camp)}
-                          className="px-2.5 py-1 rounded text-[12px] font-semibold bg-primary hover:bg-primary-hover text-on-primary shadow-sm"
-                          title="Restore campaign to draft"
-                        >
-                          Restore
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => onArchiveCampaign?.(camp)}
-                          className="px-2.5 py-1 rounded text-[12px] font-medium bg-surface hover:bg-surface-secondary text-on-surface-variant hover:text-on-surface border border-border"
-                          title="Archive campaign"
-                        >
-                          Archive
-                        </button>
-                      )}
-                      <button
-                        onClick={() => onDeleteCampaign?.(camp)}
-                        className="px-2.5 py-1 rounded text-[12px] font-medium bg-surface hover:bg-red-950/40 text-on-surface-variant hover:text-red-400 border border-border hover:border-red-900/40"
-                        title="Delete campaign"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+                      </div>
+                    </td>
+                  </tr>
                 );
               })
             )}
