@@ -324,7 +324,7 @@ export class ClaudeCrmIntelligenceService {
       if (!key || key.includes('mock_anthropic') || key.includes('sk-ant-xxx')) {
         return null;
       }
-      const anthropic = new Anthropic({ apiKey: key });
+      const anthropic = new Anthropic({ apiKey: key, timeout: 25_000 });
       const model = this.model;
       return {
         async completeJson({ system, user, maxTokens = 1200 }) {
@@ -633,8 +633,8 @@ export class ClaudeCrmIntelligenceService {
       '5. Required Commercial Information: ' + requiredInfo,
       '6. If the prospect requested Do Not Call / stop calling, set dncRequested=true and qualificationStatus="DO_NOT_CALL".',
       '7. If the prospect requested a callback at a specific time or later, set callbackRequested=true, extract callbackDateTime if stated, and set qualificationStatus="CALLBACK_REQUESTED".',
-      '8. If the campaign desired outcome is genuinely achieved with confirmed evidence (including decision-maker engagement, material/product interest, and volume/commercial details), set desiredOutcomeAchieved=true and qualificationStatus="QUALIFIED".',
-      '9. If contact details were captured or partial interest was shown, but required commercial evidence (such as volume or material specification) is missing or ambiguous, set qualificationStatus="NEEDS_REVIEW" and desiredOutcomeAchieved=false.',
+      '8. If the campaign desired outcome is genuinely achieved with confirmed evidence (including decision-maker authority, material/product interest, and volume/commercial details), set desiredOutcomeAchieved=true and qualificationStatus="QUALIFIED".',
+      '9. If contact details were captured or partial interest was shown, but the contact is NOT a decision-maker, or information is contradictory/ambiguous, or required commercial evidence (such as volume, material specification, or timeline when required) is missing, set qualificationStatus="NEEDS_REVIEW" and desiredOutcomeAchieved=false.',
       '10. If the prospect explicitly declined or has no commercial need, set qualificationStatus="NOT_INTERESTED" or "NOT_QUALIFIED".',
       '11. Business restrictions: The AI assistant must never negotiate or agree on pricing, approve purchases, close deals, promise collections, or make contractual commitments.',
       '',
@@ -675,7 +675,7 @@ export class ClaudeCrmIntelligenceService {
       '  "commercialSummary": string | null,',
       '  "evidenceQuotes": string[],',
       '  "missingInformation": string[],',
-      '  "confidence": number,',
+      '  "confidence": number, // 0.0 to 1.0',
       '  "recommendedPipelineStage": "NEW" | "CONTACTED" | "ENGAGED" | "TECHNICAL_EVALUATION" | "COMMERCIAL_DISCUSSION"',
       '}',
     ].join('\n');
@@ -745,6 +745,12 @@ export class ClaudeCrmIntelligenceService {
       if (rawObj.missing_information !== undefined && !rawObj.missingInformation) rawObj.missingInformation = rawObj.missing_information;
       if (rawObj.call_outcome !== undefined && !rawObj.callOutcome) rawObj.callOutcome = rawObj.call_outcome;
       if (rawObj.evidence && !rawObj.evidenceQuotes) rawObj.evidenceQuotes = rawObj.evidence;
+      if (typeof rawObj.confidence === 'number') {
+        if (rawObj.confidence > 1 && rawObj.confidence <= 100) {
+          rawObj.confidence = Math.round(rawObj.confidence) / 100;
+        }
+        rawObj.confidence = Math.max(0, Math.min(1, rawObj.confidence));
+      }
     }
 
     const parsed = claudeCrmAnalysisSchema.safeParse(rawObj);
@@ -780,19 +786,35 @@ export class ClaudeCrmIntelligenceService {
       }
     }
 
-    // 4. Enforce campaign criteria guardrails (contact details without required volume/material -> NEEDS_REVIEW)
+    // 4. Enforce campaign criteria guardrails (contact details without required volume/material/timeline/authority -> NEEDS_REVIEW)
     const criteria = input.campaignContext?.qualificationCriteria;
     const requireMat = criteria?.requireMaterialType ?? true;
     const requireVol = criteria?.requireVolume ?? true;
+    const requireTimeline = Boolean((criteria as any)?.requireTimeline);
     const effectiveMaterial = data.materialOrProduct || deterministicEval.materialInterest;
     const effectiveVolume = data.estimatedVolume || deterministicEval.estimatedVolume;
+    const effectiveTimeline =
+      data.timeline ||
+      (deterministicEval.purchaseIntent && deterministicEval.purchaseIntent !== 'unknown'
+        ? deterministicEval.purchaseIntent
+        : null);
 
     if (data.qualificationStatus === 'QUALIFIED') {
-      if ((requireMat && !effectiveMaterial) || (requireVol && !effectiveVolume)) {
+      if (data.decisionMakerStatus === 'not_decision_maker') {
+        data.qualificationStatus = 'NEEDS_REVIEW';
+        data.desiredOutcomeAchieved = false;
+        data.recommendedPipelineStage = 'ENGAGED';
+        data.qualificationReasoning = `${data.qualificationReasoning} (Adjusted to NEEDS_REVIEW: contact is not a confirmed decision-maker.)`;
+      } else if ((requireMat && !effectiveMaterial) || (requireVol && !effectiveVolume)) {
         data.qualificationStatus = 'NEEDS_REVIEW';
         data.desiredOutcomeAchieved = false;
         data.recommendedPipelineStage = 'ENGAGED';
         data.qualificationReasoning = `${data.qualificationReasoning} (Adjusted to NEEDS_REVIEW: required material or volume specification was not confirmed.)`;
+      } else if (requireTimeline && !effectiveTimeline) {
+        data.qualificationStatus = 'NEEDS_REVIEW';
+        data.desiredOutcomeAchieved = false;
+        data.recommendedPipelineStage = 'ENGAGED';
+        data.qualificationReasoning = `${data.qualificationReasoning} (Adjusted to NEEDS_REVIEW: required purchasing timeline was not confirmed.)`;
       } else {
         data.desiredOutcomeAchieved = true;
         // If proposal requested or commercial negotiation needed, stage is COMMERCIAL_DISCUSSION

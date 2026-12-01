@@ -629,43 +629,46 @@ export class RetellWebhookService {
     const claudeAnalysis = claudeResult.claudeAnalysis;
     const usedClaude = claudeAnalysis.analysisSource === 'claude_live';
 
-    // 4. Run deterministic qualification evaluation enriched with Claude analysis
-    const qualificationEval = evaluateCampaignPostCallQualification(
-      {
-        callOutcome: usedClaude ? claudeAnalysis.qualificationStatus : (analysis.callOutcome || claudeAnalysis.qualificationStatus),
-        leadStatus: analysis.leadStatus,
-        summary: claudeAnalysis.callSummary || analysis.summary,
-        sentiment: analysis.sentiment,
-        dncRequested: analysis.dncRequested || claudeAnalysis.dncRequested || claudeAnalysis.qualificationStatus === 'DO_NOT_CALL',
-        inVoicemail: analysis.inVoicemail || claudeAnalysis.technicalStatus === 'VOICEMAIL',
-        disconnectionReason: call.disconnection_reason,
-        decisionMakerIdentified: claudeAnalysis.decisionMakerIdentified || analysis.decisionMakerIdentified,
-        contactName: claudeAnalysis.contactName || analysis.contactName,
-        companyName: claudeAnalysis.companyName || analysis.companyName,
-        jobTitle: claudeAnalysis.jobTitle || analysis.jobTitle,
-        emailAddress: claudeAnalysis.email || analysis.emailAddress,
-        directPhoneNumber: claudeAnalysis.phoneNumber || analysis.directPhoneNumber,
-        interestLevel: claudeAnalysis.interestLevel !== 'unknown' ? claudeAnalysis.interestLevel : analysis.interestLevel,
-        materialInterest: claudeAnalysis.materialOrProduct || analysis.materialInterest,
-        estimatedVolume: claudeAnalysis.estimatedVolume || analysis.estimatedVolume,
-        materialGrade: claudeAnalysis.materialGrade || analysis.materialGrade,
-        purchaseIntent: claudeAnalysis.timeline || analysis.purchaseIntent,
-        commercialRequirements:
-          claudeAnalysis.requirements.length > 0
-            ? claudeAnalysis.requirements.join('; ')
-            : analysis.commercialRequirements,
-        customerObjections:
-          claudeAnalysis.objections.length > 0
-            ? claudeAnalysis.objections.join('; ')
-            : analysis.customerObjections,
-        nextSteps: claudeAnalysis.nextSteps || analysis.nextSteps,
-        callbackRequested: claudeAnalysis.callbackRequested || analysis.callbackRequested,
-        callbackTime: claudeAnalysis.callbackDateTime || analysis.callbackTime,
-        materialContext: analysis.materialContext,
-        customData: analysis.qualificationData,
-      },
-      campaignCriteria
-    );
+    // 4. Use authoritative Claude qualification evaluation when live Claude ran;
+    //    otherwise run deterministic qualification evaluation enriched with Retell telemetry.
+    const qualificationEval = usedClaude
+      ? claudeResult.qualificationEval
+      : evaluateCampaignPostCallQualification(
+          {
+            callOutcome: analysis.callOutcome || claudeAnalysis.qualificationStatus,
+            leadStatus: analysis.leadStatus,
+            summary: claudeAnalysis.callSummary || analysis.summary,
+            sentiment: analysis.sentiment,
+            dncRequested: analysis.dncRequested || claudeAnalysis.dncRequested || claudeAnalysis.qualificationStatus === 'DO_NOT_CALL',
+            inVoicemail: analysis.inVoicemail || claudeAnalysis.technicalStatus === 'VOICEMAIL',
+            disconnectionReason: call.disconnection_reason,
+            decisionMakerIdentified: claudeAnalysis.decisionMakerIdentified || analysis.decisionMakerIdentified,
+            contactName: claudeAnalysis.contactName || analysis.contactName,
+            companyName: claudeAnalysis.companyName || analysis.companyName,
+            jobTitle: claudeAnalysis.jobTitle || analysis.jobTitle,
+            emailAddress: claudeAnalysis.email || analysis.emailAddress,
+            directPhoneNumber: claudeAnalysis.phoneNumber || analysis.directPhoneNumber,
+            interestLevel: claudeAnalysis.interestLevel !== 'unknown' ? claudeAnalysis.interestLevel : analysis.interestLevel,
+            materialInterest: claudeAnalysis.materialOrProduct || analysis.materialInterest,
+            estimatedVolume: claudeAnalysis.estimatedVolume || analysis.estimatedVolume,
+            materialGrade: claudeAnalysis.materialGrade || analysis.materialGrade,
+            purchaseIntent: claudeAnalysis.timeline || analysis.purchaseIntent,
+            commercialRequirements:
+              claudeAnalysis.requirements.length > 0
+                ? claudeAnalysis.requirements.join('; ')
+                : analysis.commercialRequirements,
+            customerObjections:
+              claudeAnalysis.objections.length > 0
+                ? claudeAnalysis.objections.join('; ')
+                : analysis.customerObjections,
+            nextSteps: claudeAnalysis.nextSteps || analysis.nextSteps,
+            callbackRequested: claudeAnalysis.callbackRequested || analysis.callbackRequested,
+            callbackTime: claudeAnalysis.callbackDateTime || analysis.callbackTime,
+            materialContext: analysis.materialContext,
+            customData: analysis.qualificationData,
+          },
+          campaignCriteria
+        );
 
     const finalSummary = claudeAnalysis.callSummary || qualificationEval.summary || analysis.summary || '';
 
