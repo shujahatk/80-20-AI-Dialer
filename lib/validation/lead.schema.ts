@@ -48,14 +48,27 @@ export type LeadCreateInput = z.input<typeof leadCreateSchema>;
 export const leadUpdateSchema = leadCreateSchema.partial();
 export type LeadUpdateInput = z.input<typeof leadUpdateSchema>;
 
+export const leadBulkFiltersSchema = z.object({
+  search: z.string().optional(),
+  status: z.string().optional(),
+  isDnc: z.boolean().optional(),
+  campaignId: z.string().optional(),
+  isArchived: z.boolean().optional(),
+});
+
 export const leadBulkActionSchema = z.object({
-  action: z.enum(['dnc', 'status', 'priority', 'archive', 'delete', 'tag']),
-  leadIds: z.array(z.string()).min(1, 'At least one lead required'),
+  action: z.enum(['dnc', 'status', 'priority', 'archive', 'delete', 'permanent_delete', 'tag']),
+  leadIds: z.array(z.string()).default([]),
+  selectAllFiltered: z.boolean().optional(),
+  filters: leadBulkFiltersSchema.optional(),
   status: leadStatusSchema.optional(),
   priority: leadPrioritySchema.optional(),
   dncReason: z.string().optional(),
   tagName: z.string().optional(),
-});
+}).refine(
+  (val) => val.leadIds.length > 0 || val.selectAllFiltered === true,
+  { message: 'At least one lead or selectAllFiltered is required' }
+);
 export type LeadBulkActionInput = z.infer<typeof leadBulkActionSchema>;
 
 export const leadCsvColumnMappingSchema = z.object({

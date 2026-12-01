@@ -1,9 +1,15 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { getCachedValue, setCachedValue } from '@/lib/api/cache';
 import { CallAuditHeader } from '@/features/calls/CallAuditHeader';
-import { CallDetailDrawer } from '@/features/calls/CallDetailDrawer';
 import { PageShell } from '@/components/ui/page-shell';
+
+const CallDetailDrawer = dynamic(
+  () => import('@/features/calls/CallDetailDrawer').then((m) => m.CallDetailDrawer),
+  { ssr: false }
+);
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { TableSkeleton } from '@/components/ui/skeleton';
@@ -57,8 +63,16 @@ export default function CallsPage() {
 
   useEffect(() => {
     async function loadCalls() {
+      const cacheKey = '/api/calls?limit=50';
+      const cached = getCachedValue<{ calls: Call[]; timestamps: Record<string, string> }>(cacheKey, 25_000);
+      if (cached) {
+        setCalls(cached.calls);
+        setStartedAtById(cached.timestamps);
+        setIsLoading(false);
+      }
+
       try {
-        const res = await fetch('/api/calls?limit=50');
+        const res = await fetch(cacheKey);
         const json = await res.json();
         if (json.success && json.data && json.data.length > 0) {
           const timestamps: Record<string, string> = {};
@@ -69,11 +83,12 @@ export default function CallsPage() {
           });
           setCalls(mapped);
           setStartedAtById(timestamps);
+          setCachedValue(cacheKey, { calls: mapped, timestamps });
         } else {
           setCalls([]);
         }
       } catch {
-        setCalls([]);
+        if (!cached) setCalls([]);
       } finally {
         setIsLoading(false);
       }
@@ -84,8 +99,15 @@ export default function CallsPage() {
   useEffect(() => {
     async function loadTranscripts() {
       if (!selectedCallId) return;
+      const tCacheKey = `/api/calls/${selectedCallId}/transcripts`;
+      const cached = getCachedValue<TranscriptEntry[]>(tCacheKey, 60_000);
+      if (cached) {
+        setSelectedCallTranscripts(cached);
+        return;
+      }
+
       try {
-        const res = await fetch(`/api/calls/${selectedCallId}/transcripts`);
+        const res = await fetch(tCacheKey);
         const json = await res.json();
         if (json.success && json.data && json.data.length > 0) {
           const mapped: TranscriptEntry[] = json.data.map((t: Record<string, unknown>, idx: number) => ({
@@ -101,6 +123,7 @@ export default function CallsPage() {
             timeSeconds: Math.floor((Number(t.started_at_ms) || 0) / 1000),
           }));
           setSelectedCallTranscripts(mapped);
+          setCachedValue(tCacheKey, mapped);
         } else {
           setSelectedCallTranscripts([]);
         }

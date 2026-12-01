@@ -6,6 +6,7 @@ import { Trash2, PhoneOff, Download, X } from 'lucide-react';
 interface BulkSelectionBannerProps {
   selectedCount?: number;
   totalMatched?: number;
+  allFilteredSelected?: boolean;
   onDialSelected?: () => void;
   onChangeCampaign?: () => void;
   onExport?: () => void;
@@ -19,6 +20,7 @@ interface BulkSelectionBannerProps {
 export const BulkSelectionBanner: React.FC<BulkSelectionBannerProps> = ({
   selectedCount = 0,
   totalMatched = 0,
+  allFilteredSelected = false,
   onExport,
   onMarkDnc,
   onArchive,
@@ -26,24 +28,26 @@ export const BulkSelectionBanner: React.FC<BulkSelectionBannerProps> = ({
   onClearSelection,
   onSelectAllMatched,
 }) => {
-  if (selectedCount === 0) return null;
+  if (selectedCount === 0 && !allFilteredSelected) return null;
 
+  const effectiveCount = allFilteredSelected ? totalMatched : selectedCount;
   const handleBulkDelete = onDeleteSelected || onArchive;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-accent-surface px-4 py-2.5 text-[12.5px] rm-fade">
       <div className="flex items-center gap-3">
         <span className="font-medium text-on-surface">
-          <strong className="font-semibold text-primary">{selectedCount}</strong>{' '}
-          {selectedCount === 1 ? 'lead' : 'leads'} selected
+          <strong className="font-semibold text-primary">{effectiveCount.toLocaleString()}</strong>{' '}
+          {effectiveCount === 1 ? 'lead' : 'leads'} selected
+          {allFilteredSelected ? ' (all matching filtered results)' : ''}
         </span>
-        {totalMatched > selectedCount && onSelectAllMatched && (
+        {!allFilteredSelected && totalMatched > selectedCount && onSelectAllMatched && (
           <button
             onClick={onSelectAllMatched}
             className="text-[12px] font-medium text-primary underline hover:text-primary-hover"
             type="button"
           >
-            Select all {totalMatched.toLocaleString()}
+            Select all {totalMatched.toLocaleString()} matching
           </button>
         )}
         {onClearSelection && (
@@ -89,7 +93,7 @@ export const BulkSelectionBanner: React.FC<BulkSelectionBannerProps> = ({
             type="button"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>Delete Selected ({selectedCount})</span>
+            <span>Delete Selected ({effectiveCount.toLocaleString()})</span>
           </button>
         )}
       </div>

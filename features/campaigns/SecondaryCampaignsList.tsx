@@ -5,6 +5,13 @@ import type { Campaign, CampaignStatus } from '@/types';
 
 interface SecondaryCampaignsListProps {
   campaigns: Campaign[];
+  selectedIds?: string[];
+  isAdmin?: boolean;
+  onSelectCampaign?: (campaignId: string, selected: boolean) => void;
+  onSelectAllFiltered?: (filteredIds: string[]) => void;
+  onClearSelection?: () => void;
+  onBulkArchive?: (selectedCampaigns: Campaign[]) => void;
+  onBulkDelete?: (selectedCampaigns: Campaign[]) => void;
   onStartCampaign?: (campaign: Campaign) => void;
   onPauseCampaign?: (campaign: Campaign) => void;
   onResumeCampaign?: (campaign: Campaign) => void;
@@ -17,6 +24,13 @@ interface SecondaryCampaignsListProps {
 
 export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
   campaigns,
+  selectedIds = [],
+  isAdmin = false,
+  onSelectCampaign,
+  onSelectAllFiltered,
+  onClearSelection,
+  onBulkArchive,
+  onBulkDelete,
   onStartCampaign,
   onPauseCampaign,
   onResumeCampaign,
@@ -144,11 +158,64 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
         </div>
       </div>
 
+      {/* Bulk Action Bar */}
+      {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-accent-surface px-4 py-2.5 text-[12.5px]">
+          <div className="flex items-center gap-3">
+            <span className="font-medium text-on-surface">
+              <strong className="font-semibold text-primary">{selectedIds.length}</strong>{' '}
+              {selectedIds.length === 1 ? 'campaign' : 'campaigns'} selected
+            </span>
+            {onClearSelection && (
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="text-[12px] font-medium text-on-surface-variant hover:text-on-surface underline"
+              >
+                Clear selection
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {onBulkArchive && (
+              <button
+                type="button"
+                onClick={() => onBulkArchive(campaigns.filter((c) => selectedIds.includes(c.id)))}
+                className="px-3 py-1.5 rounded-md text-[12px] font-semibold bg-surface hover:bg-surface-secondary text-on-surface border border-border"
+              >
+                Archive Selected ({selectedIds.length})
+              </button>
+            )}
+            {isAdmin && onBulkDelete && (
+              <button
+                type="button"
+                onClick={() => onBulkDelete(campaigns.filter((c) => selectedIds.includes(c.id)))}
+                className="px-3 py-1.5 rounded-md text-[12px] font-semibold bg-error-surface hover:bg-error text-error hover:text-white border border-error/30 transition-colors"
+              >
+                Permanently Delete Selected ({selectedIds.length})
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Campaigns Table */}
       <div className="bg-surface rounded-xl border border-border shadow-sm overflow-x-auto">
         <table className="w-full text-left text-[14px] min-w-[800px]">
           <thead>
             <tr className="bg-surface-elevated text-on-surface-variant text-[13px] uppercase tracking-wider border-b border-border font-semibold">
+              <th className="py-3.5 pl-4 pr-2 w-10">
+                <input
+                  type="checkbox"
+                  aria-label="Select all campaigns on current page"
+                  checked={
+                    filteredCampaigns.length > 0 &&
+                    filteredCampaigns.every((c) => selectedIds.includes(c.id))
+                  }
+                  onChange={() => onSelectAllFiltered?.(filteredCampaigns.map((c) => c.id))}
+                  className="h-3.5 w-3.5 cursor-pointer accent-primary"
+                />
+              </th>
               <th className="py-3.5 px-4">Campaign</th>
               <th className="py-3.5 px-4">Status</th>
               <th className="py-3.5 px-4">Progress</th>
@@ -160,13 +227,24 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
           <tbody className="divide-y divide-border">
             {filteredCampaigns.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-8 text-center text-on-surface-variant text-[14px]">
+                <td colSpan={7} className="py-8 text-center text-on-surface-variant text-[14px]">
                   No campaigns match the selected filter.
                 </td>
               </tr>
             ) : (
-              filteredCampaigns.map((camp) => (
-                <tr key={camp.id} className="hover:bg-surface-elevated transition-colors">
+              filteredCampaigns.map((camp) => {
+                const isSelected = selectedIds.includes(camp.id);
+                return (
+                <tr key={camp.id} className={`transition-colors ${isSelected ? 'bg-primary/[0.07]' : 'hover:bg-surface-elevated'}`}>
+                  <td className="py-3.5 pl-4 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${camp.name}`}
+                      checked={isSelected}
+                      onChange={(e) => onSelectCampaign?.(camp.id, e.target.checked)}
+                      className="h-3.5 w-3.5 cursor-pointer accent-primary"
+                    />
+                  </td>
                   <td className="py-3.5 px-4 font-semibold text-on-surface">
                     {camp.name}
                   </td>
@@ -251,7 +329,8 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
                     </div>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

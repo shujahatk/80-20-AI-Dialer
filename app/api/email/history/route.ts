@@ -41,9 +41,10 @@ export async function GET(request: NextRequest) {
     const fromIndex = (page - 1) * limit;
     const toIndex = fromIndex + limit - 1;
 
-    const { data: messages, count: totalCount, error } = await query
-      .order('created_at', { ascending: false })
-      .range(fromIndex, toIndex);
+    const [{ data: messages, count: totalCount, error }, { data: countsData }] = await Promise.all([
+      query.order('created_at', { ascending: false }).range(fromIndex, toIndex),
+      db.from('email_messages').select('status').eq('organization_id', auth.organizationId),
+    ]);
 
     if (error) {
       throw error;
@@ -86,12 +87,7 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    // Aggregate counts
-    const { data: countsData } = await db
-      .from('email_messages')
-      .select('status')
-      .eq('organization_id', auth.organizationId);
-
+    // Aggregate counts (already fetched in parallel above)
     const counts = {
       total: countsData?.length || 0,
       delivered: countsData?.filter((m) => m.status === 'delivered').length || 0,

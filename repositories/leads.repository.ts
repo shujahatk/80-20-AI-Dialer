@@ -20,6 +20,7 @@ export interface LeadFilterOptions {
   priority?: string;
   isDnc?: boolean;
   isArchived?: boolean;
+  campaignId?: string;
   source?: string;
   country?: string;
   region?: string;
@@ -29,6 +30,9 @@ export interface LeadFilterOptions {
   sortBy?: 'created_at' | 'name' | 'company' | 'status' | 'updated_at';
   sortOrder?: 'asc' | 'desc';
 }
+
+const LEAD_LIST_COLUMNS =
+  'id, organization_id, assigned_to, created_by, name, company, title, email, phone, city, status, temperature, score, deal_value, product, next_action, deleted_at, created_at, updated_at, do_not_call';
 
 /**
  * Projects an input payload to only columns physically existing on the remote 'leads' table:
@@ -116,19 +120,45 @@ export class LeadsRepository {
     } as LeadRow;
   }
 
-  async list(
+  private async applyListFilters(
     orgId: string,
-    options: LeadFilterOptions = {}
-  ): Promise<{ leads: LeadRow[]; totalCount: number }> {
+    options: LeadFilterOptions,
+    selectColumns: string,
+    withCount: boolean
+  ): Promise<{ query: any; emptyShortcut?: boolean }> {
     let query = this.supabase
       .from('leads')
-      .select('*', { count: 'exact' })
+      .select(selectColumns, withCount ? { count: 'exact' } : undefined)
       .eq('organization_id', orgId);
 
     if (options.isArchived) {
       query = query.not('deleted_at', 'is', null);
     } else {
       query = query.is('deleted_at', null);
+    }
+
+    if (options.campaignId && options.campaignId !== 'All' && options.campaignId !== 'all') {
+      if (options.campaignId === 'unassigned') {
+        const { data: enrolled } = await this.supabase
+          .from('campaign_enrollments')
+          .select('lead_id')
+          .eq('organization_id', orgId);
+        const enrolledIds = Array.from(new Set((enrolled || []).map((e: any) => e.lead_id).filter(Boolean)));
+        if (enrolledIds.length > 0) {
+          query = query.not('id', 'in', `(${enrolledIds.join(',')})`);
+        }
+      } else {
+        const { data: enrolled } = await this.supabase
+          .from('campaign_enrollments')
+          .select('lead_id')
+          .eq('organization_id', orgId)
+          .eq('campaign_id', options.campaignId);
+        const enrolledIds = Array.from(new Set((enrolled || []).map((e: any) => e.lead_id).filter(Boolean)));
+        if (enrolledIds.length === 0) {
+          return { query, emptyShortcut: true };
+        }
+        query = query.in('id', enrolledIds);
+      }
     }
 
     if (options.search && options.search.trim()) {
@@ -153,15 +183,31 @@ export class LeadsRepository {
       }
     }
 
+    return { query };
+  }
+
+  async list(
+    orgId: string,
+    options: LeadFilterOptions = {}
+  ): Promise<{ leads: LeadRow[]; totalCount: number }> {
+    const { query: filteredQuery, emptyShortcut } = await this.applyListFilters(
+      orgId,
+      options,
+      LEAD_LIST_COLUMNS,
+      true
+    );
+    if (emptyShortcut) {
+      return { leads: [], totalCount: 0 };
+    }
+
     const sortBy = options.sortBy || 'created_at';
     const ascending = options.sortOrder === 'asc';
-    query = query.order(sortBy, { ascending });
-
     const limit = options.limit ?? 25;
     const offset = options.offset ?? 0;
-    query = query.range(offset, offset + limit - 1);
 
-    const { data, count, error } = await query;
+    const { data, count, error } = await filteredQuery
+      .order(sortBy, { ascending })
+      .range(offset, offset + limit - 1);
     if (error) throw error;
 
     return {
@@ -170,10 +216,39 @@ export class LeadsRepository {
     };
   }
 
+  async listMatchingIds(orgId: string, options: LeadFilterOptions = {}): Promise<string[]> {
+    const { query: filteredQuery, emptyShortcut } = await this.applyListFilters(
+      orgId,
+      options,
+      'id',
+      false
+    );
+    if (emptyShortcut) return [];
+    const { data, error } = await filteredQuery.limit(5000);
+    if (error) throw error;
+    return ((data as any[]) ?? []).map((r) => r.id).filter(Boolean);
+  }
+
   async getMetrics(orgId: string): Promise<LeadMetricsSummary> {
+    try {
+      const { data, error } = await (this.supabase.rpc as any)('get_lead_metrics', {
+        p_org_id: orgId,
+      });
+      if (!error && data && typeof data === 'object') {
+        return {
+          totalLeads: Number((data as any).totalLeads ?? 0),
+          contacted: Number((data as any).contacted ?? 0),
+          qualified: Number((data as any).qualified ?? 0),
+          dncRestricted: Number((data as any).dncRestricted ?? 0),
+        };
+      }
+    } catch {
+      // Fallback to parallel count queries below
+    }
+
     const base = this.supabase
       .from('leads')
-      .select('status, do_not_call', { count: 'exact' })
+      .select('id', { count: 'exact', head: true })
       .eq('organization_id', orgId)
       .is('deleted_at', null);
 
@@ -181,19 +256,19 @@ export class LeadsRepository {
       base,
       this.supabase
         .from('leads')
-        .select('*', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true })
         .eq('organization_id', orgId)
         .is('deleted_at', null)
         .in('status', ['CONTACTED', 'ENGAGED', 'TECHNICAL_EVALUATION', 'COMMERCIAL_DISCUSSION']),
       this.supabase
         .from('leads')
-        .select('*', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true })
         .eq('organization_id', orgId)
         .is('deleted_at', null)
         .in('status', ['TECHNICAL_EVALUATION', 'COMMERCIAL_DISCUSSION']),
       this.supabase
         .from('leads')
-        .select('*', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true })
         .eq('organization_id', orgId)
         .is('deleted_at', null)
         .eq('do_not_call', true),
@@ -364,28 +439,90 @@ export class LeadsRepository {
   }
 
   async bulkArchive(ids: string[], orgId: string): Promise<number> {
-    if (ids.length === 0) return 0;
+    const res = await this.bulkArchiveSafe(ids, orgId);
+    if (res.blocked.length > 0 && res.archivedCount === 0) {
+      throw new AppError(
+        `Cannot delete selected leads while a live call is in progress (Call ID: ${res.blocked[0].callId}).`,
+        400
+      );
+    }
+    return res.archivedCount;
+  }
 
-    // 1. Attempt atomic database archive RPC
+  async bulkArchiveSafe(
+    ids: string[],
+    orgId: string
+  ): Promise<{
+    archivedIds: string[];
+    archivedCount: number;
+    blocked: Array<{ leadId: string; leadName?: string; callId?: string; reason: string }>;
+  }> {
+    if (ids.length === 0) return { archivedIds: [], archivedCount: 0, blocked: [] };
+
+    try {
+      const { data, error } = await (this.supabase.rpc as any)('archive_leads_batch_safe', {
+        p_lead_ids: ids,
+        p_org_id: orgId,
+      });
+
+      if (!error && data && typeof data === 'object') {
+        const archivedIds = Array.isArray((data as any).archivedIds) ? (data as any).archivedIds : [];
+        const blocked = Array.isArray((data as any).blocked) ? (data as any).blocked : [];
+        return {
+          archivedIds,
+          archivedCount: Number((data as any).archivedCount ?? archivedIds.length),
+          blocked,
+        };
+      }
+    } catch {
+      // Fallback to direct RPC/update below
+    }
+
+    // Fallback to legacy archive_lead_records RPC or direct update
     try {
       const { data, error } = await this.supabase.rpc('archive_lead_records', {
         p_lead_ids: ids,
         p_org_id: orgId,
       });
-
-      if (error) {
-        // If live call in progress, strictly reject
-        if (error.message?.includes('while a live call is in progress') || error.message?.includes('Cannot delete lead')) {
-          throw new AppError(error.message, 400);
-        }
-        // Otherwise (RPC missing/unsupported/mocked), fall back to direct update below
-      } else if (typeof data === 'number') {
-        return data;
+      if (!error && typeof data === 'number') {
+        return { archivedIds: ids, archivedCount: data, blocked: [] };
+      }
+      if (error && (error.message?.includes('while a live call is in progress') || error.message?.includes('Cannot delete lead'))) {
+        throw new AppError(error.message, 400);
       }
     } catch (err) {
       if (err instanceof AppError) throw err;
-      // Fall through to direct update on unexpected RPC failure
     }
+
+    // Fallback: check active calls and abandon queued enrollments when RPCs are unavailable (e.g. unit test mocks)
+    const { data: activeCalls } = await this.supabase
+      .from('call_sessions')
+      .select('id, lead_id, status')
+      .eq('organization_id', orgId)
+      .in('lead_id', ids)
+      .in('status', ['queued', 'in_progress', 'ringing', 'initiated', 'registered'] as any)
+      .is('ended_at', null)
+      .limit(1);
+
+    if (activeCalls && activeCalls.length > 0) {
+      throw new AppError(
+        `Cannot delete selected leads while a live call is in progress (Call ID: ${activeCalls[0].id}).`,
+        400
+      );
+    }
+
+    await this.supabase
+      .from('campaign_enrollments')
+      .update({
+        state: 'abandoned',
+        next_attempt_at: null,
+        claimed_by: null,
+        claimed_at: null,
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('organization_id', orgId)
+      .in('lead_id', ids)
+      .in('state', ['queued', 'calling']);
 
     const { error } = await this.supabase
       .from('leads')
@@ -396,7 +533,45 @@ export class LeadsRepository {
       .in('id', ids)
       .eq('organization_id', orgId);
     if (error) throw new AppError(error.message || 'Failed to delete selected leads', 400);
-    return ids.length;
+    return { archivedIds: ids, archivedCount: ids.length, blocked: [] };
+  }
+
+  async bulkPermanentDeleteSafe(
+    ids: string[],
+    orgId: string
+  ): Promise<{
+    purgedIds: string[];
+    purgedCount: number;
+    archivedFallbackIds: string[];
+    archivedFallbackCount: number;
+    blocked: Array<{ leadId: string; leadName?: string; callId?: string; reason: string }>;
+  }> {
+    if (ids.length === 0) {
+      return { purgedIds: [], purgedCount: 0, archivedFallbackIds: [], archivedFallbackCount: 0, blocked: [] };
+    }
+
+    const { data, error } = await (this.supabase.rpc as any)('permanently_delete_leads_safely', {
+      p_lead_ids: ids,
+      p_org_id: orgId,
+    });
+
+    if (error) {
+      throw new AppError(error.message || 'Failed to permanently delete leads', 400);
+    }
+
+    const purgedIds = Array.isArray((data as any)?.purgedIds) ? (data as any).purgedIds : [];
+    const archivedFallbackIds = Array.isArray((data as any)?.archivedFallbackIds)
+      ? (data as any).archivedFallbackIds
+      : [];
+    const blocked = Array.isArray((data as any)?.blocked) ? (data as any).blocked : [];
+
+    return {
+      purgedIds,
+      purgedCount: Number((data as any)?.purgedCount ?? purgedIds.length),
+      archivedFallbackIds,
+      archivedFallbackCount: Number((data as any)?.archivedFallbackCount ?? archivedFallbackIds.length),
+      blocked,
+    };
   }
 
   async findDuplicates(

@@ -521,6 +521,150 @@ export class CampaignsRepository {
     };
   }
 
+  async getStatusCounts(orgId: string): Promise<{ archived: number; active: number }> {
+    const [archivedRes, activeRes] = await Promise.all([
+      this.supabase
+        .from('campaigns')
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .eq('status', 'archived'),
+      this.supabase
+        .from('campaigns')
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .neq('status', 'archived'),
+    ]);
+    return {
+      archived: archivedRes.count ?? 0,
+      active: activeRes.count ?? 0,
+    };
+  }
+
+  async getProgressBatch(
+    campaignIds: string[],
+    orgId: string
+  ): Promise<Record<string, CampaignProgressMetrics>> {
+    if (campaignIds.length === 0) return {};
+
+    // 1. Fast single-round-trip RPC path
+    try {
+      const { data, error } = await (this.supabase.rpc as any)('get_campaigns_progress_batch', {
+        p_campaign_ids: campaignIds,
+        p_org_id: orgId,
+      });
+      if (!error && data && typeof data === 'object') {
+        return data as Record<string, CampaignProgressMetrics>;
+      }
+    } catch {
+      // Fallback to batched queries below
+    }
+
+    // 2. Fallback: 3 batched queries in parallel instead of 4N queries
+    const [enrollsRes, callsRes, emailsRes] = await Promise.all([
+      this.supabase
+        .from('campaign_enrollments')
+        .select('campaign_id, state, attempt_count')
+        .in('campaign_id', campaignIds),
+      this.supabase
+        .from('call_sessions')
+        .select('id, campaign_id, lead_id, status')
+        .in('campaign_id', campaignIds),
+      this.supabase
+        .from('email_messages')
+        .select('campaign_id, status')
+        .in('campaign_id', campaignIds),
+    ]);
+
+    const enrolls = (enrollsRes.data as any[]) ?? [];
+    const calls = (callsRes.data as any[]) ?? [];
+    const emails = (emailsRes.data as any[]) ?? [];
+    const callIds = calls.map((c) => c.id);
+
+    let outcomes: any[] = [];
+    if (callIds.length > 0) {
+      const { data: oData } = await this.supabase
+        .from('call_outcomes')
+        .select('call_session_id, disposition')
+        .in('call_session_id', callIds);
+      outcomes = oData ?? [];
+    }
+
+    const outcomeByCallId = new Map<string, string>();
+    for (const o of outcomes) {
+      if (o.call_session_id && o.disposition) {
+        outcomeByCallId.set(o.call_session_id, String(o.disposition).toUpperCase());
+      }
+    }
+
+    const result: Record<string, CampaignProgressMetrics> = {};
+    for (const id of campaignIds) {
+      const cEnrolls = enrolls.filter((e) => e.campaign_id === id);
+      const cCalls = calls.filter((c) => c.campaign_id === id);
+      const cEmails = emails.filter((m) => m.campaign_id === id);
+
+      const totalLeads = cEnrolls.length;
+      const attemptedLeads = new Set<string>();
+      let connected = 0;
+      let completed = 0;
+      let failed = 0;
+      let qualified = 0;
+      let unqualified = 0;
+      let callbacks = 0;
+      let dnc = 0;
+
+      for (const call of cCalls) {
+        if (call.lead_id) attemptedLeads.add(call.lead_id);
+        if (call.status === 'completed' || call.status === 'in_progress') connected++;
+        if (call.status === 'completed') completed++;
+        if (call.status === 'failed' || call.status === 'busy' || call.status === 'no_answer') failed++;
+
+        const disp = outcomeByCallId.get(call.id) || '';
+        if (disp === 'QUALIFIED') qualified++;
+        else if (disp === 'NOT_QUALIFIED' || disp === 'NOT_INTERESTED' || disp === 'REJECTED') unqualified++;
+        else if (disp === 'CALLBACK_REQUESTED' || disp === 'CALLBACK') callbacks++;
+        else if (disp === 'DO_NOT_CALL' || disp === 'DNC') dnc++;
+      }
+
+      let pendingRetries = 0;
+      let processedLeads = 0;
+      for (const e of cEnrolls) {
+        const eState = String(e.state || 'queued');
+        const eAttempts = Number(e.attempt_count ?? 0);
+        if (eState === 'completed' || eState === 'dnc' || eState === 'abandoned') {
+          processedLeads++;
+        } else if (eState === 'queued' && eAttempts > 0) {
+          pendingRetries++;
+        }
+      }
+
+      const attempted = Math.max(attemptedLeads.size, processedLeads + pendingRetries);
+      const remaining = Math.max(0, totalLeads - processedLeads);
+      const effectiveCompleted = Math.max(completed, processedLeads);
+      const progressPercent = totalLeads > 0 ? Math.min(100, Math.round((effectiveCompleted / totalLeads) * 100)) : 0;
+
+      result[id] = {
+        totalLeads,
+        attempted,
+        remaining,
+        connected,
+        qualified,
+        appointments: qualified,
+        callbacks,
+        dnc,
+        failed,
+        completed: effectiveCompleted,
+        progressPercent,
+        unqualified,
+        pendingRetries,
+        emailsSent: cEmails.filter((m) => ['accepted', 'delivered', 'sending', 'bounced'].includes(String(m.status))).length,
+        emailsDelivered: cEmails.filter((m) => m.status === 'delivered' || m.status === 'accepted').length,
+        emailsBounced: cEmails.filter((m) => m.status === 'bounced' || m.status === 'failed').length,
+      };
+    }
+
+    return result;
+  }
+
   async delete(id: string, orgId: string): Promise<boolean> {
     const { error } = await this.supabase
       .from('campaigns')

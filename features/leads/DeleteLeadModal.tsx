@@ -9,10 +9,11 @@ interface DeleteLeadModalProps {
   lead?: Lead | null;
   leadName?: string | null;
   bulkCount?: number;
+  isAdmin?: boolean;
   isDeleting?: boolean;
   error?: string | null;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: (options?: { permanent?: boolean }) => void;
 }
 
 export const DeleteLeadModal: React.FC<DeleteLeadModalProps> = ({
@@ -20,11 +21,18 @@ export const DeleteLeadModal: React.FC<DeleteLeadModalProps> = ({
   lead,
   leadName,
   bulkCount = 0,
+  isAdmin = false,
   isDeleting = false,
   error = null,
   onClose,
   onConfirm,
 }) => {
+  const [permanent, setPermanent] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!isOpen) setPermanent(false);
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const displayName = lead?.name || leadName;
@@ -100,6 +108,24 @@ export const DeleteLeadModal: React.FC<DeleteLeadModalProps> = ({
           <p className="text-[12px] text-on-surface-muted">
             Historical call sessions, transcripts, recordings, and campaign audit records are safely preserved. Leads with a live call in progress cannot be deleted until the call finishes.
           </p>
+
+          {isAdmin && (
+            <label className="flex items-start gap-2 rounded-lg border border-border bg-surface-secondary/40 p-2.5 text-[12px] text-on-surface cursor-pointer">
+              <input
+                type="checkbox"
+                checked={permanent}
+                disabled={isDeleting}
+                onChange={(e) => setPermanent(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 accent-error"
+              />
+              <span>
+                <strong className="font-semibold">Admin: Permanently delete</strong>{' '}
+                <span className="text-on-surface-variant">
+                  when no call or accepted email history exists (leads with history remain safely archived).
+                </span>
+              </span>
+            </label>
+          )}
         </div>
 
         <div className="mt-5 flex items-center justify-end gap-2 border-t border-border pt-3.5">
@@ -114,7 +140,7 @@ export const DeleteLeadModal: React.FC<DeleteLeadModalProps> = ({
           <button
             type="button"
             disabled={isDeleting}
-            onClick={onConfirm}
+            onClick={() => onConfirm({ permanent })}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-error px-3.5 text-[12.5px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />

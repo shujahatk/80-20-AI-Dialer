@@ -1,8 +1,54 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { headers } from 'next/headers';
+import { createHash } from 'crypto';
 import { createServerClient } from '@/lib/supabase/server';
 import { getClientEnv, isMockDevMode } from '@/lib/env';
 import type { UserRole } from '@/lib/supabase/types';
+
+interface CachedAuthValue {
+  user: { id: string; email: string };
+  organizationId: string;
+  role: UserRole;
+  expiresAt: number;
+}
+
+const AUTH_CACHE_TTL_MS = 30_000;
+const authContextCache = new Map<string, CachedAuthValue>();
+
+function extractAuthCacheKey(request?: NextRequest, authHeader?: string | null): string | null {
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token.length > 20) {
+      return createHash('sha256').update(token).digest('hex');
+    }
+  }
+  const cookieHeader = request?.cookies
+    ?.getAll?.()
+    .filter((c) => c.name.includes('auth-token'))
+    .map((c) => `${c.name}=${c.value}`)
+    .join(';');
+  if (cookieHeader && cookieHeader.length > 20) {
+    return createHash('sha256').update(cookieHeader).digest('hex');
+  }
+  return null;
+}
+
+function enforceAllowedRoles(role: UserRole, allowedRoles?: UserRole[]): NextResponse | null {
+  if (!allowedRoles || allowedRoles.length === 0) return null;
+  const effectiveAllowed = allowedRoles.flatMap((r) =>
+    r === 'operator' ? ['operator', 'agent'] : r === 'agent' ? ['agent', 'operator'] : [r]
+  );
+  if (!effectiveAllowed.includes(role)) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: `Forbidden: Operation requires one of [${allowedRoles.join(', ')}] permissions.`,
+      },
+      { status: 403 }
+    );
+  }
+  return null;
+}
 
 export interface AuthContext {
   user: {
@@ -29,9 +75,6 @@ export async function authenticateRequest(
   const env = getClientEnv();
   const mockDevMode = isMockDevMode();
 
-  const supabase = await createServerClient(request);
-  let user: any = null;
-
   let authHeader = request?.headers.get('authorization');
   if (!authHeader) {
     try {
@@ -41,6 +84,27 @@ export async function authenticateRequest(
       authHeader = null;
     }
   }
+
+  // Fast-path: check short-lived token-hash cache to eliminate 3 cross-region RTTs on warm requests
+  const cacheKey = !mockDevMode ? extractAuthCacheKey(request, authHeader) : null;
+  if (cacheKey) {
+    const cached = authContextCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      const roleError = enforceAllowedRoles(cached.role, options?.allowedRoles);
+      if (roleError) return roleError;
+      return {
+        user: cached.user,
+        organizationId: cached.organizationId,
+        role: cached.role,
+        isDevMock: false,
+      };
+    } else if (cached) {
+      authContextCache.delete(cacheKey);
+    }
+  }
+
+  const supabase = await createServerClient(request);
+  let user: any = null;
 
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const jwt = authHeader.slice(7).trim();
@@ -86,13 +150,23 @@ export async function authenticateRequest(
     );
   }
 
-  // 2. Fetch Profile & Active Organization from Supabase
-  const { data: profile, error: profileError } = await supabase
-    .from('profiles')
-    .select('id, email, display_name')
-    .eq('id', user.id)
-    .maybeSingle();
+  // 2. Fetch Profile & Active Organization from Supabase in parallel (saves 1 RTT)
+  const [profileRes, memberRes] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, email, display_name')
+      .eq('id', user.id)
+      .maybeSingle(),
+    supabase
+      .from('organization_memberships')
+      .select('organization_id, role')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+  ]);
 
+  const { data: profile, error: profileError } = profileRes;
   if (profileError || !profile) {
     return NextResponse.json(
       { success: false, error: 'Forbidden: User profile not found.' },
@@ -100,15 +174,7 @@ export async function authenticateRequest(
     );
   }
 
-  // Query organization_memberships to resolve organization and app_role (admin, manager, agent)
-  const { data: membership, error: memberError } = await supabase
-    .from('organization_memberships')
-    .select('organization_id, role')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
+  const { data: membership, error: memberError } = memberRes;
   if (memberError || !membership || !membership.organization_id) {
     return NextResponse.json(
       { success: false, error: 'Forbidden: User is not assigned to an organization.' },
@@ -119,23 +185,22 @@ export async function authenticateRequest(
   const organizationId = membership.organization_id;
   const role: UserRole = (membership.role as UserRole) || 'agent';
 
-  // 3. Enforce Role-Based Access Control
-  if (options?.allowedRoles && options.allowedRoles.length > 0) {
-    // Map operator and agent interchangeably so both 'operator' and 'agent' pass
-    const effectiveAllowed = options.allowedRoles.flatMap((r) =>
-      r === 'operator' ? ['operator', 'agent'] : r === 'agent' ? ['agent', 'operator'] : [r]
-    );
-
-    if (!effectiveAllowed.includes(role)) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: `Forbidden: Operation requires one of [${options.allowedRoles.join(', ')}] permissions.`,
-        },
-        { status: 403 }
-      );
+  if (cacheKey) {
+    if (authContextCache.size >= 500) {
+      const oldestKey = authContextCache.keys().next().value;
+      if (oldestKey) authContextCache.delete(oldestKey);
     }
+    authContextCache.set(cacheKey, {
+      user: { id: user.id, email: user.email || '' },
+      organizationId,
+      role,
+      expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+    });
   }
+
+  // 3. Enforce Role-Based Access Control
+  const roleError = enforceAllowedRoles(role, options?.allowedRoles);
+  if (roleError) return roleError;
 
   return {
     user: { id: user.id, email: user.email || '' },

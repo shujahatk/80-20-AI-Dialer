@@ -63,3 +63,10 @@ export const campaignActionSchema = z.object({
   scheduledAt: z.string().optional().nullable(),
 });
 export type CampaignActionInput = z.infer<typeof campaignActionSchema>;
+
+export const campaignBulkActionSchema = z.object({
+  action: z.enum(['archive', 'restore', 'delete']),
+  campaignIds: z.array(z.string().min(1)).min(1, 'At least one campaign is required'),
+  permanent: z.boolean().optional().default(false),
+});
+export type CampaignBulkActionInput = z.infer<typeof campaignBulkActionSchema>;

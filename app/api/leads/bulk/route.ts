@@ -20,11 +20,24 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const validated = leadBulkActionSchema ? leadBulkActionSchema.parse(body) : body;
 
+    if (validated.action === 'permanent_delete' && auth.role !== 'admin') {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: Only administrators can permanently delete leads.' },
+        { status: 403 }
+      );
+    }
+
     const result = await service.executeBulkAction(validated, auth.organizationId, auth.user.id);
+
+    const blockedCount = result.blocked?.length ?? 0;
+    const message =
+      blockedCount > 0
+        ? `Processed ${result.affected} lead(s); ${blockedCount} skipped because an active call is in progress.`
+        : `Bulk ${validated.action} successfully applied to ${result.affected} leads`;
 
     return NextResponse.json({
       success: true,
-      message: `Bulk ${validated.action} successfully applied to ${result.affected} leads`,
+      message,
       data: result,
     });
   } catch (error: unknown) {

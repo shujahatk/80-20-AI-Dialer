@@ -35,6 +35,9 @@ export async function GET(req: NextRequest) {
     const region = searchParams.get('region') || undefined;
     const rawSource = searchParams.get('source')?.trim();
     const source = rawSource && rawSource.toLowerCase() !== 'all' ? rawSource : undefined;
+    const rawCampaignId = searchParams.get('campaignId')?.trim();
+    const campaignId = rawCampaignId && rawCampaignId.toLowerCase() !== 'all' ? rawCampaignId : undefined;
+    const isArchived = searchParams.get('isArchived') === 'true' ? true : undefined;
     const rawSortBy = searchParams.get('sortBy')?.trim();
     const sortBy = ['created_at', 'name', 'company', 'status', 'updated_at'].includes(rawSortBy || '')
       ? (rawSortBy as any)
@@ -49,6 +52,8 @@ export async function GET(req: NextRequest) {
       status,
       priority,
       isDnc,
+      isArchived,
+      campaignId,
       country,
       region,
       source,
@@ -71,6 +76,7 @@ export async function GET(req: NextRequest) {
       },
       totalCount: result.totalCount,
       metrics: result.metrics,
+      userRole: auth.role,
       page,
       limit,
       totalPages,

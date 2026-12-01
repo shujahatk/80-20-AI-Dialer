@@ -1,18 +1,22 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { Icon } from '@/lib/ui/icons';
 import { PageShell } from '@/components/ui/page-shell';
+import { getCachedValue, setCachedValue, invalidateCachePrefix } from '@/lib/api/cache';
 import { CampaignsHeader } from '@/features/campaigns/CampaignsHeader';
 import { CampaignCard } from '@/features/campaigns/CampaignCard';
 import { SecondaryCampaignsList } from '@/features/campaigns/SecondaryCampaignsList';
-import { NewCampaignModal } from '@/features/campaigns/NewCampaignModal';
-import { NewCampaignStudio } from '@/features/campaigns/NewCampaignStudio';
-import { EditCampaignModal } from '@/features/campaigns/EditCampaignModal';
-import { CampaignDrawer } from '@/features/campaigns/CampaignDrawer';
-import { DeleteCampaignModal } from '@/features/campaigns/DeleteCampaignModal';
 import type { Campaign } from '@/types';
+
+const NewCampaignModal = dynamic(() => import('@/features/campaigns/NewCampaignModal').then((m) => m.NewCampaignModal), { ssr: false });
+const NewCampaignStudio = dynamic(() => import('@/features/campaigns/NewCampaignStudio').then((m) => m.NewCampaignStudio), { ssr: false });
+const EditCampaignModal = dynamic(() => import('@/features/campaigns/EditCampaignModal').then((m) => m.EditCampaignModal), { ssr: false });
+const CampaignDrawer = dynamic(() => import('@/features/campaigns/CampaignDrawer').then((m) => m.CampaignDrawer), { ssr: false });
+const DeleteCampaignModal = dynamic(() => import('@/features/campaigns/DeleteCampaignModal').then((m) => m.DeleteCampaignModal), { ssr: false });
+const BulkCampaignActionModal = dynamic(() => import('@/features/campaigns/BulkCampaignActionModal').then((m) => m.BulkCampaignActionModal), { ssr: false });
 
 function CampaignsContent() {
   const searchParams = useSearchParams();
@@ -28,7 +32,11 @@ function CampaignsContent() {
 
 function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: string | null }) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [archivedCampaigns, setArchivedCampaigns] = useState<Campaign[]>([]);
+  const [archivedCount, setArchivedCount] = useState<number>(0);
+  const [userRole, setUserRole] = useState<string>('agent');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkActionMode, setBulkActionMode] = useState<'archive' | 'delete' | null>(null);
+  const [bulkCampaigns, setBulkCampaigns] = useState<Campaign[]>([]);
   const [activeTabFilter, setActiveTabFilter] = useState<string>(initialStatusFilter || 'active');
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -44,31 +52,49 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const loadCampaigns = useCallback(async () => {
-    try {
+  const loadCampaigns = useCallback(async (opts?: { force?: boolean }) => {
+    const queryStatus = activeTabFilter === 'all' ? 'all' : activeTabFilter === 'archived' ? 'archived' : 'active';
+    const cacheKey = `/api/campaigns?status=${queryStatus}&limit=100`;
+
+    const cached = !opts?.force ? getCachedValue<any>(cacheKey, 25_000) : null;
+    if (cached) {
+      setCampaigns(cached.data);
+      if (typeof cached.archivedCount === 'number') setArchivedCount(cached.archivedCount);
+      if (cached.userRole) setUserRole(cached.userRole);
+      setIsLoading(false);
+    } else {
       setIsLoading(true);
+    }
+
+    try {
       setErrorMessage(null);
 
-      // Fetch active/all campaigns
-      const queryStatus = activeTabFilter === 'all' ? 'all' : activeTabFilter === 'archived' ? 'archived' : 'active';
-      const res = await fetch(`/api/campaigns?status=${queryStatus}&limit=100`);
+      const res = await fetch(cacheKey);
       const json = await res.json();
 
       if (json.success && Array.isArray(json.data)) {
+        const nextArchivedCount =
+          typeof json.counts?.archived === 'number'
+            ? json.counts.archived
+            : queryStatus === 'archived'
+            ? json.data.length
+            : 0;
         setCampaigns(json.data);
+        setArchivedCount(nextArchivedCount);
+        if (json.userRole) setUserRole(json.userRole);
+        setCachedValue(cacheKey, {
+          data: json.data,
+          archivedCount: nextArchivedCount,
+          userRole: json.userRole,
+        });
       } else {
         setErrorMessage(json.error || 'Failed to load campaigns');
       }
-
-      // Also fetch count of archived campaigns for telemetry
-      const archivedRes = await fetch('/api/campaigns?status=archived&limit=100');
-      const archivedJson = await archivedRes.json();
-      if (archivedJson.success && Array.isArray(archivedJson.data)) {
-        setArchivedCampaigns(archivedJson.data);
-      }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error fetching campaigns';
-      setErrorMessage(message);
+      if (!cached) {
+        const message = err instanceof Error ? err.message : 'Error fetching campaigns';
+        setErrorMessage(message);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -91,7 +117,8 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
         return;
       }
       showToast(`Campaign ${action}ed successfully.`);
-      await loadCampaigns();
+      invalidateCachePrefix('/api/campaigns');
+      await loadCampaigns({ force: true });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Action failed';
       showToast(message);
@@ -111,7 +138,8 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
         return;
       }
       showToast(`Campaign "${campaign.name}" archived.`);
-      await loadCampaigns();
+      invalidateCachePrefix('/api/campaigns');
+      await loadCampaigns({ force: true });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Archive failed';
       showToast(message);
@@ -131,7 +159,8 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
         return;
       }
       showToast(`Campaign "${campaign.name}" restored to draft.`);
-      await loadCampaigns();
+      invalidateCachePrefix('/api/campaigns');
+      await loadCampaigns({ force: true });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Restore failed';
       showToast(message);
@@ -143,7 +172,7 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
     scheduled: campaigns.filter((c) => c.status === 'scheduled').length,
     paused: campaigns.filter((c) => c.status === 'paused').length,
     completed: campaigns.filter((c) => c.status === 'completed').length,
-    archived: archivedCampaigns.length,
+    archived: archivedCount,
   };
 
   const featuredCampaign =
@@ -180,7 +209,7 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
         {errorMessage && (
           <div className="flex items-center justify-between rounded-lg border border-error/25 bg-error-surface p-3 text-xs text-error">
             <span>{errorMessage}</span>
-            <button onClick={loadCampaigns} className="font-semibold text-primary hover:underline" type="button">
+            <button onClick={() => loadCampaigns({ force: true })} className="font-semibold text-primary hover:underline" type="button">
               Retry
             </button>
           </div>
@@ -208,6 +237,25 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
 
             <SecondaryCampaignsList
               campaigns={campaigns}
+              selectedIds={selectedIds}
+              isAdmin={userRole === 'admin'}
+              onSelectCampaign={(id, selected) =>
+                setSelectedIds((prev) => (selected ? [...prev, id] : prev.filter((i) => i !== id)))
+              }
+              onSelectAllFiltered={(filteredIds) => {
+                const allSelected =
+                  filteredIds.length > 0 && filteredIds.every((id) => selectedIds.includes(id));
+                setSelectedIds(allSelected ? [] : filteredIds);
+              }}
+              onClearSelection={() => setSelectedIds([])}
+              onBulkArchive={(selectedCamps) => {
+                setBulkCampaigns(selectedCamps);
+                setBulkActionMode('archive');
+              }}
+              onBulkDelete={(selectedCamps) => {
+                setBulkCampaigns(selectedCamps);
+                setBulkActionMode('delete');
+              }}
               onStartCampaign={(campaign) => handleCampaignAction(campaign.id, 'start')}
               onPauseCampaign={(campaign) => handleCampaignAction(campaign.id, 'pause')}
               onResumeCampaign={(campaign) => handleCampaignAction(campaign.id, 'resume')}
@@ -224,8 +272,9 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
           isOpen={isNewCampaignOpen}
           onClose={() => setIsNewCampaignOpen(false)}
           onCreated={() => {
+            invalidateCachePrefix('/api/campaigns');
             showToast('Campaign created successfully.');
-            loadCampaigns();
+            loadCampaigns({ force: true });
           }}
         />
 
@@ -234,8 +283,9 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
           campaign={selectedCampaignForEdit}
           onClose={() => setSelectedCampaignForEdit(null)}
           onUpdated={() => {
+            invalidateCachePrefix('/api/campaigns');
             showToast('Campaign settings updated.');
-            loadCampaigns();
+            loadCampaigns({ force: true });
           }}
         />
 
@@ -244,8 +294,32 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
           campaign={selectedCampaignForDelete}
           onClose={() => setSelectedCampaignForDelete(null)}
           onDeleted={() => {
+            invalidateCachePrefix('/api/campaigns');
+            invalidateCachePrefix('/api/analytics');
             showToast('Campaign deleted successfully with full audit retention.');
-            loadCampaigns();
+            loadCampaigns({ force: true });
+          }}
+        />
+
+        <BulkCampaignActionModal
+          isOpen={bulkActionMode !== null}
+          mode={bulkActionMode || 'archive'}
+          campaigns={bulkCampaigns}
+          isAdmin={userRole === 'admin'}
+          onClose={() => {
+            setBulkActionMode(null);
+            setBulkCampaigns([]);
+          }}
+          onCompleted={() => {
+            invalidateCachePrefix('/api/campaigns');
+            invalidateCachePrefix('/api/analytics');
+            setSelectedIds([]);
+            showToast(
+              bulkActionMode === 'delete'
+                ? 'Bulk campaign deletion completed with full audit retention.'
+                : 'Selected campaigns archived.'
+            );
+            loadCampaigns({ force: true });
           }}
         />
 
@@ -253,7 +327,10 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
           isOpen={Boolean(selectedCampaignIdForDrawer)}
           campaignId={selectedCampaignIdForDrawer}
           onClose={() => setSelectedCampaignIdForDrawer(null)}
-          onActionComplete={() => loadCampaigns()}
+          onActionComplete={() => {
+            invalidateCachePrefix('/api/campaigns');
+            loadCampaigns({ force: true });
+          }}
         />
 
         {toastMessage && (

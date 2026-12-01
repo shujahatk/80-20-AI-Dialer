@@ -658,6 +658,29 @@ export class LeadsService {
     return this.archiveLead(id, organizationId, actorId);
   }
 
+  async permanentDeleteLead(
+    id: string,
+    organizationId?: string,
+    actorId?: string
+  ): Promise<{ purged: boolean; archivedFallback: boolean; blockedReason?: string }> {
+    const orgId = organizationId ?? this.defaultOrgId;
+    const res = await this.repo.bulkPermanentDeleteSafe([id], orgId);
+    if (res.blocked.length > 0) {
+      throw new AppError(
+        `Cannot delete lead while a live call is in progress (Call ID: ${res.blocked[0].callId}).`,
+        409
+      );
+    }
+    await this.logAudit(orgId, actorId, 'lead.permanent_delete', 'lead', id, {
+      purgedCount: res.purgedCount,
+      archivedFallbackCount: res.archivedFallbackCount,
+    });
+    return {
+      purged: res.purgedCount > 0,
+      archivedFallback: res.archivedFallbackCount > 0,
+    };
+  }
+
   async archiveLead(id: string, organizationId?: string, actorId?: string): Promise<Lead> {
     const orgId = organizationId ?? this.defaultOrgId;
 
@@ -810,54 +833,38 @@ export class LeadsService {
     await this.tagsRepo.removeTag(leadId, tagId);
   }
 
-  async executeBulkAction(input: LeadBulkActionInput, organizationId?: string, actorId?: string): Promise<{ affected: number }> {
+  async executeBulkAction(
+    input: LeadBulkActionInput,
+    organizationId?: string,
+    actorId?: string
+  ): Promise<{
+    affected: number;
+    blocked?: Array<{ leadId: string; leadName?: string; callId?: string; reason: string }>;
+    purgedCount?: number;
+    archivedFallbackCount?: number;
+  }> {
     const validated = leadBulkActionSchema.parse(input);
     const orgId = organizationId ?? this.defaultOrgId;
 
-    if (validated.action === 'archive' || validated.action === 'delete') {
-      // 1. Check active calls in Supabase before bulk deletion
-      try {
-        if (this.supabase && typeof this.supabase.from === 'function') {
-          const { data: activeCalls } = await this.supabase
-            .from('call_sessions')
-            .select('id, lead_id, status')
-            .eq('organization_id', orgId)
-            .in('lead_id', validated.leadIds)
-            .in('status', ['queued', 'in_progress', 'ringing', 'initiated', 'registered'] as any)
-            .is('ended_at', null)
-            .limit(1);
+    let targetIds = Array.from(new Set(validated.leadIds || []));
+    if (validated.selectAllFiltered && !this.isMockDevMode) {
+      const matched = await this.repo.listMatchingIds(orgId, {
+        search: validated.filters?.search,
+        status: validated.filters?.status,
+        isDnc: validated.filters?.isDnc,
+        campaignId: validated.filters?.campaignId,
+        isArchived: validated.filters?.isArchived,
+      });
+      targetIds = Array.from(new Set([...targetIds, ...matched]));
+    }
 
-          if (activeCalls && activeCalls.length > 0) {
-            throw new AppError(
-              `Cannot delete selected leads while a live call is in progress (Call ID: ${activeCalls[0].id}).`,
-              400
-            );
-          }
-
-          await this.supabase
-            .from('campaign_enrollments')
-            .update({
-              state: 'abandoned',
-              next_attempt_at: null,
-              claimed_by: null,
-              claimed_at: null,
-              updated_at: new Date().toISOString(),
-            } as any)
-            .eq('organization_id', orgId)
-            .in('lead_id', validated.leadIds)
-            .in('state', ['queued', 'calling']);
-        }
-      } catch (err) {
-        if (err instanceof AppError) throw err;
-        if (err instanceof Error && err.message.includes('while a live call is in progress')) {
-          throw new AppError(err.message, 400);
-        }
-      }
+    if (targetIds.length === 0) {
+      return { affected: 0, blocked: [] };
     }
 
     if (this.isMockDevMode) {
       const store = getDevStore();
-      const targetLeads = store.leads.filter((l) => validated.leadIds.includes(l.id) && l.organization_id === orgId);
+      const targetLeads = store.leads.filter((l) => targetIds.includes(l.id) && l.organization_id === orgId);
 
       if (targetLeads.length > 0) {
         switch (validated.action) {
@@ -876,10 +883,11 @@ export class LeadsService {
             }
             break;
           case 'archive':
-          case 'delete': {
+          case 'delete':
+          case 'permanent_delete': {
             const activeCall = store.calls.find(
               (c) =>
-                validated.leadIds.includes(c.lead_id || '') &&
+                targetIds.includes(c.lead_id || '') &&
                 ['queued', 'in_progress', 'ringing', 'initiated', 'registered'].includes(String(c.status))
             );
             if (activeCall) {
@@ -892,7 +900,7 @@ export class LeadsService {
               l.archived_at = new Date().toISOString();
             });
             for (const cl of store.campaignLeads) {
-              if (validated.leadIds.includes(cl.lead_id) && cl.state !== 'completed') {
+              if (targetIds.includes(cl.lead_id) && cl.state !== 'completed') {
                 cl.state = 'abandoned' as any;
               }
             }
@@ -914,37 +922,66 @@ export class LeadsService {
             }
             break;
         }
-        return { affected: targetLeads.length };
+        return { affected: targetLeads.length, blocked: [] };
       }
     }
 
+    let affected = targetIds.length;
+    let blocked: Array<{ leadId: string; leadName?: string; callId?: string; reason: string }> = [];
+    let purgedCount: number | undefined;
+    let archivedFallbackCount: number | undefined;
+
     switch (validated.action) {
       case 'dnc':
-        await this.repo.bulkSetDnc(validated.leadIds, orgId, validated.dncReason ?? 'Bulk DNC Action');
+        await this.repo.bulkSetDnc(targetIds, orgId, validated.dncReason ?? 'Bulk DNC Action');
         break;
       case 'status':
         if (validated.status) {
-          await this.repo.bulkUpdateStatus(validated.leadIds, orgId, validated.status as LeadStatusDb);
+          await this.repo.bulkUpdateStatus(targetIds, orgId, validated.status as LeadStatusDb);
         }
         break;
       case 'archive':
-      case 'delete':
-        await this.repo.bulkArchive(validated.leadIds, orgId);
+      case 'delete': {
+        const res = await this.repo.bulkArchiveSafe(targetIds, orgId);
+        affected = res.archivedCount;
+        blocked = res.blocked;
+        if (affected === 0 && blocked.length > 0) {
+          throw new AppError(
+            `Cannot delete selected leads while a live call is in progress (Call ID: ${blocked[0].callId}).`,
+            409
+          );
+        }
         break;
+      }
+      case 'permanent_delete': {
+        const res = await this.repo.bulkPermanentDeleteSafe(targetIds, orgId);
+        purgedCount = res.purgedCount;
+        archivedFallbackCount = res.archivedFallbackCount;
+        affected = res.purgedCount + res.archivedFallbackCount;
+        blocked = res.blocked;
+        if (affected === 0 && blocked.length > 0) {
+          throw new AppError(
+            `Cannot delete selected leads while a live call is in progress (Call ID: ${blocked[0].callId}).`,
+            409
+          );
+        }
+        break;
+      }
       case 'tag':
         if (validated.tagName) {
           const tag = await this.tagsRepo.getOrCreateTag(orgId, validated.tagName);
-          await this.tagsRepo.bulkAssignTag(validated.leadIds, tag.id);
+          await this.tagsRepo.bulkAssignTag(targetIds, tag.id);
         }
         break;
     }
 
     await this.logAudit(orgId, actorId, `lead.bulk_${validated.action}`, 'leads', null, {
-      count: validated.leadIds.length,
-      leadIds: validated.leadIds.slice(0, 10),
+      count: affected,
+      blockedCount: blocked.length,
+      leadIds: targetIds.slice(0, 10),
     });
 
-    return { affected: validated.leadIds.length };
+    return { affected, blocked, purgedCount, archivedFallbackCount };
   }
 
   /**

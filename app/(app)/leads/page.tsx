@@ -1,23 +1,38 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { authenticatedFetch } from '@/lib/api/client';
+import { getCachedValue, setCachedValue, invalidateCachePrefix } from '@/lib/api/cache';
 import { LeadsHeaderStrip } from '@/features/leads/LeadsHeaderStrip';
 import { LeadsFiltersBar } from '@/features/leads/LeadsFiltersBar';
 import { BulkSelectionBanner } from '@/features/leads/BulkSelectionBanner';
 import { LeadsTable } from '@/features/leads/LeadsTable';
-import { LeadsKanban } from '@/features/leads/LeadsKanban';
 import { DeleteLeadModal } from '@/features/leads/DeleteLeadModal';
 import { Tabs } from '@/components/ui/tabs';
 import { Toast } from '@/components/ui/toast';
 import { PageShell } from '@/components/ui/page-shell';
-import { CsvImportModal } from '@/features/leads/CsvImportModal';
-import { CsvImportStudio } from '@/features/leads/CsvImportStudio';
-import { AddLeadStudio } from '@/features/leads/AddLeadStudio';
-import { AddLeadModal } from '@/features/leads/AddLeadModal';
-import { LeadDrawer } from '@/features/leads/LeadDrawer';
 import type { Lead } from '@/types';
+
+const LeadsKanban = dynamic(() => import('@/features/leads/LeadsKanban').then((m) => m.LeadsKanban), {
+  ssr: false,
+});
+const CsvImportModal = dynamic(() => import('@/features/leads/CsvImportModal').then((m) => m.CsvImportModal), {
+  ssr: false,
+});
+const CsvImportStudio = dynamic(() => import('@/features/leads/CsvImportStudio').then((m) => m.CsvImportStudio), {
+  ssr: false,
+});
+const AddLeadStudio = dynamic(() => import('@/features/leads/AddLeadStudio').then((m) => m.AddLeadStudio), {
+  ssr: false,
+});
+const AddLeadModal = dynamic(() => import('@/features/leads/AddLeadModal').then((m) => m.AddLeadModal), {
+  ssr: false,
+});
+const LeadDrawer = dynamic(() => import('@/features/leads/LeadDrawer').then((m) => m.LeadDrawer), {
+  ssr: false,
+});
 
 function LeadsContent() {
   const searchParams = useSearchParams();
@@ -79,11 +94,14 @@ function LeadsMainTable({
   const [selectedTag, setSelectedTag] = useState('All');
   const [source, setSource] = useState('All');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [allFilteredSelected, setAllFilteredSelected] = useState(false);
+  const [userRole, setUserRole] = useState<string>('agent');
   const [selectedLeadIdForDrawer, setSelectedLeadIdForDrawer] = useState<string | null>(null);
   const [drawerInitialEditMode, setDrawerInitialEditMode] = useState(false);
   const [leadToDelete, setLeadToDelete] = useState<Lead | null>(null);
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const deleteInFlightRef = useRef(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isAddLeadOpen, setIsAddLeadOpen] = useState(false);
@@ -114,13 +132,18 @@ function LeadsMainTable({
   }, [search]);
 
   useEffect(() => {
+    const cachedCamps = getCachedValue<Array<{ id: string; name: string }>>('/api/campaigns?limit=50', 60_000);
+    if (cachedCamps) {
+      setAvailableCampaigns(cachedCamps);
+      return;
+    }
     authenticatedFetch('/api/campaigns?limit=50')
       .then((res) => res.json())
       .then((json) => {
         if (json.success && Array.isArray(json.data)) {
-          setAvailableCampaigns(
-            json.data.map((c: { id: string; name: string }) => ({ id: c.id, name: c.name }))
-          );
+          const mapped = json.data.map((c: { id: string; name: string }) => ({ id: c.id, name: c.name }));
+          setAvailableCampaigns(mapped);
+          setCachedValue('/api/campaigns?limit=50', mapped);
         }
       })
       .catch(() => null);
@@ -128,25 +151,38 @@ function LeadsMainTable({
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    setTimeout(() => setToastMessage(null), 4000);
   };
 
-  const fetchLeads = useCallback(async () => {
-    setIsLoading(true);
+  const fetchLeads = useCallback(async (opts?: { force?: boolean }) => {
+    const params = new URLSearchParams({
+      page: String(currentPage),
+      limit: String(perPage),
+    });
+
+    if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
+    if (status && status.toLowerCase() !== 'all') params.set('status', status.toLowerCase());
+    if (priority && priority.toLowerCase() !== 'all') params.set('priority', priority);
+    if (dncFilter === 'dnc') params.set('isDnc', 'true');
+    if (dncFilter === 'callable') params.set('isDnc', 'false');
+    if (campaignFilter && campaignFilter !== 'All') params.set('campaignId', campaignFilter);
+    if (source && source.toLowerCase() !== 'all') params.set('source', source);
+
+    const cacheKey = `/api/leads?${params.toString()}`;
+    const cached = !opts?.force ? getCachedValue<any>(cacheKey, 20_000) : null;
+    if (cached) {
+      setLeads(cached.leads);
+      setTotalCount(cached.totalCount);
+      setTotalPages(cached.totalPages);
+      if (cached.metrics) setMetrics(cached.metrics);
+      if (cached.userRole) setUserRole(cached.userRole);
+      setIsLoading(false);
+    } else {
+      setIsLoading(true);
+    }
+
     try {
-      const params = new URLSearchParams({
-        page: String(currentPage),
-        limit: String(perPage),
-      });
-
-      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
-      if (status && status.toLowerCase() !== 'all') params.set('status', status.toLowerCase());
-      if (priority && priority.toLowerCase() !== 'all') params.set('priority', priority);
-      if (dncFilter === 'dnc') params.set('isDnc', 'true');
-      if (dncFilter === 'callable') params.set('isDnc', 'false');
-      if (source && source.toLowerCase() !== 'all') params.set('source', source);
-
-      const res = await authenticatedFetch(`/api/leads?${params.toString()}`);
+      const res = await authenticatedFetch(cacheKey);
       if (res.status === 401) {
         setLeads([]);
         setTotalCount(0);
@@ -159,12 +195,25 @@ function LeadsMainTable({
       const data = await res.json();
 
       if (data.success) {
-        setLeads(Array.isArray(data.data) ? data.data : []);
-        setTotalCount(Number(data.totalCount) || 0);
-        setTotalPages(Number(data.totalPages) || 1);
+        const nextLeads = Array.isArray(data.data) ? data.data : [];
+        const nextTotal = Number(data.totalCount) || 0;
+        const nextPages = Number(data.totalPages) || 1;
+        setLeads(nextLeads);
+        setTotalCount(nextTotal);
+        setTotalPages(nextPages);
         if (data.metrics) {
           setMetrics(data.metrics);
         }
+        if (data.userRole) {
+          setUserRole(data.userRole);
+        }
+        setCachedValue(cacheKey, {
+          leads: nextLeads,
+          totalCount: nextTotal,
+          totalPages: nextPages,
+          metrics: data.metrics,
+          userRole: data.userRole,
+        });
       } else {
         setLeads([]);
         setTotalCount(0);
@@ -174,14 +223,16 @@ function LeadsMainTable({
         }
       }
     } catch {
-      setLeads([]);
-      setTotalCount(0);
-      setTotalPages(1);
-      showToast('Could not connect to CRM backend. Please refresh.');
+      if (!cached) {
+        setLeads([]);
+        setTotalCount(0);
+        setTotalPages(1);
+        showToast('Could not connect to CRM backend. Please refresh.');
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [currentPage, perPage, debouncedSearch, status, priority, dncFilter, source, router]);
+  }, [currentPage, perPage, debouncedSearch, status, priority, dncFilter, campaignFilter, source, router]);
 
   useEffect(() => {
     fetchLeads();
@@ -206,21 +257,16 @@ function LeadsMainTable({
 
   const displayedLeads = leads.filter((l) => {
     if (selectedTag !== 'All' && !(l.tags || []).includes(selectedTag)) return false;
-    if (campaignFilter !== 'All') {
-      if (campaignFilter === 'unassigned') {
-        if (l.campaignId) return false;
-      } else if (l.campaignId !== campaignFilter) {
-        return false;
-      }
-    }
     return true;
   });
 
   const handleSelectLead = (id: string, selected: boolean) => {
+    setAllFilteredSelected(false);
     setSelectedIds((prev) => (selected ? [...prev, id] : prev.filter((i) => i !== id)));
   };
 
   const handleSelectAll = () => {
+    setAllFilteredSelected(false);
     if (selectedIds.length === displayedLeads.length && displayedLeads.length > 0) {
       setSelectedIds([]);
     } else {
@@ -237,25 +283,29 @@ function LeadsMainTable({
     router.push(`/workstation?leadId=${encodeURIComponent(lead.id)}&dial=${encodeURIComponent(lead.phone)}&autodial=true`);
   };
 
-  const handleConfirmSingleDelete = async () => {
-    if (!leadToDelete) return;
+  const handleConfirmSingleDelete = async (opts?: { permanent?: boolean }) => {
+    if (!leadToDelete || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
     setDeleteError(null);
     setIsDeleting(true);
     try {
-      const res = await authenticatedFetch(`/api/leads/${leadToDelete.id}`, { method: 'DELETE' });
+      const qs = opts?.permanent ? '?permanent=true' : '';
+      const res = await authenticatedFetch(`/api/leads/${leadToDelete.id}${qs}`, { method: 'DELETE' });
       const data = await res.json();
       if (data.success) {
         const deletedId = leadToDelete.id;
         setLeads((prev) => prev.filter((l) => l.id !== deletedId));
         setTotalCount((prev) => Math.max(0, prev - 1));
-        showToast(`Deleted "${leadToDelete.name}" from active CRM.`);
+        showToast(data.message || `Deleted "${leadToDelete.name}" from active CRM.`);
         setSelectedIds((prev) => prev.filter((id) => id !== deletedId));
         if (selectedLeadIdForDrawer === deletedId) {
           setSelectedLeadIdForDrawer(null);
         }
         setLeadToDelete(null);
         setDeleteError(null);
-        await fetchLeads();
+        invalidateCachePrefix('/api/leads');
+        invalidateCachePrefix('/api/analytics');
+        await fetchLeads({ force: true });
       } else {
         const msg = data.error || 'Could not delete lead.';
         setDeleteError(msg);
@@ -266,34 +316,59 @@ function LeadsMainTable({
       setDeleteError(msg);
       showToast(msg);
     } finally {
+      deleteInFlightRef.current = false;
       setIsDeleting(false);
     }
   };
 
-  const handleConfirmBulkDelete = async () => {
-    if (selectedIds.length === 0) return;
+  const handleConfirmBulkDelete = async (opts?: { permanent?: boolean }) => {
+    if ((selectedIds.length === 0 && !allFilteredSelected) || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
     setDeleteError(null);
     setIsDeleting(true);
     try {
+      const action = opts?.permanent ? 'permanent_delete' : 'delete';
       const res = await authenticatedFetch('/api/leads/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'delete',
+          action,
           leadIds: selectedIds,
+          selectAllFiltered: allFilteredSelected,
+          filters: allFilteredSelected
+            ? {
+                search: debouncedSearch.trim() || undefined,
+                status: status !== 'All' ? status.toLowerCase() : undefined,
+                isDnc: dncFilter === 'dnc' ? true : dncFilter === 'callable' ? false : undefined,
+                campaignId: campaignFilter !== 'All' ? campaignFilter : undefined,
+              }
+            : undefined,
         }),
       });
       const data = await res.json();
       if (data.success) {
-        const count = selectedIds.length;
+        const affected = data.data?.affected ?? selectedIds.length;
+        const blocked = Array.isArray(data.data?.blocked) ? data.data.blocked : [];
         const deletedSet = new Set(selectedIds);
-        setLeads((prev) => prev.filter((l) => !deletedSet.has(l.id)));
-        setTotalCount((prev) => Math.max(0, prev - count));
-        showToast(`Deleted ${count} ${count === 1 ? 'lead' : 'leads'} from active CRM.`);
+        if (allFilteredSelected) {
+          setLeads([]);
+        } else {
+          setLeads((prev) => prev.filter((l) => !deletedSet.has(l.id)));
+        }
+        setTotalCount((prev) => Math.max(0, prev - affected));
+        if (blocked.length > 0) {
+          const names = blocked.map((b: any) => b.leadName || b.leadId).slice(0, 3).join(', ');
+          showToast(`Deleted ${affected} lead(s). ${blocked.length} skipped (active call: ${names}).`);
+        } else {
+          showToast(data.message || `Deleted ${affected} ${affected === 1 ? 'lead' : 'leads'} from active CRM.`);
+        }
         setSelectedIds([]);
+        setAllFilteredSelected(false);
         setIsBulkDeleteModalOpen(false);
         setDeleteError(null);
-        await fetchLeads();
+        invalidateCachePrefix('/api/leads');
+        invalidateCachePrefix('/api/analytics');
+        await fetchLeads({ force: true });
       } else {
         const msg = data.error || 'Could not delete selected leads.';
         setDeleteError(msg);
@@ -304,6 +379,7 @@ function LeadsMainTable({
       setDeleteError(msg);
       showToast(msg);
     } finally {
+      deleteInFlightRef.current = false;
       setIsDeleting(false);
     }
   };
@@ -428,12 +504,17 @@ function LeadsMainTable({
         <BulkSelectionBanner
           selectedCount={selectedIds.length}
           totalMatched={totalCount}
+          allFilteredSelected={allFilteredSelected}
+          onSelectAllMatched={() => setAllFilteredSelected(true)}
           onMarkDnc={handleBulkDnc}
           onDeleteSelected={() => {
             setDeleteError(null);
             setIsBulkDeleteModalOpen(true);
           }}
-          onClearSelection={() => setSelectedIds([])}
+          onClearSelection={() => {
+            setSelectedIds([]);
+            setAllFilteredSelected(false);
+          }}
           onExport={handleExportCsv}
         />
 
@@ -491,7 +572,10 @@ function LeadsMainTable({
             setSelectedLeadIdForDrawer(null);
             setDrawerInitialEditMode(false);
           }}
-          onLeadUpdated={() => fetchLeads()}
+          onLeadUpdated={() => {
+            invalidateCachePrefix('/api/leads');
+            fetchLeads({ force: true });
+          }}
           onInstantDial={handleInstantDial}
           onRequestDelete={(lead) => {
             setDeleteError(null);
@@ -503,6 +587,7 @@ function LeadsMainTable({
         <DeleteLeadModal
           isOpen={Boolean(leadToDelete)}
           lead={leadToDelete}
+          isAdmin={userRole === 'admin'}
           isDeleting={isDeleting}
           error={deleteError}
           onClose={() => {
@@ -517,7 +602,8 @@ function LeadsMainTable({
         {/* Bulk Delete Confirmation Modal */}
         <DeleteLeadModal
           isOpen={isBulkDeleteModalOpen}
-          bulkCount={selectedIds.length}
+          bulkCount={allFilteredSelected ? totalCount : selectedIds.length}
+          isAdmin={userRole === 'admin'}
           isDeleting={isDeleting}
           error={deleteError}
           onClose={() => {
@@ -534,8 +620,10 @@ function LeadsMainTable({
           isOpen={isAddLeadOpen}
           onClose={() => setIsAddLeadOpen(false)}
           onLeadCreated={() => {
+            invalidateCachePrefix('/api/leads');
+            invalidateCachePrefix('/api/analytics');
             showToast('Lead created successfully');
-            fetchLeads();
+            fetchLeads({ force: true });
           }}
         />
 
@@ -544,12 +632,14 @@ function LeadsMainTable({
           isOpen={isImportOpen}
           onClose={() => setIsImportOpen(false)}
           onImportComplete={(count) => {
+            invalidateCachePrefix('/api/leads');
+            invalidateCachePrefix('/api/analytics');
             if (count > 0) {
               showToast(`Imported ${count} leads into CRM.`);
             } else {
               showToast('Import completed: No new leads added (duplicates or invalid rows).');
             }
-            fetchLeads();
+            fetchLeads({ force: true });
           }}
         />
 

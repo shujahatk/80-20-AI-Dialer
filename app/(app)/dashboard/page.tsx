@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   PhoneCall,
@@ -15,9 +16,15 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { PageShell } from '@/components/ui/page-shell';
-import { DonutChart, type DonutDataItem } from '@/components/charts/DonutChart';
+import type { DonutDataItem } from '@/components/charts/DonutChart';
 import { Badge } from '@/components/ui/badge';
 import { authenticatedFetch } from '@/lib/api/client';
+import { getCachedValue, setCachedValue } from '@/lib/api/cache';
+
+const DonutChart = dynamic(
+  () => import('@/components/charts/DonutChart').then((m) => m.DonutChart),
+  { ssr: false }
+);
 
 interface DashboardData {
   kpis: {
@@ -62,22 +69,32 @@ export default function DashboardPage() {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
   const fetchDashboardData = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      let url = `/api/analytics/dashboard?range=${range}`;
-      if (range === 'custom' && customStart) {
-        url += `&startDate=${encodeURIComponent(customStart)}`;
-        if (customEnd) url += `&endDate=${encodeURIComponent(customEnd)}`;
-      }
+    let url = `/api/analytics/dashboard?range=${range}`;
+    if (range === 'custom' && customStart) {
+      url += `&startDate=${encodeURIComponent(customStart)}`;
+      if (customEnd) url += `&endDate=${encodeURIComponent(customEnd)}`;
+    }
 
+    const cached = getCachedValue<DashboardData>(url, 25_000);
+    if (cached) {
+      setData(cached);
+      setIsLoading(false);
+    } else {
+      setIsLoading(true);
+    }
+
+    try {
       const res = await authenticatedFetch(url);
       const json = await res.json();
       if (json.success && json.data) {
         setData(json.data);
+        setCachedValue(url, json.data);
         setUpdatedAt(new Date());
       }
     } catch (err) {
-      console.error('Failed to load analytics dashboard data:', err);
+      if (!cached) {
+        console.error('Failed to load analytics dashboard data:', err);
+      }
     } finally {
       setIsLoading(false);
     }

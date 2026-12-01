@@ -55,12 +55,28 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
 export async function DELETE(_req: NextRequest, context: RouteContext) {
   try {
-    const auth = await authenticateRequest(_req, { allowedRoles: ['admin', 'manager'] });
+    const { searchParams } = new URL(_req.url);
+    const permanent = searchParams.get('permanent') === 'true';
+
+    const auth = await authenticateRequest(_req, {
+      allowedRoles: permanent ? ['admin'] : ['admin', 'manager'],
+    });
     if (!isAuthContext(auth)) return auth;
 
     const { id } = await context.params;
     const supabase = await createServerClient(_req);
     const service = new LeadsService(supabase);
+
+    if (permanent) {
+      const result = await service.permanentDeleteLead(id, auth.organizationId, auth.user.id);
+      return NextResponse.json({
+        success: true,
+        message: result.purged
+          ? 'Lead permanently deleted'
+          : 'Lead archived (call/email history preserved)',
+        data: result,
+      });
+    }
 
     const archived = await service.archiveLead(id, auth.organizationId, auth.user.id);
 

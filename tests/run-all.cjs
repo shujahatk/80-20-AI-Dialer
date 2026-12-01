@@ -29,6 +29,7 @@ const suites = [
   { name: 'Analytics Dashboard Aggregations & Circular Donut Visualizations Suite', file: path.join(__dirname, 'test-dashboard-analytics.cjs') },
   { name: 'Two-Mode Email System, Claude Engine & Resend Delivery Integration Suite', file: path.join(__dirname, 'test-two-mode-email-workspace.cjs') },
   { name: 'Campaign Archiving, Deletion Safeguards & Email Audit Suite', file: path.join(__dirname, 'test-campaign-archive-delete.cjs') },
+  { name: 'System Speed, Indexes & Bulk Lead/Campaign Deletion Suite', file: path.join(__dirname, 'test-speed-and-bulk-deletion.cjs') },
 ];
 
 let allPassed = true;

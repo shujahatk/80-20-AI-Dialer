@@ -37,17 +37,71 @@ export async function GET(request: NextRequest) {
     const supabase = await createServerClient();
     const orgId = auth.organizationId;
 
-    // 1. Query Leads
-    let leadsQuery = supabase
-      .from('leads')
-      .select('id, status, do_not_call')
-      .is('deleted_at', null);
+    // Fast path: 1 single Postgres aggregation RPC (avoids downloading all tables)
+    if (orgId && typeof (supabase as any).rpc === 'function') {
+      try {
+        const { data: rpcData, error: rpcError } = await (supabase.rpc as any)('get_dashboard_analytics', {
+          p_org_id: orgId,
+          p_start: startIso,
+          p_end: endIso,
+        });
+        if (!rpcError && rpcData && typeof rpcData === 'object' && (rpcData as any).kpis) {
+          return NextResponse.json(
+            {
+              success: true,
+              data: {
+                ...(rpcData as any),
+                range: {
+                  type: range,
+                  startDate: startIso,
+                  endDate: endIso,
+                },
+              },
+            },
+            {
+              headers: {
+                'Cache-Control': 'private, max-age=15, stale-while-revalidate=30',
+              },
+            }
+          );
+        }
+      } catch {
+        // Fall back to parallelized queries below
+      }
+    }
+
+    // Fallback: run independent queries in parallel instead of sequentially
+    let leadsQuery = supabase.from('leads').select('id, status, do_not_call').is('deleted_at', null);
+    let callsQuery = supabase
+      .from('call_sessions')
+      .select('id, status, started_at, connected_at, duration_seconds, disconnection_reason')
+      .gte('started_at', startIso)
+      .lte('started_at', endIso);
+    let callbacksQuery = supabase.from('callbacks').select('id', { count: 'exact', head: true }).eq('status', 'pending');
+    let campaignsQuery = supabase.from('campaigns').select('id, name, status').is('deleted_at', null);
+    let enrollmentsQuery = supabase.from('campaign_enrollments').select('campaign_id, state');
 
     if (orgId) {
       leadsQuery = leadsQuery.eq('organization_id', orgId);
+      callsQuery = callsQuery.eq('organization_id', orgId);
+      callbacksQuery = callbacksQuery.eq('organization_id', orgId);
+      campaignsQuery = campaignsQuery.eq('organization_id', orgId);
+      enrollmentsQuery = enrollmentsQuery.eq('organization_id', orgId);
     }
-    const { data: leadsRows } = await leadsQuery;
-    const leads = leadsRows || [];
+
+    const [leadsRes, callsRes, callbacksRes, campaignsRes, enrollmentsRes] = await Promise.all([
+      leadsQuery,
+      callsQuery,
+      callbacksQuery,
+      campaignsQuery,
+      enrollmentsQuery,
+    ]);
+
+    const leads = leadsRes.data || [];
+    const callSessions = callsRes.data || [];
+    const callbacksCount = callbacksRes.count ?? 0;
+    const campaigns = campaignsRes.data || [];
+    const enrollments = enrollmentsRes.data || [];
 
     const totalLeads = leads.length;
     let newLeads = 0;
@@ -72,19 +126,6 @@ export async function GET(request: NextRequest) {
     }
 
     const qualifiedLeadsTotal = techEvalLeads + commDiscussionLeads;
-
-    // 2. Query Call Sessions in Date Range
-    let callsQuery = supabase
-      .from('call_sessions')
-      .select('id, status, started_at, connected_at, duration_seconds, disconnection_reason')
-      .gte('started_at', startIso)
-      .lte('started_at', endIso);
-
-    if (orgId) {
-      callsQuery = callsQuery.eq('organization_id', orgId);
-    }
-    const { data: callSessionsRows } = await callsQuery;
-    const callSessions = callSessionsRows || [];
 
     const callsMade = callSessions.length;
     const sessionIds = callSessions.map((c) => c.id);
@@ -139,42 +180,10 @@ export async function GET(request: NextRequest) {
       (outcomeCounts['COMMERCIAL_DISCUSSION'] || 0) +
       (outcomeCounts['MEETING_BOOKED'] || 0);
 
-    // 4. Query Callbacks
-    let callbacksQuery = supabase
-      .from('callbacks')
-      .select('id, status, scheduled_for')
-      .eq('status', 'pending');
-
-    if (orgId) {
-      callbacksQuery = callbacksQuery.eq('organization_id', orgId);
-    }
-    const { data: callbacksData } = await callbacksQuery;
-    const callbacksCount = (callbacksData || []).length;
-
-    // 5. Query Campaigns & Enrollments
-    let campaignsQuery = supabase
-      .from('campaigns')
-      .select('id, name, status');
-
-    if (orgId) {
-      campaignsQuery = campaignsQuery.eq('organization_id', orgId);
-    }
-    const { data: campaignsData } = await campaignsQuery;
-    const campaigns = campaignsData || [];
-
+    // 4 & 5. Active Campaigns & Enrollments (already fetched in parallel above)
     const activeCampaigns = campaigns.filter(
       (c) => (c.status as string) === 'running' || (c.status as string) === 'live' || c.status === 'scheduled'
     ).length;
-
-    let enrollmentsQuery = supabase
-      .from('campaign_enrollments')
-      .select('campaign_id, state');
-
-    if (orgId) {
-      enrollmentsQuery = enrollmentsQuery.eq('organization_id', orgId);
-    }
-    const { data: enrollmentsData } = await enrollmentsQuery;
-    const enrollments = enrollmentsData || [];
 
     const totalCampaignLeads = enrollments.length;
     const completedCampaignLeads = enrollments.filter((e) => e.state === 'completed').length;

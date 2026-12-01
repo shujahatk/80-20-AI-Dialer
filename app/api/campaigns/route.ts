@@ -33,6 +33,8 @@ export async function GET(req: NextRequest) {
       success: true,
       data: result.campaigns,
       totalCount: result.totalCount,
+      counts: result.counts,
+      userRole: auth.role,
     });
   } catch (error: unknown) {
     const err = sanitizeError(error);

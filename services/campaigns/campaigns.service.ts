@@ -196,18 +196,40 @@ export class CampaignsService {
   async getCampaigns(
     organizationId?: string,
     options: { status?: string; search?: string; limit?: number; offset?: number } = {}
-  ): Promise<{ campaigns: Campaign[]; totalCount: number }> {
+  ): Promise<{ campaigns: Campaign[]; totalCount: number; counts?: { archived: number; active: number } }> {
     const orgId = organizationId ?? this.defaultOrgId;
-    const { campaigns: rows, totalCount } = await this.repo.list(orgId, options);
+    const [{ campaigns: rows, totalCount }, counts] = await Promise.all([
+      this.repo.list(orgId, options),
+      this.repo.getStatusCounts(orgId).catch(() => undefined),
+    ]);
 
-    const domains = await Promise.all(
-      rows.map(async (row) => {
-        const progress = await this.repo.getProgress(row.id);
-        return this.toDomain(row, progress);
+    const progressMap = await this.repo.getProgressBatch(
+      rows.map((r) => r.id),
+      orgId
+    );
+
+    const domains = rows.map((row) =>
+      this.toDomain(row, progressMap[row.id] ?? {
+        totalLeads: 0,
+        attempted: 0,
+        remaining: 0,
+        connected: 0,
+        qualified: 0,
+        appointments: 0,
+        callbacks: 0,
+        dnc: 0,
+        failed: 0,
+        completed: 0,
+        progressPercent: 0,
+        unqualified: 0,
+        pendingRetries: 0,
+        emailsSent: 0,
+        emailsDelivered: 0,
+        emailsBounced: 0,
       })
     );
 
-    return { campaigns: domains, totalCount };
+    return { campaigns: domains, totalCount, counts };
   }
 
   async getCampaignById(id: string, organizationId?: string): Promise<HydratedCampaignDetails | null> {
@@ -604,6 +626,104 @@ export class CampaignsService {
         retainedCalls: true,
         retainedLeads: true,
         retainedAuditLogs: true,
+      },
+    };
+  }
+
+  async bulkCampaignAction(
+    input: {
+      action: 'archive' | 'restore' | 'delete';
+      campaignIds: string[];
+      permanent?: boolean;
+    },
+    organizationId: string,
+    actorId?: string
+  ): Promise<{
+    succeeded: Array<{
+      id: string;
+      name: string;
+      action: string;
+      cancelledEnrollments: number;
+      cancelledCallbacks: number;
+      cancelledEmailJobs: number;
+      cancelledEmailMessages: number;
+    }>;
+    blocked: Array<{ id: string; name: string; reason: string; callId?: string }>;
+    summary: {
+      requested: number;
+      succeededCount: number;
+      blockedCount: number;
+      action: string;
+    };
+  }> {
+    const orgId = organizationId || this.defaultOrgId;
+    const uniqueIds = Array.from(new Set(input.campaignIds));
+
+    const succeeded: Array<{
+      id: string;
+      name: string;
+      action: string;
+      cancelledEnrollments: number;
+      cancelledCallbacks: number;
+      cancelledEmailJobs: number;
+      cancelledEmailMessages: number;
+    }> = [];
+    const blocked: Array<{ id: string; name: string; reason: string; callId?: string }> = [];
+
+    for (const id of uniqueIds) {
+      try {
+        if (input.action === 'restore') {
+          const restored = await this.restoreCampaign(id, 'draft', orgId, actorId);
+          succeeded.push({
+            id,
+            name: restored.name,
+            action: 'restored',
+            cancelledEnrollments: 0,
+            cancelledCallbacks: 0,
+            cancelledEmailJobs: 0,
+            cancelledEmailMessages: 0,
+          });
+        } else {
+          const permanent = input.action === 'delete' && Boolean(input.permanent);
+          const res = await this.deleteCampaign(id, orgId, actorId, { permanent });
+          succeeded.push({
+            id,
+            name: res.details.campaignName,
+            action: res.details.action,
+            cancelledEnrollments: res.details.cancelledEnrollments,
+            cancelledCallbacks: res.details.cancelledCallbacks,
+            cancelledEmailJobs: res.details.cancelledEmailJobs,
+            cancelledEmailMessages: res.details.cancelledEmailMessages,
+          });
+        }
+      } catch (err: any) {
+        const msg = err?.message || 'Operation blocked';
+        const match = msg.match(/Call ID:\s*([0-9a-f-]{36})/i);
+        const nameMatch = msg.match(/Campaign\s+"([^"]+)"/i);
+        blocked.push({
+          id,
+          name: nameMatch ? nameMatch[1] : id,
+          reason: msg,
+          callId: match ? match[1] : undefined,
+        });
+      }
+    }
+
+    await this.logAudit(orgId, actorId, `campaign.bulk_${input.action}`, 'campaigns', null, {
+      requested: uniqueIds.length,
+      succeededCount: succeeded.length,
+      blockedCount: blocked.length,
+      permanent: Boolean(input.permanent),
+    });
+
+    return {
+      succeeded,
+      blocked,
+      summary: {
+        requested: uniqueIds.length,
+        succeededCount: succeeded.length,
+        blockedCount: blocked.length,
+        action: input.action,
       },
     };
   }
