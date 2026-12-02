@@ -1,0 +1,23 @@
+name: Campaign Background Scheduler
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  dispatch-campaigns:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Production Campaign Scheduler
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_URL: https://80-20-ai-dialer.vercel.app
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET secret is not configured in GitHub repository secrets; skipping external cron trigger."
+            exit 0
+          fi
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$APP_URL/api/campaigns/cron"

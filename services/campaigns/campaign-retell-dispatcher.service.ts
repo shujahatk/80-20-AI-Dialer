@@ -260,12 +260,11 @@ export class CampaignRetellDispatcher {
 
       if (!isAllowed) {
         console.warn(
-          `[RetellCampaignDispatcher:CANARY] Candidate '${candidate.leadId}' (${destinationE164}) not on canary allowlist. Postponing.`
+          `[RetellCampaignDispatcher:CANARY] Candidate '${candidate.leadId}' (${destinationE164}) not on canary allowlist. Blocking without 4h postponement.`
         );
-        const msg = `Canary mode active: Phone '${destinationE164}' is not on RETELL_CANARY_ALLOWLIST. Set RETELL_CAMPAIGN_MODE=live for full production dialing.`;
-        const postponeTime = new Date(Date.now() + 3600000 * 4).toISOString();
+        const msg = `Blocked by RETELL_CAMPAIGN_MODE=canary: '${destinationE164}' is not on RETELL_CANARY_ALLOWLIST. Set RETELL_CAMPAIGN_MODE=live to enable outbound calling.`;
         await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
-        await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'canary_filtered', postponeTime, msg);
+        await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'canary_filtered', null, msg);
 
         return {
           mode: 'canary',
@@ -502,7 +501,7 @@ export class CampaignRetellDispatcher {
           return data.user_id;
         }
       }
-    } catch {}
+    } catch { }
 
     // Fallback to designated operator ID
     return 'b9396a75-6702-445a-9691-a24656f3c0d2';
@@ -528,9 +527,9 @@ export class CampaignRetellDispatcher {
 
       return Boolean(
         lead &&
-          ((lead as any).do_not_call ||
-            (lead as any).is_dnc ||
-            String((lead as any).status).toLowerCase() === 'dnc')
+        ((lead as any).do_not_call ||
+          (lead as any).is_dnc ||
+          String((lead as any).status).toLowerCase() === 'dnc')
       );
     } catch {
       return false;

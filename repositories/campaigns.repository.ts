@@ -22,6 +22,7 @@ export interface CampaignProgressMetrics {
   dnc: number;
   noAnswer?: number;
   rejected?: number;
+  blocked?: number;
   failed: number;
   completed: number;
   progressPercent: number;
@@ -659,11 +660,18 @@ export class CampaignsRepository {
       let processedLeads = 0;
       let pending = 0;
       let dispatching = 0;
+      let blocked = 0;
       for (const e of cEnrolls) {
         const eState = String(e.state || 'queued');
+        const eOutcome = String(e.outcome || '');
         const eAttempts = Number(e.attempt_count ?? 0);
         if (!lastError && (e as any).last_error) lastError = (e as any).last_error;
-        if (eState === 'completed' || eState === 'dnc' || eState === 'abandoned') {
+        if (['canary_filtered', 'dnc', 'invalid_number', 'outside_local_hours'].includes(eOutcome) || eState === 'dnc') {
+          blocked++;
+          if (eState === 'completed' || eState === 'dnc' || eState === 'abandoned') {
+            processedLeads++;
+          }
+        } else if (eState === 'completed' || eState === 'abandoned') {
           processedLeads++;
         } else if (eState === 'calling') {
           dispatching++;
@@ -694,6 +702,7 @@ export class CampaignsRepository {
         dnc,
         noAnswer,
         rejected: unqualified,
+        blocked,
         failed,
         completed: effectiveCompleted,
         progressPercent,
@@ -1003,11 +1012,12 @@ export class CampaignsRepository {
       else if (latestCallSt === 'in_progress') callingStatus = 'connected';
       else if (latestCallSt === 'registered' || latestCallSt === 'queued' || latestCallSt === 'initiated') callingStatus = 'dialing';
       else if (state === 'calling') callingStatus = 'dispatching';
+      else if (['canary_filtered', 'dnc', 'invalid_number', 'outside_local_hours'].includes(String(r.outcome || '')) || state === 'dnc') callingStatus = 'blocked';
       else if (state === 'queued' && attempts > 0) callingStatus = 'retry_pending';
       else if (r.qualification_outcome === 'QUALIFIED') callingStatus = 'qualified';
       else if (['NOT_QUALIFIED', 'NOT_INTERESTED', 'REJECTED'].includes(String(r.qualification_outcome || '').toUpperCase())) callingStatus = 'rejected';
       else if (latestCallSt === 'no_answer' || r.outcome === 'no_answer') callingStatus = 'no_answer';
-      else if (latestCallSt === 'failed' || r.outcome === 'provider_failed' || r.outcome === 'invalid_number') callingStatus = 'failed';
+      else if (latestCallSt === 'failed' || r.outcome === 'provider_failed') callingStatus = 'failed';
       else if (state === 'completed') callingStatus = 'completed';
 
       return {

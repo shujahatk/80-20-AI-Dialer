@@ -288,6 +288,7 @@ export interface CampaignProgressMetrics {
   ringing?: number;
   noAnswer?: number;
   rejected?: number;
+  blocked?: number;
   activeCalls?: number;
   lastDispatchedAt?: string | null;
   lastError?: string | null;

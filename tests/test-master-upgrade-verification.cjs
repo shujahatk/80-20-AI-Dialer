@@ -24,6 +24,18 @@ assert.ok(campaignSchema.includes("default('UTC')"), 'Default timezone must be U
 
 const dispatcher = read('services/campaigns/campaign-retell-dispatcher.service.ts');
 assert.ok(dispatcher.includes('RETELL_CAMPAIGN_MODE=live'), 'Dispatcher must surface clear canary mode block message');
+assert.ok(!dispatcher.includes('3600000 * 4'), 'Canary filtering must NOT silently postpone leads for 4 hours');
+assert.ok(dispatcher.includes("updateAttempt(candidate.campaignLeadId, 'canary_filtered', null, msg)"), 'Canary filtering must pass null nextAttemptAt');
+
+const campaignsService = read('services/campaigns/campaigns.service.ts');
+assert.ok(campaignsService.includes("campaign.status !== 'running'"), 'dispatchCampaignBatch must block non-running (paused) campaigns');
+assert.ok(campaignsService.includes('maxAllowed - activeCallsCount'), 'dispatchCampaignBatch must respect active concurrency slots');
+
+const cronRoute = read('app/api/campaigns/cron/route.ts');
+assert.ok(cronRoute.includes('createAdminClient()'), 'Cron route must use createAdminClient() for unattended CRON_SECRET execution');
+
+const webhookSvc = read('services/retell/RetellWebhookService.ts');
+assert.ok(webhookSvc.includes('dispatchCampaignBatch'), 'RetellWebhookService must chain dispatchCampaignBatch on call completion');
 
 const actionsRoute = read('app/api/campaigns/[id]/actions/route.ts');
 assert.ok(actionsRoute.includes('dispatchCampaignBatch'), 'Start/Resume must trigger immediate dispatchCampaignBatch');
@@ -39,7 +51,10 @@ const drawer = read('features/campaigns/CampaignDrawer.tsx');
 assert.ok(!drawer.includes('campaign.status ==='), 'CampaignDrawer must not access campaign.status without optional chaining');
 assert.ok(drawer.includes("campaign?.status === 'archived'"), 'CampaignDrawer must use optional chaining for campaign?.status');
 assert.ok(drawer.includes('initialTab'), 'CampaignDrawer must support initialTab');
-console.log('[PASS] 2. CampaignDrawer null-safety & initialTab');
+assert.ok(drawer.includes('Next Retry'), 'CampaignDrawer Leads tab must display Next Retry column');
+assert.ok(drawer.includes('Last Error / Block Reason'), 'CampaignDrawer Leads tab must display Last Error / Block Reason column');
+assert.ok(drawer.includes('limit=200'), 'CampaignDrawer must fetch up to 200 enrolled leads');
+console.log('[PASS] 2. CampaignDrawer null-safety, initialTab, Next Retry & Block Reason visibility');
 
 // 3. Standardized Lead fields
 const leadsRepo = read('repositories/leads.repository.ts');

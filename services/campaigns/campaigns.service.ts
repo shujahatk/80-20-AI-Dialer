@@ -1143,8 +1143,8 @@ export class CampaignsService {
   }
 
   /**
-   * Immediately dispatches up to min(concurrencyLimit, 3) eligible leads
-   * when a campaign is started or resumed.
+   * Immediately dispatches eligible leads up to available concurrency slots
+   * (capped at 10 per burst for provider rate-limit safety).
    */
   async dispatchCampaignBatch(
     campaignId: string,
@@ -1161,6 +1161,15 @@ export class CampaignsService {
     await this.repo.clearPostponedBlocks(campaignId);
 
     const campaign = await this.repo.getById(campaignId, orgId);
+    if (!campaign || campaign.status !== 'running') {
+      return {
+        dispatchedCount: 0,
+        blockedReason: campaign ? `Campaign is ${campaign.status}` : 'Campaign not found',
+        lastError: null,
+        results: [],
+      };
+    }
+
     let concurrency = Number((campaign as any)?.concurrency_limit ?? 3);
     if ((campaign as any)?.retry_policy && typeof (campaign as any).retry_policy === 'string') {
       try {
@@ -1168,7 +1177,19 @@ export class CampaignsService {
         if (rp.concurrencyLimit) concurrency = Number(rp.concurrencyLimit);
       } catch { }
     }
-    const batchSize = Math.max(1, Math.min(concurrency, 3));
+
+    let activeCallsCount = 0;
+    if (!this.isMockDevMode) {
+      const { count } = await this.supabase
+        .from('call_sessions')
+        .select('id', { count: 'exact', head: true })
+        .eq('campaign_id', campaignId)
+        .in('status', ['queued', 'registered', 'initiated', 'ringing', 'in_progress'] as any);
+      activeCallsCount = count ?? 0;
+    }
+
+    const maxAllowed = Math.max(1, Math.min(concurrency, 10));
+    const batchSize = Math.max(0, maxAllowed - activeCallsCount);
 
     const results: unknown[] = [];
     let dispatchedCount = 0;

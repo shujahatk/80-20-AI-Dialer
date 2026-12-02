@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { CampaignSchedulerService } from '@/services/campaigns/campaign-scheduler.service';
 import { sanitizeError } from '@/lib/errors';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
@@ -41,8 +42,8 @@ async function handleCronOrAuth(req: NextRequest) {
       }
     }
 
-    const supabase = await createServerClient(req);
-    const scheduler = new CampaignSchedulerService(supabase);
+    const supabase = isCronAuthorized ? createAdminClient() : await createServerClient(req);
+    const scheduler = new CampaignSchedulerService(supabase as any);
 
     const summary = await scheduler.runCycle({
       organizationId,

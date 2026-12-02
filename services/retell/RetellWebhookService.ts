@@ -370,7 +370,7 @@ export class RetellWebhookService {
               try {
                 const campaignRow = await this.campaignsRepo.getById(effectiveCampaignIdForEnded, organizationId);
                 if (campaignRow?.status === 'running') {
-                  await this.campaignsService.dispatchCampaignLead(
+                  await this.campaignsService.dispatchCampaignBatch(
                     effectiveCampaignIdForEnded,
                     `webhook_chain_${callId}`,
                     organizationId
@@ -893,7 +893,7 @@ export class RetellWebhookService {
         try {
           const freshCamp = campaignRow || (await this.campaignsRepo.getById(effectiveCampaignId, organizationId));
           if (freshCamp?.status === 'running') {
-            await this.campaignsService.dispatchCampaignLead(
+            await this.campaignsService.dispatchCampaignBatch(
               effectiveCampaignId,
               `webhook_chain_${callId}`,
               organizationId

@@ -100,6 +100,7 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
   const noAnswerCount = m?.noAnswer ?? 0;
   const rejectedCount = m?.rejected ?? m?.unqualified ?? 0;
   const failedCount = m?.failed ?? 0;
+  const blockedCount = m?.blocked ?? 0;
   const retryPendingCount = m?.pendingRetries ?? 0;
   const activeCallsCount = m?.activeCalls ?? (dispatchingCount + dialingCount + ringingCount);
   const lastDispatchedAt = m?.lastDispatchedAt;
@@ -227,6 +228,7 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
           <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Rejected: <strong className="text-on-surface">{rejectedCount}</strong></span>
           <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Failed: <strong className="text-error">{failedCount}</strong></span>
           <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Retry Pending: <strong className="text-warning">{retryPendingCount}</strong></span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border text-on-surface-variant">Blocked: <strong className="text-warning">{blockedCount}</strong></span>
         </div>
 
         {lastError && (

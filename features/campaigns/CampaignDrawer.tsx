@@ -34,7 +34,7 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
     try {
       const [campRes, leadsRes] = await Promise.all([
         fetch(`/api/campaigns/${campaignId}`),
-        fetch(`/api/campaigns/${campaignId}/leads?limit=100`),
+        fetch(`/api/campaigns/${campaignId}/leads?limit=200`),
       ]);
 
       const campData = await campRes.json();
@@ -454,13 +454,13 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                     </span>
                   </div>
 
-                  <div className="rounded-xl border border-outline-variant/10 overflow-hidden bg-surface-container-low">
+                  <div className="rounded-xl border border-outline-variant/10 overflow-x-auto bg-surface-container-low">
                     {leads.length === 0 ? (
                       <div className="p-6 text-center text-on-surface-variant">
                         No leads enrolled in this campaign yet.
                       </div>
                     ) : (
-                      <table className="w-full text-left border-collapse text-xs">
+                      <table className="w-full min-w-[760px] text-left border-collapse text-xs">
                         <thead className="bg-surface-container border-b border-outline-variant/10 sticky top-0">
                           <tr>
                             <th className="p-2.5 font-semibold text-on-surface">Lead</th>
@@ -468,7 +468,8 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                             <th className="p-2.5 font-semibold text-on-surface">Status</th>
                             <th className="p-2.5 font-semibold text-on-surface">Attempts</th>
                             <th className="p-2.5 font-semibold text-on-surface">Last Attempt</th>
-                            <th className="p-2.5 font-semibold text-on-surface">Outcome / Error</th>
+                            <th className="p-2.5 font-semibold text-on-surface">Next Retry</th>
+                            <th className="p-2.5 font-semibold text-on-surface">Last Error / Block Reason</th>
                             <th className="p-2.5 font-semibold text-on-surface text-right">Actions</th>
                           </tr>
                         </thead>
@@ -478,7 +479,13 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                             const leadName = m.lead?.fullName || 'Unknown Contact';
                             const leadPhone = m.lead?.phone || '—';
                             const leadCompany = m.lead?.companyName || '—';
-                            const displayStatus = (m.callingStatus || m.state || 'pending').replace(/_/g, ' ');
+                            const rawStatus = m.callingStatus || m.state || 'pending';
+                            const displayStatus =
+                              rawStatus === 'retry_pending'
+                                ? 'Retry Pending'
+                                : rawStatus === 'no_answer'
+                                  ? 'No Answer'
+                                  : rawStatus.replace(/_/g, ' ');
                             return (
                               <tr key={m.id} className="hover:bg-surface-container/60 transition-colors">
                                 <td className="p-2.5 font-medium text-on-surface">
@@ -490,14 +497,17 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                                 <td className="p-2.5 text-on-surface-variant">{leadCompany}</td>
                                 <td className="p-2.5">
                                   <span
-                                    className={`px-2 py-0.5 rounded text-[0.625rem] font-semibold capitalize ${['dialing', 'ringing', 'connected', 'dispatching', 'calling'].includes(m.callingStatus || m.state)
-                                      ? 'bg-tertiary-container/30 text-tertiary animate-pulse'
-                                      : m.callingStatus === 'qualified' || m.state === 'completed'
-                                        ? 'bg-primary/15 text-primary'
-                                        : m.callingStatus === 'failed' || m.state === 'abandoned'
-                                          ? 'bg-error-container/30 text-error'
-                                          : 'bg-surface-container text-on-surface-variant'
-                                      }`}
+                                    className={`px-2 py-0.5 rounded text-[0.625rem] font-semibold capitalize whitespace-nowrap ${
+                                      ['dialing', 'ringing', 'connected', 'dispatching', 'calling'].includes(rawStatus)
+                                        ? 'bg-tertiary-container/30 text-tertiary animate-pulse'
+                                        : rawStatus === 'qualified' || rawStatus === 'completed' || m.state === 'completed'
+                                          ? 'bg-primary/15 text-primary'
+                                          : rawStatus === 'blocked' || rawStatus === 'retry_pending'
+                                            ? 'bg-warning-surface text-warning border border-warning/25'
+                                            : rawStatus === 'failed' || m.state === 'abandoned'
+                                              ? 'bg-error-container/30 text-error'
+                                              : 'bg-surface-container text-on-surface-variant'
+                                    }`}
                                   >
                                     {displayStatus}
                                   </span>
@@ -506,12 +516,16 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                                 <td className="p-2.5 text-on-surface-variant text-[0.6875rem] whitespace-nowrap">
                                   {m.lastAttemptAt ? new Date(m.lastAttemptAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
                                 </td>
-                                <td className="p-2.5 text-on-surface-variant max-w-[200px]">
-                                  <div className="capitalize truncate">{m.qualificationOutcome || m.outcome || '—'}</div>
-                                  {m.lastError && (
-                                    <div className="text-[0.625rem] text-red-400 truncate" title={m.lastError}>
+                                <td className="p-2.5 text-on-surface-variant text-[0.6875rem] whitespace-nowrap">
+                                  {m.nextAttemptAt ? new Date(m.nextAttemptAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                                </td>
+                                <td className="p-2.5 text-on-surface-variant max-w-[220px]">
+                                  {m.lastError ? (
+                                    <div className="text-[0.6875rem] text-warning break-words" title={m.lastError}>
                                       {m.lastError}
                                     </div>
+                                  ) : (
+                                    <div className="capitalize truncate">{m.qualificationOutcome || m.outcome || '—'}</div>
                                   )}
                                 </td>
                                 <td className="p-2.5 text-right">

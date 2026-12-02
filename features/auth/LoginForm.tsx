@@ -140,9 +140,8 @@ export const LoginForm: React.FC = () => {
 
         {/* Action Button */}
         <button
-          className={`w-full rounded-lg bg-primary hover:bg-primary-hover text-primary-foreground text-[15px] font-semibold py-3 px-4 flex items-center justify-center gap-2 transition-colors duration-150 shadow-sm ${
-            isLoading ? 'opacity-70 cursor-not-allowed' : ''
-          }`}
+          className={`w-full rounded-lg bg-primary hover:bg-primary-hover text-primary-foreground text-[15px] font-semibold py-3 px-4 flex items-center justify-center gap-2 transition-colors duration-150 shadow-sm ${isLoading ? 'opacity-70 cursor-not-allowed' : ''
+            }`}
           disabled={isLoading}
           type="submit"
         >
