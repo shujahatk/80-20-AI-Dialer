@@ -28,7 +28,11 @@ assert.ok(dispatcher.includes('RETELL_CAMPAIGN_MODE=live'), 'Dispatcher must sur
 const actionsRoute = read('app/api/campaigns/[id]/actions/route.ts');
 assert.ok(actionsRoute.includes('dispatchCampaignBatch'), 'Start/Resume must trigger immediate dispatchCampaignBatch');
 assert.ok(actionsRoute.includes('warning'), 'Actions route must return dispatch warning when blocked');
-console.log('[PASS] 1. Immediate dispatch defaults & canary error surfacing');
+
+const tickRoute = read('app/api/campaigns/tick/route.ts');
+assert.ok(tickRoute.includes('CampaignSchedulerService'), 'Tick route must run CampaignSchedulerService');
+assert.ok(tickRoute.includes('TICK_COOLDOWN_MS'), 'Tick route must enforce cooldown throttling');
+console.log('[PASS] 1. Immediate dispatch defaults, canary error surfacing & background tick');
 
 // 2. CampaignDrawer View Leads null-safety & initialTab
 const drawer = read('features/campaigns/CampaignDrawer.tsx');

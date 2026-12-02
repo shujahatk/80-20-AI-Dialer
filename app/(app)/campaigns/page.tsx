@@ -109,8 +109,16 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
   useEffect(() => {
     const hasRunning = campaigns.some((c) => c.status === 'running' || c.status === 'live');
     if (!hasRunning) return;
+    let tickCount = 0;
     const timer = setInterval(() => {
-      loadCampaigns({ force: true });
+      tickCount += 1;
+      if (tickCount % 3 === 0) {
+        authenticatedFetch('/api/campaigns/tick', { method: 'POST' })
+          .then(() => loadCampaigns({ force: true }))
+          .catch(() => loadCampaigns({ force: true }));
+      } else {
+        loadCampaigns({ force: true });
+      }
     }, 8000);
     return () => clearInterval(timer);
   }, [campaigns, loadCampaigns]);
