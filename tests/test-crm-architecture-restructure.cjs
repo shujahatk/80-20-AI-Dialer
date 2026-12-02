@@ -167,6 +167,14 @@ it('sanitizes input payload to strictly physical columns of remote leads table',
   assert.strictEqual(clean.phone_e164, undefined);
   assert.strictEqual(clean.custom_virtual_field, undefined);
   assert.strictEqual(clean.extra_field_123, undefined);
+
+  // Partial update must NOT overwrite name/company/title/do_not_call with defaults
+  const partial = sanitizeRemoteLeadPayload({ status: 'contacted' }, true);
+  assert.strictEqual(partial.name, undefined);
+  assert.strictEqual(partial.company, undefined);
+  assert.strictEqual(partial.title, undefined);
+  assert.strictEqual(partial.do_not_call, undefined);
+  assert.strictEqual(partial.status, 'CONTACTED');
 });
 
 // 3. DEDUPLICATION & CROSS-ORGANIZATION SCOPING

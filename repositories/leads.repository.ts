@@ -41,28 +41,39 @@ const LEAD_LIST_COLUMNS =
  *  'deal_value', 'product', 'next_action', 'notes', 'deleted_at', 'created_at',
  *  'updated_at', 'do_not_call', 'consent_at']
  */
-export function sanitizeRemoteLeadPayload(input: Record<string, any>): Record<string, any> {
+export function sanitizeRemoteLeadPayload(input: Record<string, any>, isUpdate: boolean = false): Record<string, any> {
+  const hasNameInput =
+    input.name !== undefined ||
+    input.full_name !== undefined ||
+    input.first_name !== undefined ||
+    input.last_name !== undefined;
+
   const computedName =
     (input.name && String(input.name).trim()) ||
     (input.full_name && String(input.full_name).trim()) ||
     [input.first_name, input.last_name].filter(Boolean).join(' ').trim() ||
-    'Unnamed lead';
-  const company = input.company !== undefined ? input.company : (input.company_name ?? '');
-  const title = input.title !== undefined ? input.title : (input.job_title ?? '');
-  const phone = input.phone ?? input.phone_e164 ?? '';
-  const do_not_call =
-    input.do_not_call !== undefined
-      ? Boolean(input.do_not_call)
-      : input.is_dnc !== undefined
-        ? Boolean(input.is_dnc)
-        : false;
+    (isUpdate ? undefined : 'Unnamed lead');
 
-  const status = toDbLeadStatus(input.status);
+  const hasCompanyInput = input.company !== undefined || input.company_name !== undefined;
+  const company = hasCompanyInput ? (input.company !== undefined ? input.company : input.company_name) : (isUpdate ? undefined : '');
+
+  const hasTitleInput = input.title !== undefined || input.job_title !== undefined;
+  const title = hasTitleInput ? (input.title !== undefined ? input.title : input.job_title) : (isUpdate ? undefined : '');
+
+  const phone = input.phone ?? input.phone_e164 ?? '';
+  const hasDncInput = input.do_not_call !== undefined || input.is_dnc !== undefined;
+  const do_not_call = hasDncInput
+    ? Boolean(input.do_not_call !== undefined ? input.do_not_call : input.is_dnc)
+    : isUpdate
+      ? undefined
+      : false;
+
+  const status = input.status !== undefined || !isUpdate ? toDbLeadStatus(input.status) : undefined;
 
   const clean: Record<string, any> = {};
   if (input.id) clean.id = input.id;
   if (input.organization_id) clean.organization_id = input.organization_id;
-  clean.name = computedName;
+  if ((!isUpdate || hasNameInput) && computedName !== undefined) clean.name = computedName;
   if (input.first_name !== undefined) clean.first_name = String(input.first_name || '').trim() || null;
   if (input.last_name !== undefined) clean.last_name = String(input.last_name || '').trim() || null;
   if (company !== undefined) clean.company = company;
@@ -84,8 +95,8 @@ export function sanitizeRemoteLeadPayload(input: Record<string, any>): Record<st
   if (input.product !== undefined) clean.product = input.product;
   if (input.next_action !== undefined) clean.next_action = input.next_action;
   if (input.deleted_at !== undefined) clean.deleted_at = input.deleted_at;
-  clean.status = status;
-  clean.do_not_call = do_not_call;
+  if (status !== undefined) clean.status = status;
+  if (do_not_call !== undefined) clean.do_not_call = do_not_call;
   return clean;
 }
 
@@ -313,10 +324,13 @@ export class LeadsRepository {
   }
 
   async update(id: string, orgId: string, input: LeadUpdate): Promise<LeadRow> {
-    const payload = sanitizeRemoteLeadPayload({
-      ...input,
-      updated_at: new Date().toISOString(),
-    });
+    const payload = sanitizeRemoteLeadPayload(
+      {
+        ...input,
+        updated_at: new Date().toISOString(),
+      },
+      true
+    );
     delete payload.id;
     delete payload.organization_id;
 
