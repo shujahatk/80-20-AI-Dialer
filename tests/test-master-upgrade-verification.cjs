@@ -36,6 +36,10 @@ assert.ok(cronRoute.includes('createAdminClient()'), 'Cron route must use create
 
 const webhookSvc = read('services/retell/RetellWebhookService.ts');
 assert.ok(webhookSvc.includes('dispatchCampaignBatch'), 'RetellWebhookService must chain dispatchCampaignBatch on call completion');
+assert.ok(webhookSvc.includes("case 'call_connected':"), 'RetellWebhookService must handle call_connected webhook event');
+
+const workstationPage = read('app/(app)/workstation/page.tsx');
+assert.ok(workstationPage.includes('ActiveCallConsole'), 'Workstation page must render provider-backed ActiveCallConsole');
 
 const actionsRoute = read('app/api/campaigns/[id]/actions/route.ts');
 assert.ok(actionsRoute.includes('dispatchCampaignBatch'), 'Start/Resume must trigger immediate dispatchCampaignBatch');

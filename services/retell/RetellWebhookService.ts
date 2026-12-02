@@ -205,6 +205,31 @@ export class RetellWebhookService {
           break;
         }
 
+        case 'call_connected': {
+          if (callId && organizationId) {
+            const connectedIso = call.start_timestamp ? new Date(call.start_timestamp).toISOString() : new Date().toISOString();
+            await this.callsRepo.update(callId, organizationId, {
+              status: 'in_progress',
+              retell_call_id: retellCallId,
+              connected_at: connectedIso,
+            });
+
+            await this.callsRepo.logEvent({
+              organization_id: organizationId,
+              call_id: callId,
+              event_type: retellEventToNormalizedType('call_connected'),
+              provider_event_id: externalEventId,
+              payload: {
+                retell_call_id: retellCallId,
+                agent_id: call.agent_id,
+                status: 'in_progress',
+                connected_at: connectedIso,
+              },
+            });
+          }
+          break;
+        }
+
         case 'call_ended': {
           if (callId && organizationId) {
             const mappedFields = RetellMapper.mapRetellCallToRMCallFields(call);

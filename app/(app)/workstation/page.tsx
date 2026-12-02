@@ -11,6 +11,7 @@ import { AudioVisualizer } from '@/features/dialer/AudioVisualizer';
 import { CallControlsBar } from '@/features/dialer/CallControlsBar';
 import { LiveTranscriptFeed } from '@/features/dialer/LiveTranscriptFeed';
 import { LiveIntelligencePanel } from '@/features/dialer/LiveIntelligencePanel';
+import { ActiveCallConsole } from '@/features/dialer/ActiveCallConsole';
 import { CallbacksQueueStudio } from '@/features/dialer/CallbacksQueueStudio';
 import { HandoffQueueStudio } from '@/features/dialer/HandoffQueueStudio';
 import { ManualDialpadStudio } from '@/features/dialer/ManualDialpadStudio';
@@ -459,6 +460,13 @@ function WorkstationCockpit() {
           />
         </aside>
       </div>
+
+      {/* 3. ACTIVE CALL CONSOLE (PROVIDER-BACKED TELEMETRY) */}
+      <ActiveCallConsole
+        campaignId={activeCampaign?.id || null}
+        campaignName={activeCampaign?.name || null}
+        campaignStatus={activeCampaign?.status || null}
+      />
     </div>
   );
 }
