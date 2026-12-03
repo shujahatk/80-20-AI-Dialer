@@ -346,12 +346,12 @@ export class CampaignRetellDispatcher {
         },
       });
 
-      // Step D: Correlate Provider Call ID on RM Call Record
+      // Step D: Correlate Provider Call ID on RM Call Record (remains queued until ringing/answered webhooks)
       const retellCallId = startResult.providerCallId || (startResult.rawResponse as any)?.call_id || 'mock_retell_id';
       await this.callsRepo.update(rmCall.id, organizationId, {
         provider_call_id: retellCallId,
         retell_call_id: retellCallId,
-        status: 'in_progress',
+        status: 'queued',
       });
 
       // Step E: Update Campaign Lead attempt status

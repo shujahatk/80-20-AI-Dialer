@@ -188,6 +188,7 @@ export class CallsRepository {
     if (input) {
       if (input.status !== undefined) payload.status = input.status;
       if (input.started_at !== undefined) payload.started_at = input.started_at;
+      if (input.connected_at !== undefined) payload.connected_at = input.connected_at;
       if (input.ended_at !== undefined) payload.ended_at = input.ended_at;
       if (input.duration_seconds !== undefined) payload.duration_seconds = input.duration_seconds;
       if (input.retell_call_id !== undefined) payload.retell_call_id = input.retell_call_id;

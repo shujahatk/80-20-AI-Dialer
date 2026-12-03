@@ -774,9 +774,11 @@ export class CallsService {
         const retellReason = retellCall.disconnection_reason;
 
         if (retellStatus === 'ongoing') {
+          const startedIso = retellCall.start_timestamp ? new Date(retellCall.start_timestamp).toISOString() : undefined;
           await this.repo.update(callRecord.id, orgId, {
             status: 'in_progress',
-            started_at: retellCall.start_timestamp ? new Date(retellCall.start_timestamp).toISOString() : undefined,
+            started_at: callRecord.started_at || startedIso,
+            connected_at: callRecord.connected_at || startedIso || new Date().toISOString(),
           });
           return {
             reconciled: true,

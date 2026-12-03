@@ -428,7 +428,7 @@ async function runControlledProductionAcceptance() {
     // Verify Call 1 session created in call_sessions
     const call1Session = db.tables.call_sessions.find((c) => c.lead_id === leadA.id);
     assert.ok(call1Session);
-    assert.ok(['registered', 'in_progress'].includes(call1Session.status));
+    assert.ok(['registered', 'queued'].includes(call1Session.status));
   });
 
   await check('Step 4.2: Concurrency guard blocks claiming Lead A while call is active', async () => {

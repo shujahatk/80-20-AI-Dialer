@@ -183,12 +183,22 @@ export class RetellWebhookService {
         case 'call_started': {
           if (callId && organizationId) {
             const startIso = call.start_timestamp ? new Date(call.start_timestamp).toISOString() : new Date().toISOString();
-            await this.callsRepo.update(callId, organizationId, {
-              status: 'in_progress',
-              retell_call_id: retellCallId,
-              started_at: startIso,
-              connected_at: startIso,
-            });
+            const cur = rmCall?.status;
+            const isAlreadyConnectedOrTerminal =
+              cur === 'in_progress' ||
+              cur === 'completed' ||
+              cur === 'no_answer' ||
+              cur === 'busy' ||
+              cur === 'failed' ||
+              cur === 'cancelled';
+
+            if (!isAlreadyConnectedOrTerminal) {
+              await this.callsRepo.update(callId, organizationId, {
+                status: 'ringing',
+                retell_call_id: retellCallId,
+                started_at: rmCall?.started_at || startIso,
+              });
+            }
 
             await this.callsRepo.logEvent({
               organization_id: organizationId,
@@ -198,7 +208,7 @@ export class RetellWebhookService {
               payload: {
                 retell_call_id: retellCallId,
                 agent_id: call.agent_id,
-                status: 'in_progress',
+                status: isAlreadyConnectedOrTerminal ? cur : 'ringing',
               },
             });
           }
@@ -207,12 +217,22 @@ export class RetellWebhookService {
 
         case 'call_connected': {
           if (callId && organizationId) {
-            const connectedIso = call.start_timestamp ? new Date(call.start_timestamp).toISOString() : new Date().toISOString();
-            await this.callsRepo.update(callId, organizationId, {
-              status: 'in_progress',
-              retell_call_id: retellCallId,
-              connected_at: connectedIso,
-            });
+            const cur = rmCall?.status;
+            const isTerminal =
+              cur === 'completed' ||
+              cur === 'no_answer' ||
+              cur === 'busy' ||
+              cur === 'failed' ||
+              cur === 'cancelled';
+            const connectedIso = rmCall?.connected_at || new Date().toISOString();
+
+            if (!isTerminal) {
+              await this.callsRepo.update(callId, organizationId, {
+                status: 'in_progress',
+                retell_call_id: retellCallId,
+                connected_at: connectedIso,
+              });
+            }
 
             await this.callsRepo.logEvent({
               organization_id: organizationId,
@@ -222,7 +242,7 @@ export class RetellWebhookService {
               payload: {
                 retell_call_id: retellCallId,
                 agent_id: call.agent_id,
-                status: 'in_progress',
+                status: isTerminal ? cur : 'in_progress',
                 connected_at: connectedIso,
               },
             });

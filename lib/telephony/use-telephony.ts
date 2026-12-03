@@ -207,25 +207,23 @@ export function useTelephony() {
             const serverCall = checkJson.data;
             const rawStatus = String(serverCall.status || '').toLowerCase();
 
-            // 1. Ringing
-            if (rawStatus === 'ringing') {
-              setCallState('ringing');
+            // 1. Queued / Dialing / Ringing (timer MUST stay at 0)
+            if (rawStatus === 'queued' || rawStatus === 'registered' || rawStatus === 'ringing') {
+              setCallState(rawStatus === 'ringing' ? 'ringing' : 'dialing');
+              setDurationSeconds(0);
               scheduleNextPoll();
               return;
             }
 
-            // 2. Connected / In-Progress
-            if (rawStatus === 'in_progress' || rawStatus === 'connected' || serverCall.connected_at) {
+            // 2. Connected / In-Progress (timer starts strictly from connected_at)
+            if ((rawStatus === 'in_progress' || rawStatus === 'connected') && serverCall.connected_at) {
               setCallState('connected');
 
               if (!hasStartedConnectedTimer) {
                 hasStartedConnectedTimer = true;
                 stopTimer();
 
-                const connectTimeMs = serverCall.connected_at
-                  ? Date.parse(serverCall.connected_at)
-                  : (serverCall.started_at ? Date.parse(serverCall.started_at) : Date.now());
-
+                const connectTimeMs = Date.parse(serverCall.connected_at);
                 const initialElapsed = Math.max(0, Math.floor((Date.now() - connectTimeMs) / 1000));
                 setDurationSeconds(initialElapsed);
 

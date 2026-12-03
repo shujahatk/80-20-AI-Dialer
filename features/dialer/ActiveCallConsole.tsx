@@ -25,23 +25,24 @@ interface ConsoleRow {
   retellCallId: string | null;
 }
 
-function normalizeConsoleStatus(raw: string): {
+function normalizeConsoleStatus(raw: string, hasConnectedAt: boolean): {
   label: string;
   tone: 'active' | 'success' | 'warning' | 'error' | 'neutral';
 } {
   const s = (raw || 'queued').toLowerCase();
-  if (s === 'in_progress' || s === 'connected') return { label: 'Connected', tone: 'active' };
-  if (s === 'ringing') return { label: 'Ringing', tone: 'active' };
-  if (s === 'registered' || s === 'initiated' || s === 'dialing') return { label: 'Dialing', tone: 'active' };
-  if (s === 'calling' || s === 'dispatching') return { label: 'Dispatching', tone: 'active' };
-  if (s === 'queued' || s === 'pending') return { label: 'Queued', tone: 'neutral' };
-  if (s === 'retry_pending') return { label: 'Retry Pending', tone: 'warning' };
-  if (s === 'blocked' || s === 'canary_filtered' || s === 'dnc' || s === 'outside_local_hours') return { label: 'Blocked', tone: 'warning' };
-  if (s === 'no_answer' || s === 'busy') return { label: 'No Answer', tone: 'neutral' };
-  if (s === 'rejected' || s === 'unqualified' || s === 'not_interested') return { label: 'Rejected', tone: 'neutral' };
-  if (s === 'failed' || s === 'provider_failed' || s === 'invalid_number') return { label: 'Failed', tone: 'error' };
-  if (s === 'completed' || s === 'qualified') return { label: 'Completed', tone: 'success' };
-  return { label: raw.replace(/_/g, ' '), tone: 'neutral' };
+  if (s === 'connected' || s === 'answered') return { label: 'ANSWERED', tone: 'active' };
+  if (s === 'in_progress') return { label: hasConnectedAt ? 'LIVE' : 'RINGING', tone: 'active' };
+  if (s === 'ringing') return { label: 'RINGING', tone: 'active' };
+  if (s === 'registered' || s === 'initiated' || s === 'dialing') return { label: 'DIALING', tone: 'active' };
+  if (s === 'calling' || s === 'dispatching') return { label: 'DISPATCHING', tone: 'active' };
+  if (s === 'queued' || s === 'pending') return { label: 'QUEUED', tone: 'neutral' };
+  if (s === 'retry_pending') return { label: 'RETRY PENDING', tone: 'warning' };
+  if (s === 'blocked' || s === 'canary_filtered' || s === 'dnc' || s === 'outside_local_hours') return { label: 'BLOCKED', tone: 'warning' };
+  if (s === 'no_answer' || s === 'busy') return { label: s === 'busy' ? 'BUSY' : 'NO ANSWER', tone: 'neutral' };
+  if (s === 'rejected' || s === 'unqualified' || s === 'not_interested') return { label: 'REJECTED', tone: 'neutral' };
+  if (s === 'failed' || s === 'provider_failed' || s === 'invalid_number') return { label: 'FAILED', tone: 'error' };
+  if (s === 'completed' || s === 'qualified') return { label: 'COMPLETED', tone: 'success' };
+  return { label: raw.replace(/_/g, ' ').toUpperCase(), tone: 'neutral' };
 }
 
 function formatDuration(sec: number): string {
@@ -202,11 +203,16 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
             </thead>
             <tbody className="divide-y divide-border/60">
               {rows.map((row) => {
-                const badge = normalizeConsoleStatus(row.status);
+                const badge = normalizeConsoleStatus(row.status, Boolean(row.connectedAt));
+                const isPreAnswer = ['queued', 'registered', 'initiated', 'dialing', 'ringing', 'calling', 'dispatching'].includes(
+                  (row.status || '').toLowerCase()
+                );
                 const liveDur =
-                  row.isActiveSession && row.connectedAt
-                    ? Math.max(0, Math.floor((nowMs - new Date(row.connectedAt).getTime()) / 1000))
-                    : row.durationSeconds;
+                  isPreAnswer && !row.connectedAt
+                    ? 0
+                    : row.isActiveSession && row.connectedAt
+                      ? Math.max(0, Math.floor((nowMs - new Date(row.connectedAt).getTime()) / 1000))
+                      : row.durationSeconds;
                 const badgeClass =
                   badge.tone === 'active'
                     ? 'bg-primary/15 text-primary border border-primary/30 animate-pulse'
