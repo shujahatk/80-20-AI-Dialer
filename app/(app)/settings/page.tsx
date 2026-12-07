@@ -38,8 +38,8 @@ function SettingsContent() {
   const currentTab = activeCategory === 'providers' ? 'integrations' : activeCategory;
 
   return (
-    <div className="rm-page flex min-h-[calc(100vh-4rem)] w-full flex-col bg-background">
-      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 p-5 lg:p-6">
+    <div className="rm-page flex min-h-[calc(100vh-4rem)] w-full flex-col overflow-x-hidden bg-background">
+      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 p-3 sm:p-5 lg:p-6">
         {/* Top Action Bar & Settings Title */}
         <SettingsHeader onDeploy={handleDeploy} isDeploying={isDeploying} />
 

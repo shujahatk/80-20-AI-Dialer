@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { ChartFrame } from '@/components/ui/chart-frame';
-import { DonutChart } from '@/MINETECH-UI-KIT/components/charts/DonutChart';
+import { DonutChart } from '@/components/charts/DonutChart';
 import { EmptyState } from '@/components/ui/empty-state';
 
 interface OutcomesDonutChartProps {

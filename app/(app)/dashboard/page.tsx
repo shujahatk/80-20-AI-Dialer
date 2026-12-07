@@ -197,8 +197,8 @@ export default function DashboardPage() {
         </div>
 
         {/* Date Filter & Refresh Strip */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-lg border border-border bg-[#0E1412] p-1">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-[#0E1412] p-1">
             {ranges.map((r) => (
               <button
                 key={r.id}
@@ -208,7 +208,7 @@ export default function DashboardPage() {
                   if (r.id === 'custom') setShowCustomPicker(true);
                   else setShowCustomPicker(false);
                 }}
-                className={`rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
+                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
                   range === r.id
                     ? 'bg-[#192E25] text-[#5FA788] shadow-xs'
                     : 'text-zinc-400 hover:text-white'
@@ -223,7 +223,7 @@ export default function DashboardPage() {
             type="button"
             onClick={() => fetchDashboardData()}
             disabled={isLoading}
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-[#0E1412] px-3 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-[#13241D] hover:text-white transition-colors disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-[#0E1412] px-3 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-[#13241D] hover:text-white transition-colors disabled:opacity-50"
             title="Refresh analytics data"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -234,7 +234,7 @@ export default function DashboardPage() {
 
       {/* Custom Date Range Sub-Picker */}
       {showCustomPicker && (
-        <div className="flex items-center gap-3 rounded-lg border border-border bg-[#0E1412] p-3 text-[12px]">
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-[#0E1412] p-3 text-[12px]">
           <span className="font-medium text-zinc-400">Start Date:</span>
           <input
             type="date"
@@ -260,24 +260,24 @@ export default function DashboardPage() {
       )}
 
       {/* 8 Operational KPIs Grid */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-4 2xl:grid-cols-8">
         {kpiCards.map((card) => {
           const IconComp = card.icon;
           return (
             <Link
               key={card.title}
               href={card.href}
-              className="group flex flex-col justify-between rounded-lg border border-border bg-[#121815] p-3 transition-all hover:border-[#283B32] hover:-translate-y-px"
+              className="group flex h-full min-w-0 flex-col justify-between rounded-lg border border-border bg-[#121815] p-3.5 transition-all hover:border-[#283B32] hover:-translate-y-px"
             >
-              <div className="flex items-center justify-between text-zinc-400">
-                <span className="text-[11.5px] font-medium leading-none">{card.title}</span>
-                <IconComp className="h-3.5 w-3.5 text-zinc-500 transition-colors group-hover:text-[#4E8B72]" />
+              <div className="flex min-w-0 items-start justify-between gap-2 text-zinc-400">
+                <span className="min-w-0 break-words text-[11.5px] font-medium leading-snug">{card.title}</span>
+                <IconComp className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500 transition-colors group-hover:text-[#4E8B72]" />
               </div>
-              <div className="mt-2.5">
-                <div className={`font-mono text-[20px] font-bold leading-tight tabular-nums ${card.accent}`}>
+              <div className="mt-2.5 min-w-0">
+                <div className={`truncate font-mono text-[20px] font-bold leading-tight tabular-nums ${card.accent}`}>
                   {card.value}
                 </div>
-                <p className="mt-1 truncate text-[10.5px] text-zinc-500">{card.subtext}</p>
+                <p className="mt-1 truncate text-[10.5px] text-zinc-500" title={card.subtext}>{card.subtext}</p>
               </div>
             </Link>
           );
@@ -285,18 +285,18 @@ export default function DashboardPage() {
       </div>
 
       {/* 4 Circular Visualizations Grid (Native SVG Donut Charts) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-4">
         {/* Donut 1: Call Outcome Distribution */}
-        <div className="rounded-xl border border-border bg-[#121815] p-4 flex flex-col">
-          <div className="mb-3 border-b border-border pb-2">
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-[#121815] p-4">
+          <div className="mb-3 min-w-0 border-b border-border pb-2">
             <h3 className="text-[13px] font-semibold text-white">Call Outcome Distribution</h3>
             <p className="text-[11px] text-zinc-400">Breakdown of calls by Claude qualification outcome</p>
           </div>
-          <div className="flex-1 flex items-center justify-center py-2">
+          <div className="flex w-full min-w-0 flex-1 items-center justify-center py-2">
             <DonutChart
               data={charts?.callOutcomeDistribution || []}
-              size={155}
-              thickness={16}
+              size={150}
+              thickness={15}
               centerLabel="Total Calls"
               ariaLabel="Call outcome distribution"
             />
@@ -304,16 +304,16 @@ export default function DashboardPage() {
         </div>
 
         {/* Donut 2: Lead Qualification Distribution */}
-        <div className="rounded-xl border border-border bg-[#121815] p-4 flex flex-col">
-          <div className="mb-3 border-b border-border pb-2">
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-[#121815] p-4">
+          <div className="mb-3 min-w-0 border-b border-border pb-2">
             <h3 className="text-[13px] font-semibold text-white">Lead Qualification Pipeline</h3>
-            <p className="text-[11px] text-zinc-400">CRM pipeline stages & lead distribution</p>
+            <p className="text-[11px] text-zinc-400">CRM pipeline stages &amp; lead distribution</p>
           </div>
-          <div className="flex-1 flex items-center justify-center py-2">
+          <div className="flex w-full min-w-0 flex-1 items-center justify-center py-2">
             <DonutChart
               data={charts?.leadQualificationDistribution || []}
-              size={155}
-              thickness={16}
+              size={150}
+              thickness={15}
               centerLabel="Total Leads"
               ariaLabel="Lead qualification pipeline"
             />
@@ -321,16 +321,16 @@ export default function DashboardPage() {
         </div>
 
         {/* Donut 3: Campaign Completion Rate */}
-        <div className="rounded-xl border border-border bg-[#121815] p-4 flex flex-col">
-          <div className="mb-3 border-b border-border pb-2">
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-[#121815] p-4">
+          <div className="mb-3 min-w-0 border-b border-border pb-2">
             <h3 className="text-[13px] font-semibold text-white">Campaign Completion Rate</h3>
-            <p className="text-[11px] text-zinc-400">Progress across active & scheduled campaigns</p>
+            <p className="text-[11px] text-zinc-400">Progress across active &amp; scheduled campaigns</p>
           </div>
-          <div className="flex-1 flex items-center justify-center py-2">
+          <div className="flex w-full min-w-0 flex-1 items-center justify-center py-2">
             <DonutChart
               data={charts?.campaignCompletionRate || []}
-              size={155}
-              thickness={16}
+              size={150}
+              thickness={15}
               centerLabel="Total Leads"
               ariaLabel="Campaign completion rate"
             />
@@ -338,16 +338,16 @@ export default function DashboardPage() {
         </div>
 
         {/* Donut 4: Connected vs Unanswered Calls */}
-        <div className="rounded-xl border border-border bg-[#121815] p-4 flex flex-col">
-          <div className="mb-3 border-b border-border pb-2">
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-[#121815] p-4">
+          <div className="mb-3 min-w-0 border-b border-border pb-2">
             <h3 className="text-[13px] font-semibold text-white">Connected vs Unanswered</h3>
-            <p className="text-[11px] text-zinc-400">Telephony carrier connection & answer rates</p>
+            <p className="text-[11px] text-zinc-400">Telephony carrier connection &amp; answer rates</p>
           </div>
-          <div className="flex-1 flex items-center justify-center py-2">
+          <div className="flex w-full min-w-0 flex-1 items-center justify-center py-2">
             <DonutChart
               data={charts?.connectedVsUnanswered || []}
-              size={155}
-              thickness={16}
+              size={150}
+              thickness={15}
               centerLabel="Total Attempts"
               ariaLabel="Connected versus unanswered calls"
             />
@@ -356,9 +356,9 @@ export default function DashboardPage() {
       </div>
 
       {/* Campaign Progress & Quick Workstation Action Strip */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 items-start">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
         {/* Top Campaigns Table (8 cols) */}
-        <section className="rounded-xl border border-border bg-[#121815] p-4 xl:col-span-8">
+        <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-[#121815] p-4 xl:col-span-8">
           <div className="mb-3 flex items-center justify-between border-b border-border pb-2.5">
             <div>
               <h2 className="text-[13.5px] font-semibold text-white">Campaign Execution Status</h2>
@@ -383,7 +383,7 @@ export default function DashboardPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="enterprise-table w-full text-left text-[12px]">
+              <table className="enterprise-table w-full min-w-[460px] text-left text-[12px]">
                 <thead>
                   <tr className="border-b border-border text-zinc-400">
                     <th className="py-2 font-medium">Campaign</th>
@@ -429,7 +429,7 @@ export default function DashboardPage() {
         </section>
 
         {/* Quick Operational Launch & Callbacks Panel (4 cols) */}
-        <section className="rounded-xl border border-border bg-[#121815] p-4 xl:col-span-4 flex flex-col gap-3">
+        <section className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-border bg-[#121815] p-4 xl:col-span-4">
           <div className="border-b border-border pb-2.5">
             <h2 className="text-[13.5px] font-semibold text-white">Operations Cockpit</h2>
             <p className="text-[11.5px] text-zinc-400">Direct workstation access and queue actions</p>

@@ -42,7 +42,7 @@ export const AcousticTelemetryBar: React.FC<AcousticTelemetryBarProps> = ({
   const isConnected = callState === 'connected';
 
   return (
-    <section className="w-full bg-surface px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 border-b border-border text-xs">
+    <section className="w-full bg-surface px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 border-b border-border text-xs">
       {/* Left: Campaign & Live Status */}
       <div className="flex items-center gap-3.5 flex-wrap">
         {/* Telephony Connection Pulse */}
@@ -79,7 +79,7 @@ export const AcousticTelemetryBar: React.FC<AcousticTelemetryBarProps> = ({
             <select
               value={selectedCampaignId || ''}
               onChange={(e) => onSelectCampaign?.(e.target.value ? e.target.value : null)}
-              className="bg-surface-elevated border border-border text-on-surface rounded px-2 py-1 text-xs font-medium focus:outline-none focus:border-primary"
+              className="max-w-full bg-surface-elevated border border-border text-on-surface rounded px-2 py-1 text-xs font-medium focus:outline-none focus:border-primary"
             >
               <option value="">Standalone / Direct Outbound</option>
               {availableCampaigns.map((c) => (

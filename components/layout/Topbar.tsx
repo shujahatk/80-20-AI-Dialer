@@ -42,6 +42,9 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobile }) => {
     if (pathname.includes('/analytics')) {
       return { title: 'Analytics', subtitle: 'Telephony intelligence' };
     }
+    if (pathname.includes('/emails') || pathname.includes('/email')) {
+      return { title: 'Email Workspace', subtitle: 'Automated outcome templates and delivery' };
+    }
     if (pathname.includes('/settings')) {
       return { title: 'Settings & gateways', subtitle: 'Providers, appearance and security' };
     }

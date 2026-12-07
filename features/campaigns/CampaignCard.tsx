@@ -247,7 +247,7 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {(isDraft || isScheduled) && (
             <button
               onClick={onStart}

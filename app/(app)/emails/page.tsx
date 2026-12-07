@@ -452,8 +452,8 @@ export default function EmailWorkspacePage() {
         </div>
 
         {/* Tab Switcher & Quick Actions */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-lg border border-border bg-[#0E1412] p-1">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-[#0E1412] p-1">
             <button
               type="button"
               onClick={() => setActiveTab('templates')}
