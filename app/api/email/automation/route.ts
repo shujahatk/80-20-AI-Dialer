@@ -137,6 +137,18 @@ export async function POST(request: NextRequest) {
     } else {
       return NextResponse.json({ error: 'Unknown action.' }, { status: 400 });
     }
+    await store.audit({
+      organizationId: access.organizationId,
+      leadId: null,
+      callId: null,
+      jobId: null,
+      action: `settings.${body.action}`,
+      detail: {
+        actorId: access.userId,
+        action: body.action,
+        campaignId: typeof body.campaignId === 'string' ? body.campaignId : null,
+      },
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The email setting could not be saved.';

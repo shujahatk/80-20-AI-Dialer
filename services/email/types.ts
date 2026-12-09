@@ -1,9 +1,18 @@
 export const QUALIFICATION_STATUSES = [
   'QUALIFIED',
+  'TECHNICAL_EVALUATION',
+  'COMMERCIAL_DISCUSSION',
   'INTERESTED',
   'FOLLOW_UP_REQUIRED',
+  'CALLBACK_REQUESTED',
+  'ANSWERED_INCOMPLETE',
+  'HUNG_UP_EARLY',
   'NOT_INTERESTED',
+  'REJECTED',
   'NO_ANSWER',
+  'BUSY',
+  'VOICEMAIL',
+  'INVALID_NUMBER',
   'UNREACHABLE',
   'DO_NOT_CONTACT',
   'REVIEW_REQUIRED',
@@ -14,7 +23,10 @@ export type QualificationStatus = (typeof QUALIFICATION_STATUSES)[number];
 export const SENDABLE_STATUSES: readonly QualificationStatus[] = [
   'QUALIFIED',
   'NO_ANSWER',
-  'NOT_INTERESTED',
+  'ANSWERED_INCOMPLETE',
+  'HUNG_UP_EARLY',
+  'VOICEMAIL',
+  'INVALID_NUMBER',
 ];
 
 export type InterestLevel = 'none' | 'low' | 'medium' | 'high' | 'unknown';
@@ -35,7 +47,16 @@ export type JobStatus =
   | 'complained'
   | 'failed';
 
-export type MessageStatus = 'queued' | 'sending' | 'accepted' | 'delivered' | 'bounced' | 'complained' | 'failed' | 'retry';
+export type MessageStatus =
+  | 'queued'
+  | 'sending'
+  | 'accepted'
+  | 'delivered'
+  | 'delivery_delayed'
+  | 'bounced'
+  | 'complained'
+  | 'failed'
+  | 'retry';
 
 export interface TranscriptTurn {
   speaker: 'ai' | 'lead' | 'operator' | 'system';

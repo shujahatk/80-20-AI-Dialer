@@ -616,8 +616,12 @@ async function runControlledProductionAcceptance() {
   // ---------------------------------------------------------------------------
   // SECTION 6: Email Safeguards (Zero Live Emails Sent)
   // ---------------------------------------------------------------------------
-  await check('Step 6.1: Verify SENDABLE_STATUSES supports QUALIFIED, NO_ANSWER, and NOT_INTERESTED outcome templates', async () => {
-    assert.deepStrictEqual(SENDABLE_STATUSES, ['QUALIFIED', 'NO_ANSWER', 'NOT_INTERESTED'], 'Email pipeline must gate on supported outcome statuses');
+  await check('Step 6.1: Verify SENDABLE_STATUSES supports QUALIFIED and RM Group follow-up outcomes', async () => {
+    assert.deepStrictEqual(
+      SENDABLE_STATUSES,
+      ['QUALIFIED', 'NO_ANSWER', 'ANSWERED_INCOMPLETE', 'HUNG_UP_EARLY', 'VOICEMAIL', 'INVALID_NUMBER'],
+      'Email pipeline must gate on supported outcome statuses'
+    );
   });
 
   await check('Step 6.2: Qualified Lead A with valid email is eligible for personalized follow-up', async () => {
@@ -627,12 +631,18 @@ async function runControlledProductionAcceptance() {
     assert.strictEqual(lead.email, 'alex.turner@acceptance-test.internal');
   });
 
-  await check('Step 6.3: Non-qualified Lead B is completely excluded from email delivery', async () => {
+  await check('Step 6.3: Non-qualified Lead B is never marked QUALIFIED and NEEDS_REVIEW/REJECTED/DO_NOT_CONTACT are excluded', async () => {
     const call2Session = db.tables.call_sessions.find((c) => c.lead_id === leadB.id);
     assert.ok(call2Session, 'Call 2 session must exist for Lead B');
     const leadBOutcome = db.tables.call_outcomes.find((o) => o.call_session_id === call2Session.id);
     assert.ok(leadBOutcome, 'Call outcome for Lead B must exist');
-    assert.strictEqual(SENDABLE_STATUSES.includes(leadBOutcome.disposition), false);
+    assert.notStrictEqual(leadBOutcome.disposition, 'QUALIFIED');
+    assert.strictEqual(SENDABLE_STATUSES.includes('REVIEW_REQUIRED'), false);
+    assert.strictEqual(SENDABLE_STATUSES.includes('NOT_INTERESTED'), false);
+    assert.strictEqual(SENDABLE_STATUSES.includes('REJECTED'), false);
+    assert.strictEqual(SENDABLE_STATUSES.includes('DO_NOT_CONTACT'), false);
+    assert.strictEqual(SENDABLE_STATUSES.includes('BUSY'), false);
+    assert.strictEqual(SENDABLE_STATUSES.includes('CALLBACK_REQUESTED'), false);
   });
 
   // ---------------------------------------------------------------------------

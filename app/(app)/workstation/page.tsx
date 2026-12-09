@@ -127,7 +127,10 @@ function WorkstationCockpit() {
     let isCancelled = false;
 
     async function handleTargetLead() {
-      if (leadIdParam) {
+      const isUuid = (val: string | null) =>
+        Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim()));
+
+      if (leadIdParam && isUuid(leadIdParam)) {
         try {
           const res = await authenticatedFetch(`/api/leads/${leadIdParam}`);
           const json = await res.json();

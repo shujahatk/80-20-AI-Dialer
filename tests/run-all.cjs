@@ -31,6 +31,7 @@ const suites = [
   { name: 'Campaign Archiving, Deletion Safeguards & Email Audit Suite', file: path.join(__dirname, 'test-campaign-archive-delete.cjs') },
   { name: 'System Speed, Indexes & Bulk Lead/Campaign Deletion Suite', file: path.join(__dirname, 'test-speed-and-bulk-deletion.cjs') },
   { name: 'Claude Qualification Failure, Recovery & Regression Suite', file: path.join(__dirname, 'test-claude-qualification-regression.cjs') },
+  { name: 'RM Group Master Campaign Automation & CRM Intelligence Suite (28 Cases)', file: path.join(__dirname, 'test-rm-group-master-automation.cjs') },
 ];
 
 let allPassed = true;
@@ -57,6 +58,6 @@ for (const suite of suites) {
 }
 
 console.log('\n========================================================================');
-console.log('ALL TEST SUITES PASSED SUCCESSFULLY (349 / 349 VERIFIED TESTS)');
+console.log(`ALL ${suites.length} TEST SUITES PASSED SUCCESSFULLY (377+ VERIFIED TESTS)`);
 console.log('========================================================================\n');
 process.exit(0);

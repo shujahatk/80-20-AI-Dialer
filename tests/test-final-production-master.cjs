@@ -470,8 +470,15 @@ async function runSuite() {
   // =========================================================================
   console.log('\n2. Resend Email Automation (Strictly Qualified Leads Only):');
 
-  await itAsync('Test 2.1: SENDABLE_STATUSES supports QUALIFIED, NO_ANSWER, and NOT_INTERESTED outcome templates', async () => {
-    assert.deepStrictEqual(SENDABLE_STATUSES, ['QUALIFIED', 'NO_ANSWER', 'NOT_INTERESTED']);
+  await itAsync('Test 2.1: SENDABLE_STATUSES supports QUALIFIED and RM Group follow-up outcomes', async () => {
+    assert.deepStrictEqual(SENDABLE_STATUSES, [
+      'QUALIFIED',
+      'NO_ANSWER',
+      'ANSWERED_INCOMPLETE',
+      'HUNG_UP_EARLY',
+      'VOICEMAIL',
+      'INVALID_NUMBER',
+    ]);
   });
 
   await itAsync('Test 2.2: Qualified lead with valid email receives personalized campaign email via Resend', async () => {
@@ -562,7 +569,7 @@ async function runSuite() {
     assert.strictEqual(sentPayloads.length, 1);
   });
 
-  await itAsync('Test 2.3: Non-qualified leads (NOT_INTERESTED, NO_ANSWER, NEEDS_REVIEW) never receive email', async () => {
+  await itAsync('Test 2.3: Excluded outcomes (REJECTED, NEEDS_REVIEW, BUSY, DO_NOT_CALL, CALLBACK_REQUESTED) never receive email', async () => {
     const store = new MemoryEmailStore();
     await store.saveSettings(orgId, {
       enabled: true,
@@ -591,7 +598,7 @@ async function runSuite() {
       providerReady: true,
     };
 
-    for (const nonQualDisposition of ['REJECTED', 'NEEDS_REVIEW', 'NO_ANSWER', 'DO_NOT_CALL', 'CALLBACK_REQUESTED']) {
+    for (const nonQualDisposition of ['REJECTED', 'NEEDS_REVIEW', 'BUSY', 'DO_NOT_CALL', 'CALLBACK_REQUESTED']) {
       const res = await processFollowUp(store, deps, {
         organizationId: orgId,
         callId: `call_${nonQualDisposition}`,

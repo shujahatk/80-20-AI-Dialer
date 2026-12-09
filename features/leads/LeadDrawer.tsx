@@ -42,19 +42,67 @@ export interface LeadCallRecord {
     sentiment_score?: number;
     is_successful?: boolean;
     in_voicemail?: boolean;
+    claude_model?: string;
+    used_claude?: boolean;
+    extracted_contact?: {
+      source?: string;
+      confidence?: number;
+      verification_status?: string;
+      contact_name?: string | null;
+      extracted_email?: string | null;
+      extracted_phone?: string | null;
+      company_name?: string | null;
+      job_title?: string | null;
+      department?: string | null;
+      imported_snapshot?: {
+        name?: string | null;
+        email?: string | null;
+        phone?: string | null;
+        company?: string | null;
+        title?: string | null;
+      } | null;
+      discrepancies?: {
+        email_differs?: boolean;
+        phone_differs?: boolean;
+      };
+    } | null;
+    structured_commercial_facts?: Record<string, any> | null;
     qualification?: {
       outcome?: string;
       isQualified?: boolean;
       decisionMakerInvolved?: boolean;
+      decisionMakerRole?: string | null;
+      department?: string | null;
+      materialCategory?: string | null;
       materialInterest?: string | null;
+      polymer?: string | null;
       estimatedVolume?: string | null;
       materialGrade?: string | null;
+      packaging?: string | null;
+      tdsAvailable?: boolean | null;
+      photosAvailable?: boolean | null;
+      price?: string | null;
+      priceTerms?: string | null;
+      technicalSpecifications?: string | null;
+      supplyType?: string | null;
+      expectedAvailability?: string | null;
+      frequency?: string | null;
+      deliveryOrPickupLocation?: string | null;
+      commercialTimeline?: string | null;
       purchaseIntent?: string | null;
-      commercialRequirements?: string | null;
-      customerObjections?: string | null;
+      interestLevel?: string | null;
+      buyerSellerRole?: string | null;
+      commercialRequirements?: string | string[] | null;
+      customerObjections?: string | string[] | null;
+      rejectionReason?: string | null;
       nextSteps?: string | null;
+      followupRequired?: boolean;
       callbackRequested?: boolean;
       callbackTime?: string | null;
+      qualificationReason?: string | null;
+      confidence?: number | null;
+      recommendedPipelineStage?: string | null;
+      recommendedEmailAction?: string | null;
       disqualificationReasons?: string[];
       evidence?: string[];
       contactName?: string | null;
@@ -106,6 +154,9 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
   const [leadEmailJobs, setLeadEmailJobs] = useState<any[]>([]);
   const [leadCallbacks, setLeadCallbacks] = useState<any[]>([]);
   const [emailsLoaded, setEmailsLoaded] = useState(false);
+  const [timelineEvents, setTimelineEvents] = useState<any[]>([]);
+  const [timelineLoaded, setTimelineLoaded] = useState(false);
+  const [verifyingField, setVerifyingField] = useState<string | null>(null);
 
   useEffect(() => {
     if (!leadId) return;
@@ -121,6 +172,8 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
     setLeadEmails([]);
     setLeadEmailJobs([]);
     setLeadCallbacks([]);
+    setTimelineEvents([]);
+    setTimelineLoaded(false);
     setExpandedCallId(null);
     setShowTranscriptCallId(null);
 
@@ -183,6 +236,52 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
       })
       .catch(() => setEmailsLoaded(true));
   }, [leadId, drawerTab, emailsLoaded]);
+
+  useEffect(() => {
+    if (!leadId || drawerTab !== 'activity' || timelineLoaded) return;
+    authenticatedFetch(`/api/leads/${leadId}/timeline`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.data?.events)) {
+          setTimelineEvents(data.data.events);
+        }
+        setTimelineLoaded(true);
+      })
+      .catch(() => setTimelineLoaded(true));
+  }, [leadId, drawerTab, timelineLoaded]);
+
+  const handleVerifyExtractedContact = async (
+    payload: { name?: string | null; email?: string | null; phone?: string | null; company?: string | null; title?: string | null; callId?: string | null },
+    fieldKey: string
+  ) => {
+    if (!lead) return;
+    setVerifyingField(fieldKey);
+    try {
+      const res = await authenticatedFetch(`/api/leads/${lead.id}/verify-contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFeedback('Verified contact information updated as primary.');
+        // Reload lead details & timeline
+        const refreshed = await authenticatedFetch(`/api/leads/${lead.id}`).then((r) => r.json());
+        if (refreshed.success) {
+          setLead(refreshed.data);
+        }
+        setTimelineLoaded(false);
+        onLeadUpdated();
+      } else {
+        setFeedback(data.error || 'Failed to verify contact information');
+      }
+    } catch {
+      setFeedback('Failed to verify contact information');
+    } finally {
+      setVerifyingField(null);
+      setTimeout(() => setFeedback(null), 3500);
+    }
+  };
 
   if (!leadId) return null;
 
@@ -505,10 +604,10 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
               onChange={setDrawerTab}
               items={[
                 { id: 'overview', label: 'Overview' },
+                { id: 'intelligence', label: 'Lead Analysis' },
                 { id: 'calls', label: 'Call History' },
-                { id: 'intelligence', label: 'AI Analysis' },
                 { id: 'emails', label: 'Emails' },
-                { id: 'activity', label: 'Campaign Activity' },
+                { id: 'activity', label: 'Timeline' },
               ]}
             />
           </div>
@@ -920,6 +1019,66 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                     )}
                   </div>
 
+                  {/* Unified Chronological Lead Activity Timeline */}
+                  <div className="flex flex-col gap-3 p-4 rounded-xl border border-border bg-surface-elevated">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
+                        Unified Activity Timeline ({timelineEvents.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTimelineLoaded(false)}
+                        className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                      >
+                        <Icon name="refresh" size={13} />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+                    {!timelineLoaded ? (
+                      <div className="py-4 text-center text-xs text-on-surface-variant">
+                        Loading chronological timeline...
+                      </div>
+                    ) : timelineEvents.length === 0 ? (
+                      <div className="py-3 text-center text-xs text-on-surface-variant">
+                        No activity events recorded yet.
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2 max-h-80 overflow-y-auto pr-1">
+                        {timelineEvents.map((ev: any) => (
+                          <div
+                            key={ev.id}
+                            className="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant/15 text-xs flex flex-col gap-1"
+                          >
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-semibold text-on-surface">{ev.title}</span>
+                              <div className="flex items-center gap-1.5">
+                                <Badge
+                                  tone={
+                                    ev.tone === 'success'
+                                      ? 'success'
+                                      : ev.tone === 'error'
+                                        ? 'error'
+                                        : ev.tone === 'warning'
+                                          ? 'warning'
+                                          : ev.tone === 'info'
+                                            ? 'info'
+                                            : 'neutral'
+                                  }
+                                >
+                                  {ev.source}
+                                </Badge>
+                                <span className="font-mono text-[10px] text-on-surface-variant">
+                                  {ev.timestamp ? new Date(ev.timestamp).toLocaleString() : ''}
+                                </span>
+                              </div>
+                            </div>
+                            <p className="text-on-surface-variant leading-relaxed">{ev.description}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   {/* Notes & Tags Section inside Campaign Activity */}
                   <div className="flex flex-col gap-3 p-4 rounded-xl border border-border bg-surface-elevated">
                     <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
@@ -1012,22 +1171,34 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
               {drawerTab === 'intelligence' && (
                 <div className="flex flex-col gap-4">
                   <div className="flex flex-col gap-space-xs p-space-md rounded-xl border border-border bg-surface-elevated">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
-                        Claude CRM Intelligence &amp; Qualification
+                        Lead Analysis &amp; Claude Post-Call Intelligence
                       </span>
-                      <Badge tone={leadStatusTone(lead.status)}>{leadStatusLabel(lead.status)}</Badge>
+                      <div className="flex items-center gap-1.5">
+                        <Badge tone={leadStatusTone(lead.status)}>{leadStatusLabel(lead.status)}</Badge>
+                      </div>
                     </div>
                     {(() => {
-                      const latestAnalyzedCall = leadCalls.find((c) => c.analysis?.qualification);
-                      const q = latestAnalyzedCall?.analysis?.qualification as any;
-                      const summary = latestAnalyzedCall?.outcome_notes || latestAnalyzedCall?.analysis?.summary;
+                      const latestAnalyzedCall = leadCalls.find((c) => c.analysis?.qualification || c.analysis?.structured_commercial_facts);
+                      const q = (latestAnalyzedCall?.analysis?.qualification || {}) as any;
+                      const facts = (latestAnalyzedCall?.analysis?.structured_commercial_facts || {}) as any;
+                      const extracted = (latestAnalyzedCall?.analysis?.extracted_contact || {}) as any;
+                      const summary = latestAnalyzedCall?.outcome_notes || latestAnalyzedCall?.analysis?.summary || facts.summary;
 
-                      if (!latestAnalyzedCall || !q) {
+                      if (!latestAnalyzedCall) {
                         return (
                           <div className="pt-2 text-xs text-on-surface-variant">
                             <p>No structured post-call AI analysis recorded yet for this lead.</p>
                             <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                              <div>
+                                <span className="block text-xs text-on-surface-variant">Imported Contact</span>
+                                <span className="font-semibold text-on-surface">{lead.name}</span>
+                              </div>
+                              <div>
+                                <span className="block text-xs text-on-surface-variant">Imported Email</span>
+                                <span className="font-mono text-xs text-on-surface">{lead.email || '—'}</span>
+                              </div>
                               <div>
                                 <span className="block text-xs text-on-surface-variant">Current Status</span>
                                 <span className="font-semibold text-on-surface">{leadStatusLabel(lead.status)}</span>
@@ -1041,55 +1212,346 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                         );
                       }
 
+                      const aiName = extracted.contact_name || q.contactName || facts.contact_name || null;
+                      const aiEmail = extracted.extracted_email || q.emailAddress || facts.extracted_email || facts.email || null;
+                      const aiPhone = extracted.extracted_phone || q.directPhoneNumber || facts.extracted_phone || facts.phone || null;
+                      const aiCompany = extracted.company_name || q.companyName || facts.company_name || null;
+                      const aiTitle = extracted.job_title || q.jobTitle || facts.job_title || null;
+                      const aiDept = extracted.department || q.department || facts.department || null;
+
+                      const emailDiffers = Boolean(
+                        aiEmail && lead.email && aiEmail.trim().toLowerCase() !== lead.email.trim().toLowerCase()
+                      );
+                      const phoneDiffers = Boolean(
+                        aiPhone && lead.phone && aiPhone.replace(/\D/g, '') !== lead.phone.replace(/\D/g, '')
+                      );
+                      const confidenceVal =
+                        typeof q.confidence === 'number'
+                          ? q.confidence
+                          : typeof facts.qualification_confidence === 'number'
+                            ? facts.qualification_confidence
+                            : typeof extracted.confidence === 'number'
+                              ? extracted.confidence
+                              : null;
+
+                      const hasPromotableContact = Boolean(
+                        (aiName && aiName !== lead.name) ||
+                        (aiEmail && aiEmail.toLowerCase() !== (lead.email || '').toLowerCase()) ||
+                        (aiPhone && aiPhone.replace(/\D/g, '') !== (lead.phone || '').replace(/\D/g, '')) ||
+                        (aiCompany && aiCompany !== lead.company) ||
+                        (aiTitle && aiTitle !== lead.title)
+                      );
+
                       return (
-                        <div className="flex flex-col gap-3 pt-2 text-xs">
+                        <div className="flex flex-col gap-3.5 pt-2 text-xs">
+                          {/* 1. EXTRACTED CONTACT INFORMATION (Imported vs AI-Extracted vs Verified) */}
+                          <div className="p-3 rounded-lg bg-surface-container-lowest border border-outline-variant/20 flex flex-col gap-2.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                                  Contact Information · Imported vs AI-Extracted
+                                </span>
+                                {confidenceVal !== null && (
+                                  <Badge tone="info">
+                                    Confidence {Math.round(confidenceVal * 100)}%
+                                  </Badge>
+                                )}
+                              </div>
+                              {hasPromotableContact && (
+                                <button
+                                  type="button"
+                                  disabled={verifyingField !== null}
+                                  onClick={() =>
+                                    handleVerifyExtractedContact(
+                                      {
+                                        name: aiName || undefined,
+                                        email: aiEmail || undefined,
+                                        phone: aiPhone || undefined,
+                                        company: aiCompany || undefined,
+                                        title: aiTitle || undefined,
+                                        callId: latestAnalyzedCall.id,
+                                      },
+                                      'all'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded bg-primary text-on-primary text-[11px] font-semibold hover:brightness-110 transition-all"
+                                >
+                                  {verifyingField === 'all' ? 'Confirming...' : 'Confirm All as Primary'}
+                                </button>
+                              )}
+                            </div>
+
+                            {(emailDiffers || phoneDiffers) && (
+                              <div className="p-2 rounded-md bg-warning/10 border border-warning/30 text-warning text-[11px] flex items-center gap-2">
+                                <Icon name="warning" size={14} />
+                                <span>
+                                  Discrepancy detected: AI extracted a different{' '}
+                                  {[emailDiffers ? 'email address' : null, phoneDiffers ? 'phone number' : null]
+                                    .filter(Boolean)
+                                    .join(' and ')}{' '}
+                                  from the call. Original imported data was preserved until verified.
+                                </span>
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {/* Name */}
+                              <div className="p-2 rounded bg-surface-container-low border border-outline-variant/10">
+                                <span className="text-[10px] text-on-surface-variant block">Contact Person</span>
+                                <div className="text-on-surface font-semibold">{aiName || 'Not mentioned in call'}</div>
+                                <div className="text-[10px] text-on-surface-variant mt-0.5">
+                                  Imported: <span className="text-on-surface">{lead.name || '—'}</span>
+                                </div>
+                              </div>
+
+                              {/* Company */}
+                              <div className="p-2 rounded bg-surface-container-low border border-outline-variant/10">
+                                <span className="text-[10px] text-on-surface-variant block">Company Name</span>
+                                <div className="text-on-surface font-semibold">{aiCompany || 'Not mentioned in call'}</div>
+                                <div className="text-[10px] text-on-surface-variant mt-0.5">
+                                  Imported: <span className="text-on-surface">{lead.company || '—'}</span>
+                                </div>
+                              </div>
+
+                              {/* Extracted Email */}
+                              <div
+                                className={`p-2 rounded border ${
+                                  emailDiffers
+                                    ? 'bg-warning/5 border-warning/40'
+                                    : 'bg-surface-container-low border-outline-variant/10'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[10px] text-on-surface-variant">Extracted Email</span>
+                                  {aiEmail && emailDiffers && (
+                                    <button
+                                      type="button"
+                                      disabled={verifyingField !== null}
+                                      onClick={() =>
+                                        handleVerifyExtractedContact(
+                                          { email: aiEmail, callId: latestAnalyzedCall.id },
+                                          'email'
+                                        )
+                                      }
+                                      className="text-[10px] font-semibold text-primary hover:underline"
+                                    >
+                                      {verifyingField === 'email' ? 'Saving...' : 'Set Primary'}
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="font-mono text-on-surface font-semibold break-all">
+                                  {aiEmail || 'Not mentioned in call'}
+                                </div>
+                                <div className="text-[10px] text-on-surface-variant mt-0.5 break-all">
+                                  Imported: <span className="font-mono text-on-surface">{lead.email || '—'}</span>
+                                </div>
+                              </div>
+
+                              {/* Extracted Phone */}
+                              <div
+                                className={`p-2 rounded border ${
+                                  phoneDiffers
+                                    ? 'bg-warning/5 border-warning/40'
+                                    : 'bg-surface-container-low border-outline-variant/10'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[10px] text-on-surface-variant">Extracted Phone</span>
+                                  {aiPhone && phoneDiffers && (
+                                    <button
+                                      type="button"
+                                      disabled={verifyingField !== null}
+                                      onClick={() =>
+                                        handleVerifyExtractedContact(
+                                          { phone: aiPhone, callId: latestAnalyzedCall.id },
+                                          'phone'
+                                        )
+                                      }
+                                      className="text-[10px] font-semibold text-primary hover:underline"
+                                    >
+                                      {verifyingField === 'phone' ? 'Saving...' : 'Set Primary'}
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="font-mono text-on-surface font-semibold">
+                                  {aiPhone || 'Not mentioned in call'}
+                                </div>
+                                <div className="text-[10px] text-on-surface-variant mt-0.5">
+                                  Imported: <span className="font-mono text-on-surface">{lead.phone || '—'}</span>
+                                </div>
+                              </div>
+
+                              {/* Job Title */}
+                              <div className="p-2 rounded bg-surface-container-low border border-outline-variant/10">
+                                <span className="text-[10px] text-on-surface-variant block">Job Title</span>
+                                <div className="text-on-surface font-medium">{aiTitle || '—'}</div>
+                                <div className="text-[10px] text-on-surface-variant mt-0.5">
+                                  Imported: <span className="text-on-surface">{lead.title || '—'}</span>
+                                </div>
+                              </div>
+
+                              {/* Department / Responsible Contact */}
+                              <div className="p-2 rounded bg-surface-container-low border border-outline-variant/10">
+                                <span className="text-[10px] text-on-surface-variant block">
+                                  Department / Responsible Contact
+                                </span>
+                                <div className="text-on-surface font-medium">{aiDept || '—'}</div>
+                                <div className="text-[10px] text-on-surface-variant mt-0.5">
+                                  Source: <span className="text-on-surface">{extracted.source || 'Claude Call Analysis'}</span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 2. MATERIAL & COMMERCIAL INFORMATION */}
+                          <div className="p-3 rounded-lg bg-surface-container-lowest border border-outline-variant/20 flex flex-col gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                              Material &amp; Commercial Specifications
+                            </span>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Material Category</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.materialCategory || facts.material_category || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Material Type</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.materialInterest || facts.material_type || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Polymer / Resin</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.polymer || facts.polymer || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Grade &amp; Specification</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.materialGrade || facts.grade || q.technicalSpecifications || facts.technical_specifications || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Quantity / Tonnage</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.estimatedVolume || facts.quantity || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Packaging</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.packaging || facts.packaging || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">TDS Available</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.tdsAvailable === true || facts.tds_available === true
+                                    ? 'Yes'
+                                    : q.tdsAvailable === false || facts.tds_available === false
+                                      ? 'No'
+                                      : '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Warehouse / Photos Available</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.photosAvailable === true || facts.photos_available === true
+                                    ? 'Yes'
+                                    : q.photosAvailable === false || facts.photos_available === false
+                                      ? 'No'
+                                      : '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Price (EXW / FAS / FOB)</span>
+                                <span className="font-medium text-on-surface">
+                                  {[q.price || facts.price, q.priceTerms || facts.price_terms].filter(Boolean).join(' ') || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Warehouse / Location</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.deliveryOrPickupLocation || facts.location || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Regular Supply vs One-Off</span>
+                                <span className="font-medium text-on-surface capitalize">
+                                  {(q.supplyType || facts.supply_type || q.frequency || '—').replace(/_/g, ' ')}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Expected Availability</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.expectedAvailability || facts.expected_availability || q.commercialTimeline || '—'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 3. QUALIFICATION INFORMATION & SUMMARY */}
+                          <div className="p-3 rounded-lg bg-surface-container-lowest border border-outline-variant/20 flex flex-col gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                              Qualification Intelligence
+                            </span>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Call Outcome</span>
+                                <span className="font-semibold text-on-surface">
+                                  {q.outcome || facts.call_outcome || latestAnalyzedCall.outcome}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Decision Maker</span>
+                                <span className="font-semibold text-on-surface">
+                                  {q.decisionMakerInvolved ? 'Confirmed' : 'Not Confirmed'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Interest Level</span>
+                                <span className="font-medium text-on-surface capitalize">
+                                  {q.interestLevel || facts.interest_level || 'unknown'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Buyer / Seller Role</span>
+                                <span className="font-medium text-on-surface capitalize">
+                                  {(q.buyerSellerRole || facts.buyer_seller_role || '—').replace(/_/g, ' ')}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Callback Date / Time</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.callbackTime || facts.callback_datetime || (q.callbackRequested ? 'Requested' : '—')}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-on-surface-variant block">Automated Email Action</span>
+                                <span className="font-medium text-on-surface">
+                                  {q.recommendedEmailAction || facts.recommended_email_action || '—'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {(q.rejectionReason || facts.rejection_reason) && (
+                              <div className="p-2 rounded bg-error/5 border border-error/20 text-error">
+                                <span className="text-[10px] font-semibold uppercase block">Rejection / Incomplete Reason</span>
+                                <span>{q.rejectionReason || facts.rejection_reason}</span>
+                              </div>
+                            )}
+                          </div>
+
                           {summary && (
                             <div className="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant/10 text-on-surface leading-relaxed">
                               <span className="text-[10px] font-semibold uppercase tracking-wider text-primary block mb-1">
-                                Executive Call Summary
+                                AI-Generated Call Summary
                               </span>
                               {summary}
                             </div>
                           )}
-
-                          <div className="grid grid-cols-2 gap-2.5 bg-surface-container-lowest p-3 rounded-lg border border-outline-variant/15">
-                            <div>
-                              <span className="text-[10px] text-on-surface-variant block">Qualification Decision</span>
-                              <span className="font-semibold text-on-surface">{q.outcome || latestAnalyzedCall.outcome}</span>
-                            </div>
-                            <div>
-                              <span className="text-[10px] text-on-surface-variant block">Decision Maker</span>
-                              <span className="font-semibold text-on-surface">
-                                {q.decisionMakerInvolved ? 'Confirmed' : 'Not Confirmed'}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-[10px] text-on-surface-variant block">Material / Product</span>
-                              <span className="font-medium text-on-surface">{q.materialInterest || '—'}</span>
-                            </div>
-                            <div>
-                              <span className="text-[10px] text-on-surface-variant block">Estimated Volume</span>
-                              <span className="font-medium text-on-surface">{q.estimatedVolume || '—'}</span>
-                            </div>
-                            <div>
-                              <span className="text-[10px] text-on-surface-variant block">Material Grade</span>
-                              <span className="font-medium text-on-surface">{q.materialGrade || '—'}</span>
-                            </div>
-                            <div>
-                              <span className="text-[10px] text-on-surface-variant block">Frequency / Timeline</span>
-                              <span className="font-medium text-on-surface">
-                                {[q.frequency, q.commercialTimeline || q.purchaseIntent].filter(Boolean).join(' • ') || '—'}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-[10px] text-on-surface-variant block">Delivery / Pickup Location</span>
-                              <span className="font-medium text-on-surface">{q.deliveryOrPickupLocation || '—'}</span>
-                            </div>
-                            <div>
-                              <span className="text-[10px] text-on-surface-variant block">Confirmed Email</span>
-                              <span className="font-mono text-on-surface">{q.emailAddress || lead.email || '—'}</span>
-                            </div>
-                          </div>
 
                           {q.qualificationReason && (
                             <div className="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant/10">
@@ -1103,7 +1565,7 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                           {q.nextSteps && (
                             <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/20">
                               <span className="text-[10px] font-semibold uppercase tracking-wider text-primary block mb-0.5">
-                                Agreed Next Step
+                                Follow-Up / Agreed Next Step
                               </span>
                               <span className="font-medium text-on-surface">{q.nextSteps}</span>
                             </div>

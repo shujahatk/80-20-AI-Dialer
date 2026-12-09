@@ -734,11 +734,11 @@ export class CallsRepository {
       }
     }
 
-    // Batch query audit_logs for call_analyzed
+    // Batch query audit_logs for call_analyzed / call_analysis_ready
     const { data: auditLogs } = await this.supabase
       .from('audit_logs')
       .select('*')
-      .eq('action', 'call.call_analyzed')
+      .in('action', ['call.call_analyzed', 'call.call_analysis_ready'])
       .eq('entity', 'call_session')
       .in('entity_id', callIds)
       .order('created_at', { ascending: false });
@@ -806,7 +806,7 @@ export class CallsRepository {
       this.supabase
         .from('audit_logs')
         .select('*')
-        .eq('action', 'call.call_analyzed')
+        .in('action', ['call.call_analyzed', 'call.call_analysis_ready'])
         .eq('entity', 'call_session')
         .eq('entity_id', callSessionId)
         .order('created_at', { ascending: false })

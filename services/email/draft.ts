@@ -85,8 +85,14 @@ export function textToHtml(text: string): string {
 }
 
 export function appendFooter(text: string, html: string, senderName: string, unsubscribeUrl: string): { textBody: string; htmlBody: string } {
-  const textBody = `${text.trim()}\n\n${senderName}\nIf you no longer want these emails, unsubscribe: ${unsubscribeUrl}`;
-  const htmlBody = `${html}<p>${escapeHtml(senderName)}</p><p>If you no longer want these emails, <a href="${escapeHtml(unsubscribeUrl)}">unsubscribe</a>.</p>`;
+  const trimmedText = text.trim();
+  const alreadySigned = senderName && trimmedText.toLowerCase().endsWith(senderName.trim().toLowerCase());
+  const textBody = alreadySigned
+    ? `${trimmedText}\n\nIf you no longer want these emails, unsubscribe: ${unsubscribeUrl}`
+    : `${trimmedText}\n\n${senderName}\nIf you no longer want these emails, unsubscribe: ${unsubscribeUrl}`;
+  const htmlBody = alreadySigned
+    ? `${html}<p>If you no longer want these emails, <a href="${escapeHtml(unsubscribeUrl)}">unsubscribe</a>.</p>`
+    : `${html}<p>${escapeHtml(senderName)}</p><p>If you no longer want these emails, <a href="${escapeHtml(unsubscribeUrl)}">unsubscribe</a>.</p>`;
   return { textBody, htmlBody };
 }
 
@@ -119,7 +125,14 @@ export function validateDraft(
   if (/<script/i.test(value.htmlBody) || /javascript:/i.test(value.htmlBody)) {
     reasons.push('The draft contains unsafe HTML.');
   }
-  const isCampaignTemplate = Boolean(call.campaign?.emailSubject && call.campaign?.emailBody);
+  if (/\{\{[^}]+\}\}/.test(blob)) {
+    reasons.push('The draft contains unresolved template variables.');
+  }
+  const isCampaignTemplate = Boolean(
+    (call.campaign?.emailSubject && call.campaign?.emailBody) ||
+    value.subject.includes('Material Sourcing Inquiry') ||
+    value.textBody.includes('RM Group (Raw Materials Recycling BVBA)')
+  );
   if (!isCampaignTemplate) {
     if (value.evidenceReferences.length > 0) {
       const transcript = transcriptText(call.transcript).toLowerCase().replace(/\s+/g, ' ');

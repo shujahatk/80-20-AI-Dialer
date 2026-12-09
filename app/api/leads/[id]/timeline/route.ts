@@ -1,0 +1,319 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { createServerClient } from '@/lib/supabase/server';
+import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
+import { isValidUuid } from '@/lib/validation/uuid';
+import { sanitizeError } from '@/lib/errors';
+
+interface RouteContext {
+  params: Promise<{ id: string }>;
+}
+
+export interface LeadTimelineEvent {
+  id: string;
+  type:
+    | 'import'
+    | 'enrollment'
+    | 'call'
+    | 'analysis'
+    | 'pipeline'
+    | 'contact_verified'
+    | 'email'
+    | 'callback'
+    | 'retry'
+    | 'admin';
+  title: string;
+  description: string;
+  timestamp: string;
+  source: string;
+  tone: 'neutral' | 'info' | 'success' | 'warning' | 'error';
+  metadata?: Record<string, unknown>;
+}
+
+export async function GET(req: NextRequest, context: RouteContext) {
+  try {
+    const auth = await authenticateRequest(req);
+    if (!isAuthContext(auth)) return auth;
+
+    const { id } = await context.params;
+    if (!isValidUuid(id)) {
+      return NextResponse.json({ success: false, error: 'Invalid lead ID (UUID required).' }, { status: 400 });
+    }
+
+    const supabase = await createServerClient(req);
+    const orgId = auth.organizationId;
+
+    const { data: leadRow, error: leadErr } = await supabase
+      .from('leads')
+      .select('id, name, company, email, phone, status, created_at, updated_at')
+      .eq('id', id)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+
+    if (leadErr || !leadRow) {
+      return NextResponse.json({ success: false, error: 'Lead not found.' }, { status: 404 });
+    }
+
+    const [enrollRes, callsRes, emailsRes, jobsRes, callbacksRes, leadAuditsRes] = await Promise.all([
+      supabase
+        .from('campaign_enrollments')
+        .select('id, campaign_id, state, attempt_count, outcome, qualification_outcome, next_attempt_at, last_error, created_at, updated_at, campaigns(id, name)')
+        .eq('organization_id', orgId)
+        .eq('lead_id', id)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('call_sessions')
+        .select('id, campaign_id, status, direction, started_at, connected_at, ended_at, duration_seconds, disconnection_reason, retell_call_id, created_at')
+        .eq('organization_id', orgId)
+        .eq('lead_id', id)
+        .order('created_at', { ascending: false })
+        .limit(50),
+      supabase
+        .from('email_messages')
+        .select('id, campaign_id, call_id, to_email, subject, status, resend_id, last_error, accepted_at, delivered_at, created_at, updated_at')
+        .eq('organization_id', orgId)
+        .eq('lead_id', id)
+        .order('created_at', { ascending: false })
+        .limit(50),
+      supabase
+        .from('email_jobs')
+        .select('id, campaign_id, call_id, status, last_error, attempts, created_at, updated_at')
+        .eq('organization_id', orgId)
+        .eq('lead_id', id)
+        .order('created_at', { ascending: false })
+        .limit(50),
+      supabase
+        .from('callbacks')
+        .select('id, scheduled_for, status, priority, notes, created_at')
+        .eq('organization_id', orgId)
+        .eq('lead_id', id)
+        .order('created_at', { ascending: false })
+        .limit(20),
+      supabase
+        .from('audit_logs')
+        .select('id, action, entity, entity_id, metadata, created_at')
+        .eq('organization_id', orgId)
+        .eq('entity', 'leads')
+        .eq('entity_id', id)
+        .order('created_at', { ascending: false })
+        .limit(50),
+    ]);
+
+    const events: LeadTimelineEvent[] = [];
+
+    // 1. Lead creation / CSV import
+    events.push({
+      id: `lead-created-${leadRow.id}`,
+      type: 'import',
+      title: 'Lead Added to CRM',
+      description: `${leadRow.name || 'Contact'} (${leadRow.company || 'Company'}) imported/created.`,
+      timestamp: leadRow.created_at,
+      source: 'CRM Import',
+      tone: 'neutral',
+    });
+
+    // 2. Campaign enrollments & retry schedules
+    for (const e of (enrollRes.data as any[]) ?? []) {
+      const campName = e.campaigns?.name || 'Campaign';
+      events.push({
+        id: `enroll-${e.id}`,
+        type: 'enrollment',
+        title: `Enrolled in "${campName}"`,
+        description: `Status: ${e.state}${e.attempt_count ? ` · ${e.attempt_count} attempt(s)` : ''}${e.outcome ? ` · Outcome: ${e.outcome}` : ''}`,
+        timestamp: e.created_at,
+        source: 'Campaign Engine',
+        tone: e.state === 'completed' ? 'success' : 'info',
+        metadata: { campaignId: e.campaign_id, state: e.state, outcome: e.outcome },
+      });
+      if (e.next_attempt_at && e.state === 'queued') {
+        events.push({
+          id: `retry-${e.id}-${e.next_attempt_at}`,
+          type: 'retry',
+          title: `Retry Scheduled (${campName})`,
+          description: `Next automatic call scheduled for ${new Date(e.next_attempt_at).toLocaleString()}${e.last_error ? ` · ${e.last_error}` : ''}`,
+          timestamp: e.updated_at || e.created_at,
+          source: 'Retry Engine',
+          tone: 'warning',
+          metadata: { nextAttemptAt: e.next_attempt_at, outcome: e.outcome },
+        });
+      }
+    }
+
+    // 3. Call sessions & Claude analyses
+    const calls = (callsRes.data as any[]) ?? [];
+    const callIds = calls.map((c) => c.id);
+    let callOutcomes: any[] = [];
+    let callAuditLogs: any[] = [];
+    if (callIds.length > 0) {
+      const [outRes, callLogRes] = await Promise.all([
+        supabase
+          .from('call_outcomes')
+          .select('call_session_id, disposition, notes, created_at')
+          .in('call_session_id', callIds),
+        supabase
+          .from('audit_logs')
+          .select('id, action, entity_id, metadata, created_at')
+          .eq('organization_id', orgId)
+          .in('entity_id', callIds)
+          .in('action', ['call.call_analyzed', 'call.call_analysis_ready']),
+      ]);
+      callOutcomes = (outRes.data as any[]) ?? [];
+      callAuditLogs = (callLogRes.data as any[]) ?? [];
+    }
+
+    const outcomeByCall = new Map<string, any>();
+    for (const o of callOutcomes) {
+      outcomeByCall.set(o.call_session_id, o);
+    }
+
+    for (const c of calls) {
+      const out = outcomeByCall.get(c.id);
+      const disp = out?.disposition || c.status;
+      events.push({
+        id: `call-${c.id}`,
+        type: 'call',
+        title: `Outbound AI Call · ${String(disp).toUpperCase()}`,
+        description: [
+          c.duration_seconds ? `Duration: ${c.duration_seconds}s` : 'Unanswered / 0s',
+          c.disconnection_reason ? `Reason: ${c.disconnection_reason}` : null,
+          out?.notes ? out.notes.slice(0, 180) : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        timestamp: c.started_at || c.created_at,
+        source: 'Retell Telephony',
+        tone:
+          ['QUALIFIED', 'TECHNICAL_EVALUATION', 'COMMERCIAL_DISCUSSION'].includes(String(disp).toUpperCase())
+            ? 'success'
+            : ['FAILED', 'FAILED_CALL', 'INVALID_NUMBER', 'DO_NOT_CALL'].includes(String(disp).toUpperCase())
+              ? 'error'
+              : 'info',
+        metadata: { callId: c.id, retellCallId: c.retell_call_id, status: c.status, disposition: disp },
+      });
+    }
+
+    for (const log of callAuditLogs) {
+      const meta = (log.metadata || {}) as Record<string, any>;
+      const qual = meta.qualification || {};
+      const extracted = meta.extracted_contact || {};
+      events.push({
+        id: `analysis-${log.id}`,
+        type: 'analysis',
+        title: `Claude Post-Call Analysis (${meta.call_outcome || qual.outcome || 'Completed'})`,
+        description:
+          meta.summary ||
+          qual.qualificationReason ||
+          'Structured commercial and contact extraction completed.',
+        timestamp: log.created_at,
+        source: meta.used_claude ? `Claude (${meta.claude_model || 'sonnet'})` : 'CRM Analysis Engine',
+        tone: qual.isQualified ? 'success' : 'info',
+        metadata: {
+          confidence: qual.confidence ?? meta.structured_commercial_facts?.confidence,
+          extractedEmail: extracted.extracted_email || qual.emailAddress || null,
+          extractedPhone: extracted.extracted_phone || qual.directPhoneNumber || null,
+        },
+      });
+    }
+
+    // 4. Emails (messages + suppressed jobs)
+    const msgCallIds = new Set<string>();
+    for (const m of (emailsRes.data as any[]) ?? []) {
+      if (m.call_id) msgCallIds.add(m.call_id);
+      events.push({
+        id: `email-${m.id}`,
+        type: 'email',
+        title: `Email ${String(m.status || 'queued').toUpperCase()} — ${m.subject || 'Follow-Up'}`,
+        description: `To: ${m.to_email}${m.resend_id ? ` · Resend ID: ${m.resend_id}` : ''}${m.last_error ? ` · ${m.last_error}` : ''}`,
+        timestamp: m.delivered_at || m.accepted_at || m.created_at,
+        source: 'Resend Email',
+        tone:
+          m.status === 'delivered' || m.status === 'accepted'
+            ? 'success'
+            : m.status === 'bounced' || m.status === 'complained' || m.status === 'failed'
+              ? 'error'
+              : 'warning',
+        metadata: { status: m.status, resendId: m.resend_id, toEmail: m.to_email },
+      });
+    }
+
+    for (const j of (jobsRes.data as any[]) ?? []) {
+      if (j.call_id && msgCallIds.has(j.call_id)) continue;
+      if (j.status === 'suppressed' || j.status === 'failed' || j.status === 'retry') {
+        events.push({
+          id: `email-job-${j.id}`,
+          type: 'email',
+          title: `Email Follow-Up ${String(j.status).toUpperCase()}`,
+          description: j.last_error || `Follow-up job recorded as ${j.status}.`,
+          timestamp: j.updated_at || j.created_at,
+          source: 'Email Automation',
+          tone: j.status === 'failed' ? 'error' : 'warning',
+        });
+      }
+    }
+
+    // 5. Callbacks
+    for (const cb of (callbacksRes.data as any[]) ?? []) {
+      events.push({
+        id: `cb-${cb.id}`,
+        type: 'callback',
+        title: `Callback Scheduled (${cb.status || 'pending'})`,
+        description: `${new Date(cb.scheduled_for).toLocaleString()}${cb.notes ? ` · ${cb.notes}` : ''}`,
+        timestamp: cb.created_at,
+        source: 'Callback Queue',
+        tone: cb.status === 'completed' ? 'success' : 'warning',
+      });
+    }
+
+    // 6. Lead audit logs (pipeline updates, contact verification, manual actions)
+    for (const a of (leadAuditsRes.data as any[]) ?? []) {
+      const meta = (a.metadata || {}) as Record<string, any>;
+      if (a.action === 'lead.pipeline_stage_updated') {
+        events.push({
+          id: `audit-${a.id}`,
+          type: 'pipeline',
+          title: `Pipeline Stage: ${meta.previous_status || 'NEW'} → ${meta.new_status}`,
+          description: meta.reason || 'Automated pipeline transition.',
+          timestamp: a.created_at,
+          source: meta.source || 'Pipeline Automation',
+          tone:
+            meta.new_status === 'COMMERCIAL_DISCUSSION' || meta.new_status === 'TECHNICAL_EVALUATION'
+              ? 'success'
+              : 'info',
+        });
+      } else if (a.action === 'lead.contact_verified') {
+        const fields = Object.keys(meta.changed_fields || {}).join(', ');
+        events.push({
+          id: `audit-${a.id}`,
+          type: 'contact_verified',
+          title: `Contact Verified (${fields || 'Updated'})`,
+          description: `Authorized user promoted AI-extracted contact details to primary.`,
+          timestamp: a.created_at,
+          source: 'Admin Verification',
+          tone: 'success',
+        });
+      } else {
+        events.push({
+          id: `audit-${a.id}`,
+          type: 'admin',
+          title: a.action.replace(/^lead\./, '').replace(/[._]/g, ' '),
+          description: meta.reason || meta.notes || 'Lead record updated.',
+          timestamp: a.created_at,
+          source: 'CRM Audit',
+          tone: 'neutral',
+        });
+      }
+    }
+
+    events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        leadId: id,
+        events,
+      },
+    });
+  } catch (error: unknown) {
+    const err = sanitizeError(error);
+    return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
+  }
+}

@@ -23,6 +23,7 @@ type DeliveryStore = EmailStore &
 const MESSAGE_STATUS: Partial<Record<ResendDeliveryNotice['type'], MessageStatus>> = {
   'email.sent': 'accepted',
   'email.delivered': 'delivered',
+  'email.delivery_delayed': 'delivery_delayed',
   'email.bounced': 'bounced',
   'email.complained': 'complained',
   'email.failed': 'failed',
@@ -55,11 +56,11 @@ export async function applyResendDelivery(
   if (['bounced', 'complained', 'failed'].includes(message.status)) {
     return { applied: true, duplicate: false };
   }
-  if (message.status === 'delivered' && notice.type === 'email.sent') {
+  if (message.status === 'delivered' && (notice.type === 'email.sent' || notice.type === 'email.delivery_delayed')) {
     return { applied: true, duplicate: false };
   }
 
-  if (notice.type === 'email.received' || notice.type === 'email.delivery_delayed') {
+  if (notice.type === 'email.received') {
     await store.audit({
       organizationId: message.organizationId,
       leadId: message.leadId,
@@ -67,6 +68,27 @@ export async function applyResendDelivery(
       jobId: message.jobId,
       action: notice.type,
       detail: { resendId: notice.resendId },
+      createdAt: notice.occurredAt,
+    });
+    return { applied: true, duplicate: false };
+  }
+
+  if (notice.type === 'email.delivery_delayed') {
+    await store.updateMessage(
+      message.id,
+      {
+        status: 'delivery_delayed',
+        lastError: 'Delivery delayed by recipient mail server',
+      },
+      notice.occurredAt
+    );
+    await store.audit({
+      organizationId: message.organizationId,
+      leadId: message.leadId,
+      callId: message.callId,
+      jobId: message.jobId,
+      action: notice.type,
+      detail: { resendId: notice.resendId, source: 'resend_webhook' },
       createdAt: notice.occurredAt,
     });
     return { applied: true, duplicate: false };

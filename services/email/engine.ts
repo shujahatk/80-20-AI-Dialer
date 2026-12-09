@@ -1,7 +1,13 @@
 import { appendFooter, expectedCategory, isDraftInvalid, textToHtml, validateDraft } from './draft';
 import { evaluateEmailEligibility, isValidEmail, normalizeEmail } from './eligibility';
 import { DuplicateSendError, type MemoryEmailStore } from './memory-store';
-import { mergeOutcomeTemplates, renderOutcomeEmailTemplate, resolveOutcomeTemplateKey } from './outcome-templates';
+import {
+  mergeOutcomeTemplates,
+  renderOutcomeEmailTemplate,
+  resolveOutcomeTemplateKey,
+  shouldTriggerRmGroupFollowUp,
+  RM_GROUP_FOLLOWUP_TEMPLATE_VERSION,
+} from './outcome-templates';
 import { type ClaudeJsonClient } from './qualification';
 import { createUnsubscribeToken } from './unsubscribe-token';
 import type { EligibilityReason, EmailDraft, FollowUpCall, QualificationResult } from './types';
@@ -174,8 +180,10 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
 
   const disposition = (call.outcome?.disposition || '').trim().toUpperCase();
   const outcomeKey = resolveOutcomeTemplateKey(disposition);
+  const triggerDecision = shouldTriggerRmGroupFollowUp(disposition);
   let qualification: QualificationResult;
-  if (disposition === 'DO_NOT_CALL') {
+
+  if (disposition === 'DO_NOT_CALL' || disposition === 'DO_NOT_CONTACT') {
     qualification = {
       status: 'DO_NOT_CONTACT',
       interestLevel: 'none',
@@ -187,9 +195,43 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
       evidence: [],
       insufficientEvidence: true,
     };
-  } else if (outcomeKey === 'qualified') {
+  } else if (triggerDecision.allowed) {
+    const mappedStatus =
+      disposition === 'ANSWERED_INCOMPLETE'
+        ? 'ANSWERED_INCOMPLETE'
+        : disposition === 'HUNG_UP_EARLY'
+          ? 'HUNG_UP_EARLY'
+          : disposition === 'VOICEMAIL'
+            ? 'VOICEMAIL'
+            : disposition === 'INVALID_NUMBER'
+              ? 'INVALID_NUMBER'
+              : 'NO_ANSWER';
     qualification = {
-      status: 'QUALIFIED',
+      status: mappedStatus,
+      interestLevel: 'unknown',
+      customerRequirements: [],
+      mainObjections: [],
+      requestedInformation: [],
+      nextRecommendedAction: `Automated RM Group sourcing inquiry follow-up (${mappedStatus})`,
+      emailFollowUpEligible: true,
+      evidence: [{ quote: call.outcome?.notes || `Call ended with outcome ${mappedStatus}`, speaker: 'system' }],
+      insufficientEvidence: false,
+    };
+  } else if (
+    disposition === 'QUALIFIED' ||
+    disposition === 'TECHNICAL_EVALUATION' ||
+    disposition === 'COMMERCIAL_DISCUSSION'
+  ) {
+    // CRITICAL RM GROUP RULE: NEVER send the generic RM Group sourcing intro email automatically
+    // for QUALIFIED, TECHNICAL_EVALUATION, or COMMERCIAL_DISCUSSION calls.
+    // Only allow if the campaign explicitly configured a bespoke custom qualified template (emailSubject + emailBody).
+    const hasCustomQualifiedTemplate = Boolean(
+      disposition === 'QUALIFIED' &&
+      ((call.campaign?.emailSubject && call.campaign?.emailBody) ||
+        (call.campaign?.outcomeTemplates as any)?.qualified?.enabled === true)
+    );
+    qualification = {
+      status: disposition === 'TECHNICAL_EVALUATION' || disposition === 'COMMERCIAL_DISCUSSION' ? disposition : 'QUALIFIED',
       interestLevel: 'high',
       customerRequirements:
         call.campaign?.requiredCommercialInfo && call.campaign.requiredCommercialInfo.length > 0
@@ -197,33 +239,35 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
           : ['commercial interest confirmed'],
       mainObjections: [],
       requestedInformation: [],
-      nextRecommendedAction: 'Commercial follow-up with quotation and technical catalog',
-      emailFollowUpEligible: true,
-      evidence: [{ quote: call.outcome?.notes || 'Prospect met qualification criteria during commercial call', speaker: 'ai' }],
+      nextRecommendedAction: hasCustomQualifiedTemplate
+        ? 'Custom campaign commercial follow-up'
+        : 'Handle via dedicated commercial follow-up (generic RM intro email suppressed)',
+      emailFollowUpEligible: hasCustomQualifiedTemplate,
+      evidence: [{ quote: call.outcome?.notes || `Call reached ${disposition}`, speaker: 'ai' }],
       insufficientEvidence: false,
     };
-  } else if (outcomeKey === 'no_answer') {
-    qualification = {
-      status: 'NO_ANSWER',
-      interestLevel: 'unknown',
-      customerRequirements: [],
-      mainObjections: [],
-      requestedInformation: [],
-      nextRecommendedAction: 'Automated missed-call follow-up email',
-      emailFollowUpEligible: true,
-      evidence: [{ quote: call.outcome?.notes || 'Call ended with no answer', speaker: 'system' }],
-      insufficientEvidence: false,
-    };
-  } else if (outcomeKey === 'rejected') {
+  } else if (disposition === 'REJECTED' || disposition === 'NOT_INTERESTED' || disposition === 'NOT_QUALIFIED') {
     qualification = {
       status: 'NOT_INTERESTED',
       interestLevel: 'none',
       customerRequirements: [],
       mainObjections: [],
       requestedInformation: [],
-      nextRecommendedAction: 'Automated polite closing follow-up email',
-      emailFollowUpEligible: true,
-      evidence: [{ quote: call.outcome?.notes || 'Prospect declined offer during call', speaker: 'lead' }],
+      nextRecommendedAction: 'No automated follow-up email (prospect rejected / not interested)',
+      emailFollowUpEligible: false,
+      evidence: [],
+      insufficientEvidence: false,
+    };
+  } else if (disposition === 'CALLBACK_REQUESTED' || disposition === 'BUSY') {
+    qualification = {
+      status: disposition === 'CALLBACK_REQUESTED' ? 'CALLBACK_REQUESTED' : 'BUSY',
+      interestLevel: 'unknown',
+      customerRequirements: [],
+      mainObjections: [],
+      requestedInformation: [],
+      nextRecommendedAction: 'Follow up via scheduled callback / phone retry (no generic intro email)',
+      emailFollowUpEligible: false,
+      evidence: [],
       insufficientEvidence: false,
     };
   } else {
@@ -233,7 +277,7 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
       customerRequirements: [],
       mainObjections: [],
       requestedInformation: [],
-      nextRecommendedAction: 'No automated email authorized without terminal outcome',
+      nextRecommendedAction: triggerDecision.reason,
       emailFollowUpEligible: false,
       evidence: [],
       insufficientEvidence: true,
@@ -390,8 +434,8 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
     deps.unsubscribeSecret,
     nowDate.getTime()
   )}`;
-  const signature = call.campaign?.companySignature || fresh.senderName;
-  const rendered = appendFooter(validated.draft.textBody, textToHtml(validated.draft.textBody), signature, unsubscribeUrl);
+  const signature = activeTemplate.signature || (templateKey === 'no_answer' ? 'RM Group' : (call.campaign?.companySignature || fresh.senderName));
+  const rendered = appendFooter(validated.draft.textBody, renderedTemplate.htmlBody || textToHtml(validated.draft.textBody), signature, unsubscribeUrl);
   let message;
   try {
     message = await store.insertQueuedMessage(
@@ -504,7 +548,14 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
     callId: call.callId,
     jobId: job.id,
     action: 'email_accepted',
-    detail: { resendId: sendResult.id, note: 'Provider acceptance is not delivery.' },
+    detail: {
+      resendId: sendResult.id,
+      triggeringCallId: call.callId,
+      triggeringOutcome: disposition,
+      templateVersion: renderedTemplate.templateVersion || RM_GROUP_FOLLOWUP_TEMPLATE_VERSION,
+      idempotencyKey: job.idempotencyKey,
+      note: 'Provider acceptance is not delivery.',
+    },
     createdAt: now,
   });
   return { jobId: job.id, status: 'accepted', sent: true, duplicate: false, reasons: [] };

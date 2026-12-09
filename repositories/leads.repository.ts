@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, LeadStatusDb, LeadPriorityDb } from '@/lib/supabase/types';
 import { toDomainLeadStatus, toDbLeadStatuses, toDbLeadStatus } from '@/lib/lead-status';
 import { AppError } from '@/lib/errors';
+import { isValidUuid, isSafeUuidQueryValue, isSyntheticManualId } from '@/lib/validation/uuid';
 
 export type LeadRow = Database['public']['Tables']['leads']['Row'];
 export type LeadInsert = Database['public']['Tables']['leads']['Insert'];
@@ -71,7 +72,7 @@ export function sanitizeRemoteLeadPayload(input: Record<string, any>, isUpdate: 
   const status = input.status !== undefined || !isUpdate ? toDbLeadStatus(input.status) : undefined;
 
   const clean: Record<string, any> = {};
-  if (input.id) clean.id = input.id;
+  if (input.id && !isSyntheticManualId(input.id)) clean.id = input.id;
   if (input.organization_id) clean.organization_id = input.organization_id;
   if ((!isUpdate || hasNameInput) && computedName !== undefined) clean.name = computedName;
   if (input.first_name !== undefined) clean.first_name = String(input.first_name || '').trim() || null;
@@ -79,7 +80,7 @@ export function sanitizeRemoteLeadPayload(input: Record<string, any>, isUpdate: 
   if (company !== undefined) clean.company = company;
   if (title !== undefined) clean.title = title;
   if (phone) clean.phone = phone;
-  if (input.email !== undefined) clean.email = input.email ? String(input.email).toLowerCase().trim() : null;
+  if (input.email !== undefined) clean.email = input.email ? String(input.email).toLowerCase().trim() : '';
   if (input.website !== undefined) clean.website = input.website ? String(input.website).trim() : null;
   if (input.city !== undefined) clean.city = input.city;
   if (input.state !== undefined || input.region !== undefined) {
@@ -119,6 +120,7 @@ export class LeadsRepository {
 
     return {
       ...row,
+      raw_db_status: row.status,
       status: domainStatus,
       first_name: firstName,
       last_name: lastName,
@@ -168,6 +170,9 @@ export class LeadsRepository {
           query = query.not('id', 'in', `(${enrolledIds.join(',')})`);
         }
       } else {
+        if (!isSafeUuidQueryValue(options.campaignId, this.supabase)) {
+          return { query, emptyShortcut: true };
+        }
         const { data: enrolled } = await this.supabase
           .from('campaign_enrollments')
           .select('lead_id')
@@ -303,6 +308,9 @@ export class LeadsRepository {
   }
 
   async getById(id: string, orgId?: string): Promise<LeadRow | null> {
+    if (!isSafeUuidQueryValue(id, this.supabase)) {
+      return null;
+    }
     let query = this.supabase.from('leads').select('*').eq('id', id);
     if (orgId) {
       query = query.eq('organization_id', orgId);
@@ -655,7 +663,54 @@ export class LeadsRepository {
       .from('leads')
       .insert(payloads as any)
       .select();
-    if (error) throw error;
-    return ((data as any[]) ?? []).map((r) => this.enrichLeadRow(r));
+
+    if (!error) {
+      return ((data as any[]) ?? []).map((r) => this.enrichLeadRow(r));
+    }
+
+    // Resilient 23505 recovery: concurrent imports or partial unique collisions on (organization_id, lower(email))
+    // should never crash the entire batch — insert valid non-conflicting rows and recover existing rows.
+    const errCode = (error as any)?.code;
+    const isUniqueCollision =
+      errCode === '23505' ||
+      String(error.message || '').toLowerCase().includes('duplicate key') ||
+      String(error.message || '').toLowerCase().includes('unique constraint');
+
+    if (!isUniqueCollision) {
+      throw error;
+    }
+
+    const saved: LeadRow[] = [];
+    for (const payload of payloads) {
+      const { data: singleData, error: singleErr } = await this.supabase
+        .from('leads')
+        .insert(payload as any)
+        .select()
+        .maybeSingle();
+
+      if (!singleErr && singleData) {
+        saved.push(this.enrichLeadRow(singleData));
+        continue;
+      }
+
+      const singleCode = (singleErr as any)?.code;
+      const singleUnique =
+        singleCode === '23505' ||
+        String(singleErr?.message || '').toLowerCase().includes('duplicate key');
+
+      if (singleUnique && payload.organization_id && payload.email) {
+        const { data: existingRow } = await this.supabase
+          .from('leads')
+          .select('*')
+          .eq('organization_id', payload.organization_id)
+          .ilike('email', String(payload.email).trim().toLowerCase())
+          .is('deleted_at', null)
+          .maybeSingle();
+        if (existingRow) {
+          saved.push(this.enrichLeadRow(existingRow));
+        }
+      }
+    }
+    return saved;
   }
 }

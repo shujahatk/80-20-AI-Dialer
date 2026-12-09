@@ -20,6 +20,7 @@ import {
 } from '@/services/telephony/call-events';
 import { normalizePhone } from '@/lib/telephony/phone';
 import { getClientEnv, getServerEnv, getCanaryAllowlist } from '@/lib/env';
+import { isSafeUuidQueryValue, isSyntheticManualId } from '@/lib/validation/uuid';
 import type { CallState, TwilioStatusCallbackPayload, TwilioRecordingCallbackPayload } from '@/services/telephony/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json, CallStatusDb } from '@/lib/supabase/types';
@@ -42,15 +43,25 @@ export class CallsService {
   }
 
   /**
-   * Asserts lead callability with final runtime DNC and active call guard
+   * Asserts lead callability with final runtime DNC and active call guard.
+   * Strictly validates UUID before querying PostgreSQL UUID columns so synthetic
+   * `manual_*` workstation IDs never cause PostgreSQL 22P02 UUID syntax errors.
    */
   async assertLeadCallable(leadId: string, organizationId: string, phoneNumber?: string | null) {
-    let lead = await this.leadsRepo.getById(leadId, organizationId);
+    let lead = isSafeUuidQueryValue(leadId, this.supabase)
+      ? await this.leadsRepo.getById(leadId, organizationId)
+      : null;
 
-    // Support ad-hoc manual dial numbers by creating or resolving a CRM lead
-    if (!lead && (leadId.startsWith('manual_') || /^\+?[0-9]{7,15}$/.test(leadId))) {
-      const dialNumber = leadId.replace('manual_', '');
-      const phoneNorm = normalizePhone(dialNumber, 'US');
+    // Support ad-hoc manual dial numbers by resolving or creating a real DB-UUID CRM lead
+    if (!lead && (isSyntheticManualId(leadId) || /^\+?[0-9]{7,15}$/.test(leadId) || Boolean(phoneNumber))) {
+      const strippedManual = isSyntheticManualId(leadId) ? leadId.replace(/^manual_/i, '') : leadId;
+      // Prefer the explicit phoneNumber parameter; never mistake a 13-digit Unix ms timestamp from `manual_${Date.now()}` for a phone number.
+      const isTimestampSuffix = /^\d{13}$/.test(strippedManual);
+      const candidateDialNumber =
+        (phoneNumber && phoneNumber.trim()) ||
+        (!isTimestampSuffix && /^\+?[0-9\s\-().]{7,20}$/.test(strippedManual) ? strippedManual : '');
+
+      const phoneNorm = normalizePhone(candidateDialNumber, 'US');
       if (phoneNorm.isValid && phoneNorm.e164) {
         const existing = await this.leadsRepo.findDuplicates([phoneNorm.e164], [], organizationId);
         if (existing.length > 0) {
@@ -59,7 +70,9 @@ export class CallsService {
           lead = await this.leadsRepo.create({
             organization_id: organizationId,
             name: `Direct Dial (${phoneNorm.e164})`,
+            company: 'Manual Call',
             phone: phoneNorm.e164,
+            email: '',
             source: 'manual_dial',
             status: 'NEW',
           } as any);
@@ -68,7 +81,11 @@ export class CallsService {
     }
 
     if (!lead) {
-      throw new Error(`Lead with ID '${leadId}' does not exist.`);
+      throw new Error(
+        isSyntheticManualId(leadId)
+          ? `Direct dial requires a valid callable phone number (received invalid manual dial reference).`
+          : `Lead with ID '${leadId}' does not exist.`
+      );
     }
 
     if (lead.organization_id !== organizationId) {
@@ -128,6 +145,10 @@ export class CallsService {
     phoneNumber?: string | null;
   }) {
     const orgId = params.organizationId ?? this.defaultOrgId;
+
+    if (params.campaignId && !isSafeUuidQueryValue(params.campaignId, this.supabase)) {
+      throw new Error(`Invalid campaignId '${params.campaignId}': expected a valid database UUID.`);
+    }
 
     // Operator Authorization:
     // For campaign calls, authorization is derived from the campaign launcher.

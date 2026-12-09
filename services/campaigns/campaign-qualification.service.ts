@@ -2,19 +2,26 @@ import type { LeadStatusDb } from '@/lib/supabase/types';
 
 export type CanonicalQualificationOutcome =
   | 'QUALIFIED'
+  | 'TECHNICAL_EVALUATION'
+  | 'COMMERCIAL_DISCUSSION'
   | 'NOT_QUALIFIED'
   | 'NEEDS_REVIEW'
   | 'FOLLOW_UP_REQUIRED'
   | 'CALLBACK_REQUESTED'
+  | 'ANSWERED_INCOMPLETE'
+  | 'HUNG_UP_EARLY'
   | 'INTERESTED'
   | 'NOT_INTERESTED'
   | 'NO_ANSWER'
   | 'BUSY'
   | 'VOICEMAIL'
+  | 'INVALID_NUMBER'
+  | 'FAILED_CALL'
   | 'FAILED'
   | 'COMPLETED'
   | 'DO_NOT_CALL'
-  | 'REJECTED'; // backward compatibility
+  | 'REJECTED'
+  | 'UNKNOWN';
 
 export interface CampaignQualificationEvaluation {
   outcome: CanonicalQualificationOutcome;
@@ -270,12 +277,43 @@ export function evaluateCampaignPostCallQualification(
     return buildResult('NO_ANSWER', false, 'Call was not answered.', 'CONTACTED', 'contacted');
   }
 
+  // 4b. INVALID NUMBER
+  const isInvalidNumber =
+    disconn.includes('invalid_number') ||
+    disconn.includes('dial_invalid') ||
+    disconn.includes('unallocated') ||
+    disconn.includes('invalid_destination') ||
+    analysis.callOutcome === 'INVALID_NUMBER';
+
+  if (isInvalidNumber) {
+    evidence.push(`Invalid or unreachable destination number (${analysis.disconnectionReason || 'invalid_number'}).`);
+    disqualificationReasons.push('invalid_number');
+    return buildResult('INVALID_NUMBER', false, 'Destination phone number is invalid or unreachable.', 'CONTACTED', 'unqualified');
+  }
+
+  // 4c. HUNG UP EARLY
+  const isHungUpEarly = analysis.callOutcome === 'HUNG_UP_EARLY';
+  if (isHungUpEarly) {
+    evidence.push('Prospect disconnected early before commercial discovery completed.');
+    disqualificationReasons.push('hung_up_early');
+    return buildResult('HUNG_UP_EARLY', false, 'Prospect hung up early before qualification completed.', 'CONTACTED', 'contacted');
+  }
+
+  // 4d. ANSWERED INCOMPLETE
+  const isAnsweredIncomplete = analysis.callOutcome === 'ANSWERED_INCOMPLETE';
+  if (isAnsweredIncomplete) {
+    evidence.push('Call was answered but commercial qualification remained incomplete.');
+    commercialRequirements.push('Follow-up required to collect material stocklist and contact details.');
+    return buildResult('ANSWERED_INCOMPLETE', false, 'Call answered but incomplete commercial discussion.', 'ENGAGED', 'needs-review');
+  }
+
   // 5. FAILED
   const isFailed =
     disconn.includes('failed') ||
     disconn.includes('dial_failed') ||
     disconn.includes('error') ||
-    analysis.callOutcome === 'FAILED';
+    analysis.callOutcome === 'FAILED' ||
+    analysis.callOutcome === 'FAILED_CALL';
 
   if (isFailed) {
     evidence.push(`Call failed: ${analysis.disconnectionReason || 'Dial error'}`);

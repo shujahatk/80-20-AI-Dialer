@@ -137,6 +137,26 @@ export function EmailAutomationPanel() {
             <Count label="Suppressed" value={data.counts.suppressed} />
           </div>
 
+          <div className="rounded-lg border border-border bg-surface-elevated p-3.5 text-[12px] flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="text-[13px] font-semibold text-foreground">RM Group Follow-Up Trigger Policy</h3>
+              <span className="font-mono text-[11px] text-primary">Template: rm-group-sourcing-v1</span>
+            </div>
+            <p className="text-muted-foreground leading-relaxed">
+              Subject: <strong className="text-foreground">Material Sourcing Inquiry — RM Group</strong>
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2 pt-1">
+              <div className="rounded border border-border/70 bg-background/60 p-2.5">
+                <div className="font-semibold text-primary mb-1">Automatic Trigger Outcomes</div>
+                <div className="text-muted-foreground">NO_ANSWER · ANSWERED_INCOMPLETE · HUNG_UP_EARLY</div>
+              </div>
+              <div className="rounded border border-border/70 bg-background/60 p-2.5">
+                <div className="font-semibold text-error mb-1">Excluded Outcomes (Never Auto-Sent)</div>
+                <div className="text-muted-foreground">QUALIFIED · TECHNICAL_EVALUATION · COMMERCIAL_DISCUSSION · REJECTED · CALLBACK_REQUESTED · BUSY · DNC</div>
+              </div>
+            </div>
+          </div>
+
           <form
             className="grid gap-3 rounded-lg border border-border p-3"
             onSubmit={(event) => {

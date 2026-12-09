@@ -601,14 +601,23 @@ await itAsync('Scenario 16 & 17: Webhook call_ended and call_analyzed flow persi
   assert.ok(outcomePostAnalysis);
   assert.strictEqual(outcomePostAnalysis.disposition, 'QUALIFIED');
 
-  // Lead updated in CRM
+  // Lead updated in CRM (non-overwrite invariant preserves imported name/title/company while filling missing email)
   const lead = mockDb.tables.leads.find((l) => l.id === leadId);
   assert.strictEqual(lead.status, 'TECHNICAL_EVALUATION');
-  assert.strictEqual(lead.name, 'Mark Davis');
-  assert.strictEqual(lead.title, 'Plant Manager');
-  assert.strictEqual(lead.company, 'Davis Plastics');
+  assert.strictEqual(lead.name, 'Initial Prospect');
+  assert.strictEqual(lead.title, 'General Manager');
+  assert.strictEqual(lead.company, 'Alpha Mfg');
   assert.strictEqual(lead.email, 'mark@davisplastics.com');
   assert.ok(lead.notes.includes('[Call QUALIFIED]'));
+
+  // Extracted contact details stored in audit_logs for user verification without silent overwrite
+  const analysisAudit = mockDb.tables.audit_logs.find(
+    (a) => a.entity_id === rmCallId && (a.action === 'call.call_analyzed' || a.action === 'call.call_analysis_ready')
+  );
+  assert.ok(analysisAudit?.metadata?.extracted_contact);
+  assert.strictEqual(analysisAudit.metadata.extracted_contact.contact_name, 'Mark Davis');
+  assert.strictEqual(analysisAudit.metadata.extracted_contact.job_title, 'Plant Manager');
+  assert.strictEqual(analysisAudit.metadata.extracted_contact.company_name, 'Davis Plastics');
 });
 
 await itAsync('Scenario 18: Out-of-order webhook delivery (call_analyzed arrives before call_ended) preserves analysis', async () => {

@@ -16,6 +16,7 @@ import {
   leadCreateSchema,
   leadUpdateSchema,
   leadBulkActionSchema,
+  isSafeUuidQueryValue,
   type LeadCreateInput,
   type LeadUpdateInput,
   type LeadBulkActionInput,
@@ -1118,6 +1119,12 @@ export class LeadsService {
     // 1. Pre-validate target campaign if specified
     let targetCampaign: any = null;
     if (targetCampaignId) {
+      if (!this.isMockDevMode && !isSafeUuidQueryValue(targetCampaignId, this.supabase)) {
+        throw new AppError(
+          `Invalid target campaign identifier "${targetCampaignId}": expected a valid database UUID.`,
+          400
+        );
+      }
       targetCampaign = await this.campaignsRepo.getById(targetCampaignId, orgId);
       if (!targetCampaign) {
         throw new Error(`Target campaign "${targetCampaignId}" not found or organization access denied.`);
@@ -1666,6 +1673,12 @@ export class LeadsService {
     }
 
     // 2. Validate target campaign
+    if (!this.isMockDevMode && !isSafeUuidQueryValue(targetCampaignId, this.supabase)) {
+      throw new AppError(
+        `Invalid target campaign identifier "${targetCampaignId}": expected a valid database UUID.`,
+        400
+      );
+    }
     const targetCampaign = await this.campaignsRepo.getById(targetCampaignId, orgId);
     if (!targetCampaign) {
       throw new Error(`Target campaign "${targetCampaignId}" not found or organization access denied.`);

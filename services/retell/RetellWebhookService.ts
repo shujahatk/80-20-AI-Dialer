@@ -343,7 +343,10 @@ export class RetellWebhookService {
                 let nonConnectedOutcome: string | null = null;
                 let nonConnectedNotes = '';
 
-                if (reason.includes('no_answer') || reason.includes('dial_no_answer')) {
+                if (reason.includes('invalid_number') || reason.includes('dial_invalid') || reason.includes('unallocated')) {
+                  nonConnectedOutcome = 'INVALID_NUMBER';
+                  nonConnectedNotes = 'Destination phone number is invalid or unreachable.';
+                } else if (reason.includes('no_answer') || reason.includes('dial_no_answer')) {
                   nonConnectedOutcome = 'NO_ANSWER';
                   nonConnectedNotes = 'Prospect did not answer the phone.';
                 } else if (reason.includes('busy') || reason.includes('dial_busy')) {
@@ -369,22 +372,37 @@ export class RetellWebhookService {
             }
 
             // Sync campaign lead progress if part of an outbound campaign
+            // IMPORTANT: For connected calls without call_analysis yet, do NOT prematurely finalize
+            // the lead/enrollment — keep analysis pending for call_analyzed so Claude runs on full transcript.
             const effectiveCampaignIdForEnded = metadata.campaignId || rmCall?.campaign_id || null;
             const effectiveLeadIdForEnded = metadata.leadId || rmCall?.lead_id || null;
             if ((metadata.campaignLeadId || effectiveLeadIdForEnded) && effectiveCampaignIdForEnded && !call.call_analysis) {
               const reason = (call.disconnection_reason || '').toLowerCase();
+              const isInvalidNumber = reason.includes('invalid_number') || reason.includes('dial_invalid') || reason.includes('unallocated');
               const isNoAnswer = reason.includes('no_answer');
               const isBusy = reason.includes('busy');
+              const isFailed = reason.includes('dial_failed') || reason.includes('failed') || terminalStatus === 'failed';
+              const isVoicemail = reason.includes('voicemail') || reason.includes('machine');
 
-              if (isNoAnswer || isBusy) {
-                const retryOutcome = isBusy ? 'busy' : 'no_answer';
+              if (isInvalidNumber) {
+                await this.campaignsRepo.completeLeadByContext({
+                  campaignId: effectiveCampaignIdForEnded,
+                  leadId: effectiveLeadIdForEnded,
+                  campaignLeadId: metadata.campaignLeadId,
+                  callId,
+                  outcome: 'invalid_number',
+                  qualificationOutcome: 'INVALID_NUMBER',
+                });
+              } else if (isNoAnswer || isBusy || isFailed) {
+                const retryOutcome = isBusy ? 'busy' : isFailed ? 'failed' : 'no_answer';
+                const qualOutcome = isBusy ? 'BUSY' : isFailed ? 'FAILED_CALL' : 'NO_ANSWER';
                 await this.campaignsRepo.recordAttemptAndScheduleRetry({
                   campaignId: effectiveCampaignIdForEnded,
                   leadId: effectiveLeadIdForEnded,
                   campaignLeadId: metadata.campaignLeadId,
                   callId,
                   outcome: retryOutcome,
-                  qualificationOutcome: isBusy ? 'BUSY' : 'NO_ANSWER',
+                  qualificationOutcome: qualOutcome,
                 });
                 if (isNoAnswer) {
                   try {
@@ -396,20 +414,17 @@ export class RetellWebhookService {
                     console.warn('[RetellWebhookService] NO_ANSWER follow-up notice:', e);
                   }
                 }
-              } else {
-                const finalDisposition = reason.includes('voicemail') || reason.includes('machine')
-                  ? 'voicemail'
-                  : reason.includes('fail')
-                    ? 'failed'
-                    : 'completed';
+              } else if (isVoicemail) {
                 await this.campaignsRepo.completeLeadByContext({
                   campaignId: effectiveCampaignIdForEnded,
                   leadId: effectiveLeadIdForEnded,
                   campaignLeadId: metadata.campaignLeadId,
                   callId,
-                  outcome: finalDisposition,
+                  outcome: 'voicemail',
+                  qualificationOutcome: 'VOICEMAIL',
                 });
               }
+              // Otherwise (connected call waiting for call_analyzed), preserve enrollment until call_analyzed arrives.
 
               // Autonomous chained dispatch on call_ended: if campaign is running, advance queue to next waiting lead
               try {
@@ -780,20 +795,38 @@ export class RetellWebhookService {
           isQualified: qualificationEval.isQualified,
           decisionMakerInvolved: qualificationEval.decisionMakerInvolved,
           decisionMakerRole: claudeAnalysis.jobTitle || analysis.jobTitle,
+          department: claudeAnalysis.department || null,
+          materialCategory: claudeAnalysis.materialCategory || null,
           materialInterest: qualificationEval.materialInterest,
+          polymer: claudeAnalysis.polymer || null,
           estimatedVolume: qualificationEval.estimatedVolume,
           materialGrade: qualificationEval.materialGrade,
+          packaging: claudeAnalysis.packaging || null,
+          tdsAvailable: claudeAnalysis.tdsAvailable ?? null,
+          photosAvailable: claudeAnalysis.photosAvailable ?? null,
+          price: claudeAnalysis.price || null,
+          priceTerms: claudeAnalysis.priceTerms || null,
+          technicalSpecifications: claudeAnalysis.technicalSpecifications || null,
+          supplyType: claudeAnalysis.supplyType || null,
+          expectedAvailability: claudeAnalysis.expectedAvailability || null,
           frequency: claudeAnalysis.frequency,
           deliveryOrPickupLocation: claudeAnalysis.location,
           commercialTimeline: claudeAnalysis.timeline,
           purchaseIntent: qualificationEval.purchaseIntent,
+          interestLevel: claudeAnalysis.interestLevel,
+          buyerSellerRole: claudeAnalysis.buyerSellerRole || null,
           commercialRequirements: qualificationEval.commercialRequirements,
           customerObjections: qualificationEval.customerObjections,
+          rejectionReason: claudeAnalysis.rejectionReason || null,
           nextSteps: qualificationEval.nextSteps,
+          followupRequired: claudeAnalysis.followupRequired ?? false,
           callbackRequested: qualificationEval.callbackRequested,
           callbackTime: qualificationEval.callbackTime,
           desiredOutcomeMet: claudeAnalysis.desiredOutcomeAchieved,
           qualificationReason: claudeAnalysis.qualificationReasoning,
+          confidence: claudeAnalysis.confidence,
+          recommendedPipelineStage: claudeAnalysis.recommendedPipelineStage,
+          recommendedEmailAction: claudeAnalysis.recommendedEmailAction || null,
           disqualificationReasons: qualificationEval.disqualificationReasons,
           evidence: qualificationEval.evidence,
           evidenceQuotes: claudeAnalysis.evidenceQuotes,
@@ -803,6 +836,40 @@ export class RetellWebhookService {
           emailAddress: claudeAnalysis.email || analysis.emailAddress,
           directPhoneNumber: claudeAnalysis.phoneNumber || analysis.directPhoneNumber,
           customData: analysis.qualificationData,
+        },
+        extracted_contact: {
+          source: usedClaude ? 'claude_call_analysis' : 'retell_call_analysis',
+          confidence: claudeAnalysis.confidence,
+          verification_status: 'unverified',
+          contact_name: claudeAnalysis.contactName || analysis.contactName || null,
+          extracted_email: claudeAnalysis.email || analysis.emailAddress || null,
+          extracted_phone: claudeAnalysis.phoneNumber || analysis.directPhoneNumber || null,
+          company_name: claudeAnalysis.companyName || analysis.companyName || null,
+          job_title: claudeAnalysis.jobTitle || analysis.jobTitle || null,
+          department: claudeAnalysis.department || null,
+          imported_snapshot: leadRow
+            ? {
+                name: leadRow.name || leadRow.full_name || null,
+                email: leadRow.email || null,
+                phone: leadRow.phone || null,
+                company: leadRow.company || leadRow.company_name || null,
+                title: leadRow.title || leadRow.job_title || null,
+              }
+            : null,
+          discrepancies: {
+            email_differs: Boolean(
+              (claudeAnalysis.email || analysis.emailAddress) &&
+              leadRow?.email &&
+              String(claudeAnalysis.email || analysis.emailAddress).trim().toLowerCase() !==
+                String(leadRow.email).trim().toLowerCase()
+            ),
+            phone_differs: Boolean(
+              (claudeAnalysis.phoneNumber || analysis.directPhoneNumber) &&
+              leadRow?.phone &&
+              String(claudeAnalysis.phoneNumber || analysis.directPhoneNumber).replace(/\D/g, '') !==
+                String(leadRow.phone).replace(/\D/g, '')
+            ),
+          },
         },
         structured_commercial_facts: claudeAnalysis.toStructuredCommercialFacts
           ? claudeAnalysis.toStructuredCommercialFacts()
@@ -814,10 +881,21 @@ export class RetellWebhookService {
     if (effectiveLeadId) {
       // Invariant: Non-connected calls or inconclusive follow-ups MUST NEVER downgrade
       // an already established qualification (TECHNICAL_EVALUATION or COMMERCIAL_DISCUSSION) or ENGAGED status.
-      const currentStatus = leadRow?.status;
+      // Note: LeadsRepository.enrichLeadRow maps DB status -> domain status while preserving raw_db_status.
+      const rawCurrentStatus = String((leadRow as any)?.raw_db_status || leadRow?.status || '').toUpperCase();
+      const domainCurrentStatus = String(leadRow?.status || '').toLowerCase();
+      const currentDbStatus: LeadStatusDb | null =
+        rawCurrentStatus === 'COMMERCIAL_DISCUSSION' || domainCurrentStatus === 'converted' || domainCurrentStatus === 'meeting-booked'
+          ? 'COMMERCIAL_DISCUSSION'
+          : rawCurrentStatus === 'TECHNICAL_EVALUATION' || domainCurrentStatus === 'qualified'
+            ? 'TECHNICAL_EVALUATION'
+            : rawCurrentStatus === 'ENGAGED' || domainCurrentStatus === 'needs-review'
+              ? 'ENGAGED'
+              : null;
       const isCurrentlyQualified =
-        currentStatus === 'TECHNICAL_EVALUATION' || currentStatus === 'COMMERCIAL_DISCUSSION';
-      const isCurrentlyEngaged = currentStatus === 'ENGAGED';
+        currentDbStatus === 'TECHNICAL_EVALUATION' || currentDbStatus === 'COMMERCIAL_DISCUSSION';
+      const isCurrentlyEngaged = currentDbStatus === 'ENGAGED';
+      const currentStatus = currentDbStatus || rawCurrentStatus || 'NEW';
 
       let targetStatus: LeadStatusDb = qualificationEval.recommendedDbStatus;
 
@@ -831,7 +909,7 @@ export class RetellWebhookService {
           targetStatus = 'COMMERCIAL_DISCUSSION';
         } else {
           // Preserve established qualification! Never downgrade to CONTACTED, NEW, or ENGAGED.
-          targetStatus = currentStatus as LeadStatusDb;
+          targetStatus = currentDbStatus as LeadStatusDb;
         }
       } else if (isCurrentlyEngaged) {
         if (qualificationEval.outcome === 'DO_NOT_CALL') {
@@ -860,19 +938,60 @@ export class RetellWebhookService {
       const extractedMaterial = claudeAnalysis.materialOrProduct || analysis.materialInterest;
       const extractedLocation = claudeAnalysis.location;
 
-      if (extractedName) leadUpdate.name = extractedName;
-      if (extractedCompany) leadUpdate.company = extractedCompany;
-      if (extractedTitle) leadUpdate.title = extractedTitle;
-      if (extractedEmail) leadUpdate.email = extractedEmail;
-      if (extractedPhone) leadUpdate.phone = extractedPhone;
+      // NON-OVERWRITE INVARIANT: Never silently overwrite existing imported contact details
+      // with unverified AI-extracted values. Only fill fields that were missing/placeholder on the lead.
+      // Extracted values are persisted in structured call analysis for user verification & promotion.
+      const isPlaceholder = (val?: string | null, placeholders: string[] = []) => {
+        const s = (val || '').trim().toLowerCase();
+        return !s || placeholders.includes(s) || s.startsWith('direct dial (');
+      };
+
+      if (extractedName && isPlaceholder(leadRow?.name, ['unnamed lead', 'unknown'])) {
+        leadUpdate.name = extractedName;
+      }
+      if (extractedCompany && isPlaceholder(leadRow?.company, ['commercial account', 'manual call', 'unknown'])) {
+        leadUpdate.company = extractedCompany;
+      }
+      if (extractedTitle && isPlaceholder(leadRow?.title, ['decision maker', 'unknown'])) {
+        leadUpdate.title = extractedTitle;
+      }
+      if (extractedEmail && isPlaceholder(leadRow?.email)) {
+        leadUpdate.email = extractedEmail;
+      }
+      if (extractedPhone && isPlaceholder(leadRow?.phone)) {
+        leadUpdate.phone = extractedPhone;
+      }
       if (extractedMaterial) leadUpdate.product = extractedMaterial;
-      if (extractedLocation) leadUpdate.city = extractedLocation;
+      if (extractedLocation && isPlaceholder(leadRow?.city)) leadUpdate.city = extractedLocation;
       if (qualificationEval.nextSteps) leadUpdate.next_action = qualificationEval.nextSteps;
 
       if (qualificationEval.outcome === 'DO_NOT_CALL') {
         await this.leadsRepo.markDnc(effectiveLeadId, organizationId, 'Prospect requested DNC during AI call');
       } else {
         await this.leadsRepo.update(effectiveLeadId, organizationId, leadUpdate);
+      }
+
+      // Log pipeline stage transition with reason in audit_logs
+      if (currentStatus !== targetStatus) {
+        try {
+          await (this.supabase.from('audit_logs') as any).insert({
+            organization_id: organizationId,
+            action: 'lead.pipeline_stage_updated',
+            entity: 'leads',
+            entity_id: effectiveLeadId,
+            metadata: {
+              call_id: callId,
+              previous_status: currentStatus || 'NEW',
+              new_status: targetStatus,
+              outcome: qualificationEval.outcome,
+              reason: claudeAnalysis.qualificationReasoning || finalSummary,
+              preserved_non_downgrade: isCurrentlyQualified || isCurrentlyEngaged,
+              source: usedClaude ? 'claude_post_call' : 'deterministic_post_call',
+            } as unknown as Json,
+          });
+        } catch {
+          // non-blocking
+        }
       }
 
       // 8b. Automatic Callback Creation (Part 10)
@@ -912,7 +1031,9 @@ export class RetellWebhookService {
       if (effectiveCampaignId) {
         const isRetryableOutcome =
           qualificationEval.outcome === 'NO_ANSWER' ||
-          qualificationEval.outcome === 'BUSY';
+          qualificationEval.outcome === 'BUSY' ||
+          qualificationEval.outcome === 'FAILED' ||
+          qualificationEval.outcome === 'FAILED_CALL';
 
         if (isRetryableOutcome) {
           await this.campaignsRepo.recordAttemptAndScheduleRetry({
@@ -948,18 +1069,20 @@ export class RetellWebhookService {
           console.warn('[RetellWebhookService] Chained dispatch non-blocking notice:', chainErr);
         }
 
-        // 10. Trigger Resend follow-up email pipeline when campaign email automation is enabled.
-        // Note: engine.ts strictly enforces that ONLY QUALIFIED leads with valid email addresses
-        // are sent via Resend; missing/invalid email or non-qualified statuses are recorded as
-        // suppressed with clear reasons in email_jobs without blocking qualification.
+        // 10. Trigger RM Group automated follow-up email pipeline ONLY for eligible outcomes
+        // Trigger ONLY for: NO_ANSWER, ANSWERED_INCOMPLETE, HUNG_UP_EARLY (and optionally VOICEMAIL if configured).
+        // DO NOT SEND generic RM Group intro email for: QUALIFIED, TECHNICAL_EVALUATION,
+        // COMMERCIAL_DISCUSSION, REJECTED, NOT_INTERESTED, DO_NOT_CALL, CALLBACK_REQUESTED, BUSY.
         const isCampaignEmailEnabled = Boolean(
           campaignRow?.email_followup_enabled || (campaignRow as any)?.emailFollowupEnabled
         );
-        const isSupportedEmailOutcome =
-          qualificationEval.isQualified ||
-          qualificationEval.outcome === 'NO_ANSWER' ||
-          qualificationEval.outcome === 'REJECTED';
-        if (isCampaignEmailEnabled && isSupportedEmailOutcome) {
+        const normOutcome = String(qualificationEval.outcome || '').toUpperCase();
+        const isRmFollowUpOutcome =
+          normOutcome === 'NO_ANSWER' ||
+          normOutcome === 'ANSWERED_INCOMPLETE' ||
+          normOutcome === 'HUNG_UP_EARLY' ||
+          normOutcome === 'VOICEMAIL';
+        if (isCampaignEmailEnabled && isRmFollowUpOutcome) {
           try {
             await scheduleFollowUp(callId, 'analyzed');
           } catch (followUpErr) {

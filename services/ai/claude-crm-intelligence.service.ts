@@ -21,13 +21,19 @@ import { sanitizeProspectUtterance } from './safety-rules';
 
 export const BUSINESS_QUALIFICATION_STATUSES = [
   'QUALIFIED',
+  'TECHNICAL_EVALUATION',
+  'COMMERCIAL_DISCUSSION',
   'NOT_QUALIFIED',
   'NEEDS_REVIEW',
   'FOLLOW_UP_REQUIRED',
   'CALLBACK_REQUESTED',
+  'ANSWERED_INCOMPLETE',
+  'HUNG_UP_EARLY',
   'INTERESTED',
   'NOT_INTERESTED',
+  'REJECTED',
   'DO_NOT_CALL',
+  'UNKNOWN',
 ] as const;
 
 export type BusinessQualificationStatus = (typeof BUSINESS_QUALIFICATION_STATUSES)[number];
@@ -37,10 +43,41 @@ export const TECHNICAL_CALL_STATUSES = [
   'NO_ANSWER',
   'BUSY',
   'VOICEMAIL',
+  'INVALID_NUMBER',
   'FAILED',
+  'FAILED_CALL',
 ] as const;
 
 export type TechnicalCallStatus = (typeof TECHNICAL_CALL_STATUSES)[number];
+
+export type RecommendedEmailAction = 'SEND_RM_GROUP_FOLLOWUP' | 'DO_NOT_SEND' | 'MANUAL_REVIEW';
+
+/**
+ * Resolves the authoritative RM Group automated follow-up email action from a canonical outcome.
+ * - SEND_RM_GROUP_FOLLOWUP: ONLY NO_ANSWER, ANSWERED_INCOMPLETE, HUNG_UP_EARLY
+ * - DO_NOT_SEND: QUALIFIED, TECHNICAL_EVALUATION, COMMERCIAL_DISCUSSION, REJECTED, NOT_INTERESTED, DO_NOT_CALL, CALLBACK_REQUESTED, BUSY
+ * - MANUAL_REVIEW: VOICEMAIL, INVALID_NUMBER, UNKNOWN, FAILED, FAILED_CALL
+ */
+export function resolveRecommendedEmailAction(outcome?: string | null): RecommendedEmailAction {
+  const norm = (outcome || '').trim().toUpperCase();
+  if (norm === 'NO_ANSWER' || norm === 'ANSWERED_INCOMPLETE' || norm === 'HUNG_UP_EARLY') {
+    return 'SEND_RM_GROUP_FOLLOWUP';
+  }
+  if (
+    norm === 'QUALIFIED' ||
+    norm === 'TECHNICAL_EVALUATION' ||
+    norm === 'COMMERCIAL_DISCUSSION' ||
+    norm === 'REJECTED' ||
+    norm === 'NOT_INTERESTED' ||
+    norm === 'NOT_QUALIFIED' ||
+    norm === 'DO_NOT_CALL' ||
+    norm === 'CALLBACK_REQUESTED' ||
+    norm === 'BUSY'
+  ) {
+    return 'DO_NOT_SEND';
+  }
+  return 'MANUAL_REVIEW';
+}
 
 /**
  * Strict Zod schema for validating Claude's structured CRM analysis output
@@ -52,17 +89,29 @@ export const claudeCrmAnalysisSchema = z.object({
   phoneNumber: z.string().nullable().default(null),
   email: z.string().nullable().default(null),
   jobTitle: z.string().nullable().default(null),
+  department: z.string().nullable().default(null),
   decisionMakerStatus: z
     .enum(['confirmed', 'unconfirmed', 'not_decision_maker', 'unknown'])
     .default('unknown'),
   decisionMakerIdentified: z.boolean().default(false),
+  materialCategory: z.string().nullable().default(null),
   materialOrProduct: z.string().nullable().default(null),
+  polymer: z.string().nullable().default(null),
   estimatedVolume: z.string().nullable().default(null),
   materialGrade: z.string().nullable().default(null),
+  packaging: z.string().nullable().default(null),
+  tdsAvailable: z.boolean().nullable().default(null),
+  photosAvailable: z.boolean().nullable().default(null),
+  price: z.string().nullable().default(null),
+  priceTerms: z.string().nullable().default(null),
+  technicalSpecifications: z.string().nullable().default(null),
+  supplyType: z.string().nullable().default(null),
+  expectedAvailability: z.string().nullable().default(null),
   frequency: z.string().nullable().default(null),
   location: z.string().nullable().default(null),
   timeline: z.string().nullable().default(null),
   purchasingInterest: z.string().nullable().default(null),
+  buyerSellerRole: z.string().nullable().default(null),
   pricingRequest: z.boolean().default(false),
   proposalRequest: z.boolean().default(false),
   interestLevel: z.enum(['high', 'medium', 'low', 'none', 'unknown']).default('unknown'),
@@ -74,7 +123,9 @@ export const claudeCrmAnalysisSchema = z.object({
   callbackDateTime: z.string().nullable().default(null),
   callbackDate: z.string().nullable().default(null),
   callbackTime: z.string().nullable().default(null),
+  followupRequired: z.boolean().default(false),
   followUpDate: z.string().nullable().default(null),
+  rejectionReason: z.string().nullable().default(null),
   dncRequested: z.boolean().default(false),
   desiredOutcomeAchieved: z.boolean().default(false),
   qualificationStatus: z.enum(BUSINESS_QUALIFICATION_STATUSES),
@@ -93,6 +144,10 @@ export const claudeCrmAnalysisSchema = z.object({
   recommendedPipelineStage: z
     .enum(['NEW', 'CONTACTED', 'ENGAGED', 'TECHNICAL_EVALUATION', 'COMMERCIAL_DISCUSSION'])
     .default('CONTACTED'),
+  recommendedEmailAction: z
+    .enum(['SEND_RM_GROUP_FOLLOWUP', 'DO_NOT_SEND', 'MANUAL_REVIEW'])
+    .nullable()
+    .default(null),
 });
 
 /**
@@ -103,24 +158,49 @@ export interface StructuredCommercialFacts {
   qualification_status: BusinessQualificationStatus;
   decision_maker: boolean;
   contact_name: string | null;
+  extracted_email: string | null;
+  extracted_phone: string | null;
   email: string | null;
   phone: string | null;
   company_name: string | null;
+  job_title: string | null;
+  department: string | null;
+  material_category: string | null;
   material_type: string | null;
+  polymer: string | null;
   material_grade: string | null;
+  grade: string | null;
   estimated_monthly_volume: string | null;
+  quantity: string | null;
+  packaging: string | null;
+  tds_available: boolean | null;
+  photos_available: boolean | null;
+  price: string | null;
+  price_terms: string | null;
+  technical_specifications: string | null;
+  supply_type: string | null;
+  expected_availability: string | null;
   location: string | null;
   purchasing_interest: string | null;
+  interest_level: string;
+  buyer_seller_role: string | null;
   pricing_request: boolean;
   proposal_request: boolean;
   callback_requested: boolean;
+  callback_datetime: string | null;
   callback_date: string | null;
   callback_time: string | null;
+  followup_required: boolean;
+  rejection_reason: string | null;
   next_action: string | null;
+  summary: string;
   commercial_summary: string;
   evidence: string[];
   missing_information: string[];
+  qualification_confidence: number;
   confidence: number;
+  recommended_pipeline_stage: string;
+  recommended_email_action: RecommendedEmailAction;
   analysis_status: string;
 }
 
@@ -136,29 +216,56 @@ export type ClaudeCrmAnalysisResult = z.infer<typeof claudeCrmAnalysisSchema> & 
 };
 
 export function toStructuredCommercialFacts(data: ClaudeCrmAnalysisResult): StructuredCommercialFacts {
+  const effectiveOutcome = data.callOutcome || data.qualificationStatus;
+  const emailAction = data.recommendedEmailAction || resolveRecommendedEmailAction(effectiveOutcome);
   return {
-    call_outcome: data.callOutcome || data.qualificationStatus,
+    call_outcome: effectiveOutcome,
     qualification_status: data.qualificationStatus,
     decision_maker: data.decisionMakerIdentified || data.decisionMakerStatus === 'confirmed',
     contact_name: data.contactName,
+    extracted_email: data.email,
+    extracted_phone: data.phoneNumber,
     email: data.email,
     phone: data.phoneNumber,
     company_name: data.companyName,
+    job_title: data.jobTitle,
+    department: data.department ?? null,
+    material_category: data.materialCategory ?? null,
     material_type: data.materialOrProduct,
+    polymer: data.polymer ?? null,
     material_grade: data.materialGrade,
+    grade: data.materialGrade,
     estimated_monthly_volume: data.estimatedVolume,
+    quantity: data.estimatedVolume,
+    packaging: data.packaging ?? null,
+    tds_available: data.tdsAvailable ?? null,
+    photos_available: data.photosAvailable ?? null,
+    price: data.price ?? null,
+    price_terms: data.priceTerms ?? null,
+    technical_specifications: data.technicalSpecifications ?? null,
+    supply_type: data.supplyType ?? null,
+    expected_availability: data.expectedAvailability ?? null,
     location: data.location,
     purchasing_interest: data.purchasingInterest || (data.interestLevel !== 'unknown' ? data.interestLevel : null),
+    interest_level: data.interestLevel || 'unknown',
+    buyer_seller_role: data.buyerSellerRole ?? null,
     pricing_request: data.pricingRequest ?? false,
     proposal_request: data.proposalRequest ?? false,
     callback_requested: data.callbackRequested ?? false,
+    callback_datetime: data.callbackDateTime ?? data.callbackTime ?? null,
     callback_date: data.callbackDate || (data.callbackDateTime ? data.callbackDateTime.split('T')[0] : null),
     callback_time: data.callbackTime || data.callbackDateTime,
+    followup_required: data.followupRequired ?? Boolean(data.callbackRequested || data.nextAction || data.nextSteps),
+    rejection_reason: data.rejectionReason ?? null,
     next_action: data.nextAction || data.nextSteps,
+    summary: data.callSummary,
     commercial_summary: data.commercialSummary || data.callSummary,
     evidence: (data.evidence && data.evidence.length > 0) ? data.evidence : (data.evidenceQuotes || []),
     missing_information: data.missingInformation || [],
+    qualification_confidence: data.confidence ?? 0.85,
     confidence: data.confidence ?? 0.85,
+    recommended_pipeline_stage: data.recommendedPipelineStage || 'CONTACTED',
+    recommended_email_action: emailAction,
     analysis_status: data.analysisStatus || (data.processingStatus === 'completed' ? 'completed' : 'fallback_completed'),
   };
 }
@@ -361,6 +468,9 @@ export class ClaudeCrmIntelligenceService {
     const status = (input.callStatus || '').toLowerCase();
     const outcome = (input.retellCallOutcome || '').toUpperCase();
 
+    if (disconn.includes('invalid_number') || disconn.includes('dial_invalid') || disconn.includes('unallocated') || outcome === 'INVALID_NUMBER') {
+      return 'INVALID_NUMBER';
+    }
     if (input.retellInVoicemail || disconn.includes('voicemail') || disconn.includes('machine') || outcome === 'VOICEMAIL') {
       return 'VOICEMAIL';
     }
@@ -370,7 +480,7 @@ export class ClaudeCrmIntelligenceService {
     if (disconn.includes('no_answer') || disconn.includes('timeout') || status === 'no_answer' || outcome === 'NO_ANSWER') {
       return 'NO_ANSWER';
     }
-    if (disconn.includes('fail') || disconn.includes('error') || status === 'failed' || status === 'error' || outcome === 'FAILED') {
+    if (disconn.includes('fail') || disconn.includes('error') || status === 'failed' || status === 'error' || outcome === 'FAILED' || outcome === 'FAILED_CALL') {
       return 'FAILED';
     }
     return 'COMPLETED';
@@ -380,7 +490,13 @@ export class ClaudeCrmIntelligenceService {
    * Checks whether an actual human conversation took place.
    */
   public hasActualConversation(input: AnalyzeCallWithClaudeInput, technicalStatus: TechnicalCallStatus): boolean {
-    if (technicalStatus === 'NO_ANSWER' || technicalStatus === 'BUSY' || technicalStatus === 'FAILED') {
+    if (
+      technicalStatus === 'NO_ANSWER' ||
+      technicalStatus === 'BUSY' ||
+      technicalStatus === 'FAILED' ||
+      technicalStatus === 'FAILED_CALL' ||
+      technicalStatus === 'INVALID_NUMBER'
+    ) {
       return false;
     }
 
@@ -484,15 +600,27 @@ export class ClaudeCrmIntelligenceService {
         phoneNumber: null,
         email: null,
         jobTitle: null,
+        department: null,
         decisionMakerStatus: 'unknown',
         decisionMakerIdentified: false,
+        materialCategory: null,
         materialOrProduct: null,
+        polymer: null,
         estimatedVolume: null,
         materialGrade: null,
+        packaging: null,
+        tdsAvailable: null,
+        photosAvailable: null,
+        price: null,
+        priceTerms: null,
+        technicalSpecifications: null,
+        supplyType: null,
+        expectedAvailability: null,
         frequency: null,
         location: null,
         timeline: null,
         purchasingInterest: null,
+        buyerSellerRole: null,
         pricingRequest: false,
         proposalRequest: false,
         interestLevel: 'unknown',
@@ -510,7 +638,9 @@ export class ClaudeCrmIntelligenceService {
         callbackDateTime: null,
         callbackDate: null,
         callbackTime: null,
+        followupRequired: technicalStatus === 'NO_ANSWER',
         followUpDate: null,
+        rejectionReason: null,
         dncRequested: false,
         desiredOutcomeAchieved: false,
         qualificationStatus: 'NOT_QUALIFIED',
@@ -527,6 +657,7 @@ export class ClaudeCrmIntelligenceService {
         analysisStatus: 'operational_non_connected',
         callOutcome: technicalStatus,
         recommendedPipelineStage: 'CONTACTED',
+        recommendedEmailAction: resolveRecommendedEmailAction(technicalStatus),
         analysisSource: 'deterministic_operational',
         modelUsed: 'operational_rule_engine',
         processingStatus: 'operational_non_connected',
@@ -551,7 +682,7 @@ export class ClaudeCrmIntelligenceService {
           const rawResult = await client.completeJson({
             system: systemPrompt,
             user: userPrompt,
-            maxTokens: 1200,
+            maxTokens: 1800,
           });
           const respTime = new Date().toISOString();
           const rawJson = typeof rawResult === 'string' ? rawResult : rawResult.text;
@@ -633,8 +764,8 @@ export class ClaudeCrmIntelligenceService {
       '5. Required Commercial Information: ' + requiredInfo,
       '6. If the prospect requested Do Not Call / stop calling, set dncRequested=true and qualificationStatus="DO_NOT_CALL".',
       '7. If the prospect requested a callback at a specific time or later, set callbackRequested=true, extract callbackDateTime if stated, and set qualificationStatus="CALLBACK_REQUESTED".',
-      '8. If the campaign desired outcome is genuinely achieved with confirmed evidence (including decision-maker authority, material/product interest, and volume/commercial details), set desiredOutcomeAchieved=true and qualificationStatus="QUALIFIED".',
-      '9. If contact details were captured or partial interest was shown, but the contact is NOT a decision-maker, or information is contradictory/ambiguous, or required commercial evidence (such as volume, material specification, or timeline when required) is missing, set qualificationStatus="NEEDS_REVIEW" and desiredOutcomeAchieved=false.',
+      '8. If the campaign desired outcome is genuinely achieved with confirmed evidence (including decision-maker authority, material/product interest, and volume/commercial details), set desiredOutcomeAchieved=true, qualificationStatus="QUALIFIED", and callOutcome="QUALIFIED" (or "COMMERCIAL_DISCUSSION" if a formal proposal/quote was requested). Optional enrichment fields (packaging, tdsAvailable, photosAvailable, price, priceTerms, department, expectedAvailability, buyerSellerRole) should be set to null when not mentioned and MUST NEVER cause a qualified prospect to be downgraded to NEEDS_REVIEW or ANSWERED_INCOMPLETE.',
+      '9. If contact details were captured or partial interest was shown, but the contact is NOT a decision-maker, or information is contradictory/ambiguous, or CORE required commercial evidence (such as material type or volume, or timeline when explicitly required by campaign criteria) is missing, set qualificationStatus="NEEDS_REVIEW" and desiredOutcomeAchieved=false. Use callOutcome="ANSWERED_INCOMPLETE" only when the conversation ended before core qualification could be completed (e.g., referred to another department or interrupted mid-call).',
       '10. If the prospect explicitly declined or has no commercial need, set qualificationStatus="NOT_INTERESTED" or "NOT_QUALIFIED".',
       '11. Business restrictions: The AI assistant must never negotiate or agree on pricing, approve purchases, close deals, promise collections, or make contractual commitments.',
       '',
@@ -645,15 +776,27 @@ export class ClaudeCrmIntelligenceService {
       '  "phoneNumber": string | null,',
       '  "email": string | null,',
       '  "jobTitle": string | null,',
+      '  "department": string | null,',
       '  "decisionMakerStatus": "confirmed" | "unconfirmed" | "not_decision_maker" | "unknown",',
       '  "decisionMakerIdentified": boolean,',
+      '  "materialCategory": string | null,',
       '  "materialOrProduct": string | null,',
+      '  "polymer": string | null,',
       '  "estimatedVolume": string | null,',
       '  "materialGrade": string | null,',
+      '  "packaging": string | null,',
+      '  "tdsAvailable": boolean | null,',
+      '  "photosAvailable": boolean | null,',
+      '  "price": string | null,',
+      '  "priceTerms": "EXW" | "FAS" | "FOB" | string | null,',
+      '  "technicalSpecifications": string | null,',
+      '  "supplyType": "regular_supply" | "one_off_stock" | "both" | "unknown" | null,',
+      '  "expectedAvailability": string | null,',
       '  "frequency": string | null,',
       '  "location": string | null,',
       '  "timeline": string | null,',
       '  "purchasingInterest": string | null,',
+      '  "buyerSellerRole": "buyer" | "seller" | "both" | "unknown" | null,',
       '  "pricingRequest": boolean,',
       '  "proposalRequest": boolean,',
       '  "interestLevel": "high" | "medium" | "low" | "none" | "unknown",',
@@ -665,18 +808,22 @@ export class ClaudeCrmIntelligenceService {
       '  "callbackDateTime": string | null,',
       '  "callbackDate": string | null,',
       '  "callbackTime": string | null,',
+      '  "followupRequired": boolean,',
       '  "followUpDate": string | null,',
+      '  "rejectionReason": string | null,',
       '  "dncRequested": boolean,',
       '  "desiredOutcomeAchieved": boolean,',
-      '  "qualificationStatus": "QUALIFIED" | "NOT_QUALIFIED" | "NEEDS_REVIEW" | "FOLLOW_UP_REQUIRED" | "CALLBACK_REQUESTED" | "INTERESTED" | "NOT_INTERESTED" | "DO_NOT_CALL",',
-      '  "technicalStatus": "COMPLETED" | "NO_ANSWER" | "BUSY" | "VOICEMAIL" | "FAILED",',
+      '  "qualificationStatus": "QUALIFIED" | "TECHNICAL_EVALUATION" | "COMMERCIAL_DISCUSSION" | "NOT_QUALIFIED" | "NEEDS_REVIEW" | "FOLLOW_UP_REQUIRED" | "CALLBACK_REQUESTED" | "ANSWERED_INCOMPLETE" | "HUNG_UP_EARLY" | "INTERESTED" | "NOT_INTERESTED" | "REJECTED" | "DO_NOT_CALL" | "UNKNOWN",',
+      '  "callOutcome": "QUALIFIED" | "TECHNICAL_EVALUATION" | "COMMERCIAL_DISCUSSION" | "CALLBACK_REQUESTED" | "ANSWERED_INCOMPLETE" | "NO_ANSWER" | "BUSY" | "VOICEMAIL" | "HUNG_UP_EARLY" | "REJECTED" | "INVALID_NUMBER" | "FAILED_CALL" | "UNKNOWN",',
+      '  "technicalStatus": "COMPLETED" | "NO_ANSWER" | "BUSY" | "VOICEMAIL" | "INVALID_NUMBER" | "FAILED" | "FAILED_CALL",',
       '  "qualificationReasoning": string,',
       '  "callSummary": string,',
       '  "commercialSummary": string | null,',
       '  "evidenceQuotes": string[],',
       '  "missingInformation": string[],',
       '  "confidence": number, // 0.0 to 1.0',
-      '  "recommendedPipelineStage": "NEW" | "CONTACTED" | "ENGAGED" | "TECHNICAL_EVALUATION" | "COMMERCIAL_DISCUSSION"',
+      '  "recommendedPipelineStage": "NEW" | "CONTACTED" | "ENGAGED" | "TECHNICAL_EVALUATION" | "COMMERCIAL_DISCUSSION",',
+      '  "recommendedEmailAction": "SEND_RM_GROUP_FOLLOWUP" | "DO_NOT_SEND" | "MANUAL_REVIEW"',
       '}',
     ].join('\n');
   }
@@ -727,23 +874,45 @@ export class ClaudeCrmIntelligenceService {
     if (rawObj && typeof rawObj === 'object') {
       if (rawObj.contact_name !== undefined && !rawObj.contactName) rawObj.contactName = rawObj.contact_name;
       if (rawObj.company_name !== undefined && !rawObj.companyName) rawObj.companyName = rawObj.company_name;
+      if (rawObj.job_title !== undefined && !rawObj.jobTitle) rawObj.jobTitle = rawObj.job_title;
+      if (rawObj.extracted_email !== undefined && !rawObj.email) rawObj.email = rawObj.extracted_email;
+      if (rawObj.extracted_phone !== undefined && !rawObj.phoneNumber) rawObj.phoneNumber = rawObj.extracted_phone;
       if (rawObj.phone !== undefined && !rawObj.phoneNumber) rawObj.phoneNumber = rawObj.phone;
       if (rawObj.direct_phone !== undefined && !rawObj.phoneNumber) rawObj.phoneNumber = rawObj.direct_phone;
+      if (rawObj.material_category !== undefined && !rawObj.materialCategory) rawObj.materialCategory = rawObj.material_category;
       if (rawObj.material_type !== undefined && !rawObj.materialOrProduct) rawObj.materialOrProduct = rawObj.material_type;
       if (rawObj.product !== undefined && !rawObj.materialOrProduct) rawObj.materialOrProduct = rawObj.product;
+      if (rawObj.grade !== undefined && !rawObj.materialGrade) rawObj.materialGrade = rawObj.grade;
       if (rawObj.material_grade !== undefined && !rawObj.materialGrade) rawObj.materialGrade = rawObj.material_grade;
+      if (rawObj.quantity !== undefined && !rawObj.estimatedVolume) rawObj.estimatedVolume = rawObj.quantity;
       if (rawObj.estimated_monthly_volume !== undefined && !rawObj.estimatedVolume) rawObj.estimatedVolume = rawObj.estimated_monthly_volume;
       if (rawObj.volume !== undefined && !rawObj.estimatedVolume) rawObj.estimatedVolume = rawObj.volume;
+      if (rawObj.tds_available !== undefined && rawObj.tdsAvailable === undefined) rawObj.tdsAvailable = Boolean(rawObj.tds_available);
+      if (rawObj.photos_available !== undefined && rawObj.photosAvailable === undefined) rawObj.photosAvailable = Boolean(rawObj.photos_available);
+      if (rawObj.price_terms !== undefined && !rawObj.priceTerms) rawObj.priceTerms = rawObj.price_terms;
+      if (rawObj.technical_specifications !== undefined && !rawObj.technicalSpecifications) rawObj.technicalSpecifications = rawObj.technical_specifications;
+      if (rawObj.supply_type !== undefined && !rawObj.supplyType) rawObj.supplyType = rawObj.supply_type;
+      if (rawObj.expected_availability !== undefined && !rawObj.expectedAvailability) rawObj.expectedAvailability = rawObj.expected_availability;
+      if (rawObj.buyer_seller_role !== undefined && !rawObj.buyerSellerRole) rawObj.buyerSellerRole = rawObj.buyer_seller_role;
       if (rawObj.purchasing_interest !== undefined && !rawObj.purchasingInterest) rawObj.purchasingInterest = rawObj.purchasing_interest;
+      if (rawObj.interest_level !== undefined && !rawObj.interestLevel) rawObj.interestLevel = rawObj.interest_level;
       if (rawObj.pricing_request !== undefined) rawObj.pricingRequest = Boolean(rawObj.pricing_request);
       if (rawObj.proposal_request !== undefined) rawObj.proposalRequest = Boolean(rawObj.proposal_request);
       if (rawObj.callback_requested !== undefined) rawObj.callbackRequested = Boolean(rawObj.callback_requested);
+      if (rawObj.callback_datetime !== undefined && !rawObj.callbackDateTime) rawObj.callbackDateTime = rawObj.callback_datetime;
       if (rawObj.callback_date !== undefined && !rawObj.callbackDate) rawObj.callbackDate = rawObj.callback_date;
       if (rawObj.callback_time !== undefined && !rawObj.callbackTime) rawObj.callbackTime = rawObj.callback_time;
+      if (rawObj.followup_required !== undefined) rawObj.followupRequired = Boolean(rawObj.followup_required);
+      if (rawObj.rejection_reason !== undefined && !rawObj.rejectionReason) rawObj.rejectionReason = rawObj.rejection_reason;
       if (rawObj.next_action !== undefined && !rawObj.nextAction) rawObj.nextAction = rawObj.next_action;
+      if (rawObj.summary !== undefined && !rawObj.callSummary) rawObj.callSummary = rawObj.summary;
       if (rawObj.commercial_summary !== undefined && !rawObj.commercialSummary) rawObj.commercialSummary = rawObj.commercial_summary;
       if (rawObj.missing_information !== undefined && !rawObj.missingInformation) rawObj.missingInformation = rawObj.missing_information;
       if (rawObj.call_outcome !== undefined && !rawObj.callOutcome) rawObj.callOutcome = rawObj.call_outcome;
+      if (rawObj.qualification_status !== undefined && !rawObj.qualificationStatus) rawObj.qualificationStatus = rawObj.qualification_status;
+      if (rawObj.recommended_pipeline_stage !== undefined && !rawObj.recommendedPipelineStage) rawObj.recommendedPipelineStage = rawObj.recommended_pipeline_stage;
+      if (rawObj.recommended_email_action !== undefined && !rawObj.recommendedEmailAction) rawObj.recommendedEmailAction = rawObj.recommended_email_action;
+      if (rawObj.qualification_confidence !== undefined && rawObj.confidence === undefined) rawObj.confidence = rawObj.qualification_confidence;
       if (rawObj.evidence && !rawObj.evidenceQuotes) rawObj.evidenceQuotes = rawObj.evidence;
       if (typeof rawObj.confidence === 'number') {
         if (rawObj.confidence > 1 && rawObj.confidence <= 100) {
@@ -759,6 +928,19 @@ export class ClaudeCrmIntelligenceService {
     }
 
     const data = parsed.data;
+
+    // Normalize pipeline-stage qualification aliases into canonical QUALIFIED status while preserving stage & callOutcome
+    if (data.qualificationStatus === 'COMMERCIAL_DISCUSSION') {
+      data.recommendedPipelineStage = 'COMMERCIAL_DISCUSSION';
+      if (!data.callOutcome) data.callOutcome = 'COMMERCIAL_DISCUSSION';
+      data.qualificationStatus = 'QUALIFIED';
+    } else if (data.qualificationStatus === 'TECHNICAL_EVALUATION') {
+      if (data.recommendedPipelineStage !== 'COMMERCIAL_DISCUSSION') {
+        data.recommendedPipelineStage = 'TECHNICAL_EVALUATION';
+      }
+      if (!data.callOutcome) data.callOutcome = 'TECHNICAL_EVALUATION';
+      data.qualificationStatus = 'QUALIFIED';
+    }
 
     // Enforce hard safety invariants:
     // 1. Non-connected calls can never be marked QUALIFIED
@@ -847,6 +1029,9 @@ export class ClaudeCrmIntelligenceService {
       missingInformation: data.missingInformation || [],
       confidence: data.confidence ?? 0.85,
       callOutcome: data.callOutcome || (technicalStatus !== 'COMPLETED' ? technicalStatus : data.qualificationStatus),
+      recommendedEmailAction: resolveRecommendedEmailAction(
+        data.callOutcome || (technicalStatus !== 'COMPLETED' ? technicalStatus : data.qualificationStatus)
+      ),
       analysisStatus: 'completed',
       technicalStatus,
       analysisSource: 'claude_live',
@@ -866,24 +1051,38 @@ export class ClaudeCrmIntelligenceService {
     let outcome: CanonicalQualificationOutcome = claude.qualificationStatus;
     if (claude.technicalStatus !== 'COMPLETED' && claude.qualificationStatus !== 'DO_NOT_CALL') {
       outcome = claude.technicalStatus;
+    } else if (
+      claude.qualificationStatus !== 'NEEDS_REVIEW' &&
+      (claude.callOutcome === 'HUNG_UP_EARLY' ||
+        claude.callOutcome === 'ANSWERED_INCOMPLETE' ||
+        claude.callOutcome === 'INVALID_NUMBER')
+    ) {
+      outcome = claude.callOutcome;
     }
 
-    const isQualified = outcome === 'QUALIFIED';
+    const isQualified =
+      outcome === 'QUALIFIED' ||
+      outcome === 'TECHNICAL_EVALUATION' ||
+      outcome === 'COMMERCIAL_DISCUSSION';
     let recommendedDbStatus: LeadStatusDb = base.recommendedDbStatus;
     let recommendedDomainStatus = base.recommendedDomainStatus;
 
     if (outcome === 'DO_NOT_CALL') {
       recommendedDbStatus = 'dnc';
       recommendedDomainStatus = 'dnc';
-    } else if (outcome === 'QUALIFIED') {
-      if (claude.recommendedPipelineStage === 'COMMERCIAL_DISCUSSION' || claude.proposalRequest) {
+    } else if (isQualified) {
+      if (
+        outcome === 'COMMERCIAL_DISCUSSION' ||
+        claude.recommendedPipelineStage === 'COMMERCIAL_DISCUSSION' ||
+        claude.proposalRequest
+      ) {
         recommendedDbStatus = 'COMMERCIAL_DISCUSSION';
         recommendedDomainStatus = 'meeting-booked';
       } else {
         recommendedDbStatus = 'TECHNICAL_EVALUATION';
         recommendedDomainStatus = 'qualified';
       }
-    } else if (outcome === 'NEEDS_REVIEW') {
+    } else if (outcome === 'NEEDS_REVIEW' || outcome === 'ANSWERED_INCOMPLETE') {
       recommendedDbStatus = 'ENGAGED';
       recommendedDomainStatus = 'needs-review';
     } else if (outcome === 'CALLBACK_REQUESTED') {
@@ -964,15 +1163,27 @@ export class ClaudeCrmIntelligenceService {
       phoneNumber: evalResult.directPhoneNumber,
       email: evalResult.emailAddress,
       jobTitle: evalResult.jobTitle,
+      department: (customData.department as string) || null,
       decisionMakerStatus: evalResult.decisionMakerInvolved ? 'confirmed' : 'unknown',
       decisionMakerIdentified: evalResult.decisionMakerInvolved,
+      materialCategory: (customData.material_category as string) || null,
       materialOrProduct: evalResult.materialInterest,
+      polymer: (customData.polymer as string) || null,
       estimatedVolume: evalResult.estimatedVolume,
       materialGrade: evalResult.materialGrade,
+      packaging: (customData.packaging as string) || null,
+      tdsAvailable: typeof customData.tds_available === 'boolean' ? customData.tds_available : null,
+      photosAvailable: typeof customData.photos_available === 'boolean' ? customData.photos_available : null,
+      price: (customData.price as string) || null,
+      priceTerms: (customData.price_terms as string) || null,
+      technicalSpecifications: (customData.technical_specifications as string) || null,
+      supplyType: (customData.supply_type as string) || null,
+      expectedAvailability: (customData.expected_availability as string) || null,
       frequency: (customData.frequency as string) || null,
       location: (customData.location as string) || input.leadContext?.city || null,
       timeline: evalResult.purchaseIntent !== 'unknown' ? evalResult.purchaseIntent : null,
       purchasingInterest: evalResult.purchaseIntent !== 'unknown' ? evalResult.purchaseIntent : null,
+      buyerSellerRole: (customData.buyer_seller_role as string) || null,
       pricingRequest: Boolean(customData.pricing_request || customData.pricing_requested),
       proposalRequest: Boolean(customData.proposal_request || customData.proposal_requested || pipelineStage === 'COMMERCIAL_DISCUSSION'),
       interestLevel:
@@ -991,7 +1202,9 @@ export class ClaudeCrmIntelligenceService {
       callbackDateTime: evalResult.callbackTime,
       callbackDate: evalResult.callbackTime ? evalResult.callbackTime.split('T')[0] : null,
       callbackTime: evalResult.callbackTime,
+      followupRequired: Boolean(evalResult.callbackRequested || evalResult.followUpRequirements || evalResult.nextSteps),
       followUpDate: evalResult.followUpRequirements,
+      rejectionReason: (customData.rejection_reason as string) || null,
       dncRequested: qualificationStatus === 'DO_NOT_CALL',
       desiredOutcomeAchieved: evalResult.isQualified,
       qualificationStatus,
@@ -1009,6 +1222,9 @@ export class ClaudeCrmIntelligenceService {
       analysisStatus: 'fallback_completed',
       callOutcome: technicalStatus !== 'COMPLETED' ? technicalStatus : qualificationStatus,
       recommendedPipelineStage: pipelineStage,
+      recommendedEmailAction: resolveRecommendedEmailAction(
+        technicalStatus !== 'COMPLETED' ? technicalStatus : qualificationStatus
+      ),
       analysisSource: 'deterministic_fallback',
       modelUsed: this.model,
       processingStatus: 'fallback_completed',

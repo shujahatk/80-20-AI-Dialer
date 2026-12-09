@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, CampaignStatusDb } from '@/lib/supabase/types';
 import { isMockDevMode } from '@/lib/env';
 import { getDevStore } from '@/lib/dev/dev-store';
+import { isSafeUuidQueryValue, filterValidUuids } from '@/lib/validation/uuid';
 
 export type CampaignRow = Database['public']['Tables']['campaigns']['Row'];
 export type CampaignInsert = Database['public']['Tables']['campaigns']['Insert'];
@@ -16,7 +17,10 @@ export interface CampaignProgressMetrics {
   dialing?: number;
   ringing?: number;
   connected: number;
+  unanswered?: number;
   qualified: number;
+  technicalEvaluation?: number;
+  commercialDiscussion?: number;
   appointments: number;
   callbacks: number;
   dnc: number;
@@ -24,10 +28,12 @@ export interface CampaignProgressMetrics {
   rejected?: number;
   blocked?: number;
   failed: number;
+  failedAnalyses?: number;
   completed: number;
   progressPercent: number;
   unqualified?: number;
   pendingRetries?: number;
+  nextRetryAt?: string | null;
   activeCalls?: number;
   lastDispatchedAt?: string | null;
   lastError?: string | null;
@@ -35,6 +41,32 @@ export interface CampaignProgressMetrics {
   emailsSent?: number;
   emailsDelivered?: number;
   emailsBounced?: number;
+  emailBounceRate?: number;
+}
+
+/**
+ * Deterministic outcome-specific retry backoff calculation (in minutes).
+ * Returns null for terminal or non-retryable outcomes (INVALID_NUMBER, REJECTED, QUALIFIED, DNC, CALLBACK_REQUESTED).
+ */
+export function computeRetryDelayMinutes(
+  outcome: string,
+  attemptCount: number = 1,
+  configuredNoAnswerMinutes?: number | null
+): number | null {
+  const norm = (outcome || '').trim().toLowerCase();
+  if (norm === 'no_answer' || norm === 'dial_no_answer') {
+    if (configuredNoAnswerMinutes && configuredNoAnswerMinutes >= 60) {
+      return configuredNoAnswerMinutes;
+    }
+    return 240; // 4 hours default for No Answer
+  }
+  if (norm === 'busy' || norm === 'dial_busy') {
+    return 45; // 45 minutes (30-60m window) for Busy
+  }
+  if (norm === 'failed' || norm === 'failed_call' || norm === 'dial_failed') {
+    return 60 * Math.max(1, Math.min(attemptCount, 3)); // 60m backoff for transient provider failures
+  }
+  return null;
 }
 
 export interface CampaignLeadMembership {
@@ -273,6 +305,9 @@ export class CampaignsRepository {
   }
 
   async getById(id: string, orgId?: string): Promise<CampaignRow | null> {
+    if (!isSafeUuidQueryValue(id, this.supabase)) {
+      return null;
+    }
     let query = this.supabase.from('campaigns').select('*').eq('id', id);
     if (orgId) {
       query = query.eq('organization_id', orgId);
@@ -661,6 +696,7 @@ export class CampaignsRepository {
       let pending = 0;
       let dispatching = 0;
       let blocked = 0;
+      let nextRetryAt: string | null = null;
       for (const e of cEnrolls) {
         const eState = String(e.state || 'queued');
         const eOutcome = String(e.outcome || '');
@@ -677,6 +713,10 @@ export class CampaignsRepository {
           dispatching++;
         } else if (eState === 'queued' && eAttempts > 0) {
           pendingRetries++;
+          const nAt = (e as any).next_attempt_at;
+          if (nAt && (!nextRetryAt || nAt < nextRetryAt)) {
+            nextRetryAt = nAt;
+          }
         } else if (eState === 'queued') {
           pending++;
         }
@@ -686,6 +726,10 @@ export class CampaignsRepository {
       const remaining = Math.max(0, totalLeads - processedLeads);
       const effectiveCompleted = Math.max(completed, processedLeads);
       const progressPercent = totalLeads > 0 ? Math.min(100, Math.round((effectiveCompleted / totalLeads) * 100)) : 0;
+      const emailsSent = cEmails.filter((m) => ['accepted', 'delivered', 'delivery_delayed', 'sending', 'bounced', 'complained'].includes(String(m.status))).length;
+      const emailsDelivered = cEmails.filter((m) => m.status === 'delivered' || m.status === 'accepted').length;
+      const emailsBounced = cEmails.filter((m) => m.status === 'bounced' || m.status === 'failed' || m.status === 'complained').length;
+      const emailBounceRate = emailsSent > 0 ? Math.round((emailsBounced / emailsSent) * 1000) / 10 : 0;
 
       result[id] = {
         totalLeads,
@@ -696,6 +740,7 @@ export class CampaignsRepository {
         dialing,
         ringing,
         connected,
+        unanswered: noAnswer + failed,
         qualified,
         appointments: qualified,
         callbacks,
@@ -704,16 +749,19 @@ export class CampaignsRepository {
         rejected: unqualified,
         blocked,
         failed,
+        failedAnalyses: 0,
         completed: effectiveCompleted,
         progressPercent,
         unqualified,
         pendingRetries,
+        nextRetryAt,
         activeCalls,
         lastDispatchedAt,
         lastError,
-        emailsSent: cEmails.filter((m) => ['accepted', 'delivered', 'sending', 'bounced'].includes(String(m.status))).length,
-        emailsDelivered: cEmails.filter((m) => m.status === 'delivered' || m.status === 'accepted').length,
-        emailsBounced: cEmails.filter((m) => m.status === 'bounced' || m.status === 'failed').length,
+        emailsSent,
+        emailsDelivered,
+        emailsBounced,
+        emailBounceRate,
       };
     }
 
@@ -721,6 +769,9 @@ export class CampaignsRepository {
   }
 
   async delete(id: string, orgId: string): Promise<boolean> {
+    if (!isSafeUuidQueryValue(id, this.supabase)) {
+      throw new Error('Invalid campaign ID: expected a valid UUID.');
+    }
     const { error } = await this.supabase
       .from('campaigns')
       .delete()
@@ -731,6 +782,26 @@ export class CampaignsRepository {
   }
 
   async getProgress(id: string): Promise<CampaignProgressMetrics> {
+    if (!isSafeUuidQueryValue(id, this.supabase)) {
+      return {
+        totalLeads: 0,
+        attempted: 0,
+        remaining: 0,
+        connected: 0,
+        qualified: 0,
+        appointments: 0,
+        callbacks: 0,
+        dnc: 0,
+        failed: 0,
+        completed: 0,
+        progressPercent: 0,
+        unqualified: 0,
+        pendingRetries: 0,
+        emailsSent: 0,
+        emailsDelivered: 0,
+        emailsBounced: 0,
+      };
+    }
     const { data: enrollments } = await this.supabase
       .from('campaign_enrollments')
       .select('*')
@@ -837,6 +908,11 @@ export class CampaignsRepository {
 
   async addLeads(campaignId: string, leadIds: string[], orgId?: string, actorId?: string): Promise<number> {
     if (leadIds.length === 0) return 0;
+    if (!isMockDevMode() && !isSafeUuidQueryValue(campaignId, this.supabase)) {
+      throw new Error('Invalid campaignId: expected a valid database UUID.');
+    }
+    const validLeadIds = isMockDevMode() ? leadIds : filterValidUuids(leadIds, this.supabase);
+    if (validLeadIds.length === 0) return 0;
     let resolvedOrgId = orgId;
     if (!resolvedOrgId) {
       const camp = await this.getById(campaignId);
@@ -850,7 +926,7 @@ export class CampaignsRepository {
         store.campaignLeads.filter((cl) => cl.campaign_id === campaignId).map((cl) => cl.lead_id)
       );
       let added = 0;
-      for (const leadId of leadIds) {
+      for (const leadId of validLeadIds) {
         if (!existingMemberships.has(leadId)) {
           store.campaignLeads.push({
             id: `cl_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -870,11 +946,11 @@ export class CampaignsRepository {
       return added;
     }
 
-    const records = leadIds.map((leadId) => ({
+    const records = validLeadIds.map((leadId) => ({
       organization_id: resolvedOrgId,
       campaign_id: campaignId,
       lead_id: leadId,
-      enrolled_by: actorId || null,
+      enrolled_by: actorId && isSafeUuidQueryValue(actorId, this.supabase) ? actorId : null,
     }));
 
     const { error } = await this.supabase
@@ -882,7 +958,7 @@ export class CampaignsRepository {
       .upsert(records, { onConflict: 'campaign_id,lead_id', ignoreDuplicates: true });
 
     if (error) throw error;
-    return leadIds.length;
+    return validLeadIds.length;
   }
 
   async findActiveCampaign(orgId: string, excludeId?: string): Promise<CampaignRow | null> {
@@ -917,6 +993,7 @@ export class CampaignsRepository {
       const store = getDevStore();
       return store.campaignLeads.filter((cl) => cl.campaign_id === campaignId).length;
     }
+    if (!isSafeUuidQueryValue(campaignId, this.supabase)) return 0;
 
     const { count, error } = await this.supabase
       .from('campaign_enrollments')
@@ -928,6 +1005,9 @@ export class CampaignsRepository {
   }
 
   async removeLead(campaignId: string, leadId: string): Promise<boolean> {
+    if (!isSafeUuidQueryValue(campaignId, this.supabase) || !isSafeUuidQueryValue(leadId, this.supabase)) {
+      return false;
+    }
     const { error } = await this.supabase
       .from('campaign_enrollments')
       .delete()
@@ -941,6 +1021,9 @@ export class CampaignsRepository {
     campaignId: string,
     options: { status?: string; limit?: number; offset?: number } = {}
   ): Promise<{ memberships: CampaignLeadMembership[]; totalCount: number }> {
+    if (!isMockDevMode() && !isSafeUuidQueryValue(campaignId, this.supabase)) {
+      return { memberships: [], totalCount: 0 };
+    }
     let query = this.supabase
       .from('campaign_enrollments')
       .select('*', {
@@ -1420,10 +1503,10 @@ export class CampaignsRepository {
     const effectiveMax = Number(enrollmentRow?.max_attempts ?? maxAttempts);
 
     const normalizedOutcome = params.outcome.toLowerCase();
-    const isRetryable = normalizedOutcome === 'no_answer' || normalizedOutcome === 'busy';
-    const shouldRetry = isRetryable && newAttemptCount < effectiveMax;
+    const delayMinutes = computeRetryDelayMinutes(normalizedOutcome, newAttemptCount, retryDelayMinutes);
+    const shouldRetry = delayMinutes !== null && newAttemptCount < effectiveMax;
     const nextAttemptAt = shouldRetry
-      ? new Date(Date.now() + retryDelayMinutes * 60 * 1000).toISOString()
+      ? new Date(Date.now() + delayMinutes * 60 * 1000).toISOString()
       : null;
     const nextState = shouldRetry ? 'queued' : 'completed';
 
