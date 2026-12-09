@@ -1,4 +1,4 @@
-import { CallsRepository, type CallRow, type CallRecordingRow } from '@/repositories/calls.repository';
+import { CallsRepository, type CallRow, type CallRecordingRow, type HydratedCallFilterOptions } from '@/repositories/calls.repository';
 import { LeadsRepository } from '@/repositories/leads.repository';
 import { CampaignsRepository } from '@/repositories/campaigns.repository';
 import { AgentsRepository } from '@/repositories/agents.repository';
@@ -19,8 +19,11 @@ import {
   twilioStatusToEventType,
 } from '@/services/telephony/call-events';
 import { normalizePhone } from '@/lib/telephony/phone';
+import { resolveAuthorizedCallerId } from '@/lib/telephony/caller-ids';
+import { isWithinCallingWindow } from '@/lib/telephony/schedule';
 import { getClientEnv, getServerEnv, getCanaryAllowlist } from '@/lib/env';
 import { isSafeUuidQueryValue, isSyntheticManualId } from '@/lib/validation/uuid';
+import { AppError } from '@/lib/errors';
 import type { CallState, TwilioStatusCallbackPayload, TwilioRecordingCallbackPayload } from '@/services/telephony/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json, CallStatusDb } from '@/lib/supabase/types';
@@ -219,19 +222,23 @@ export class CallsService {
     const isAgentUuid = effectiveAiAgentId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveAiAgentId);
     const dbAgentId = isAgentUuid ? effectiveAiAgentId : null;
 
+    const fromNumber = env.RETELL_PHONE_NUMBER || env.TWILIO_PHONE_NUMBER || '+13027860788';
     const callRecord = await this.repo.create({
       organization_id: orgId,
       lead_id: lead.id,
       campaign_id: params.campaignId || null,
+      call_type: params.campaignId ? 'campaign' : 'manual_outbound',
       agent_id: dbAgentId,
       created_by: effectiveOperatorId,
       provider: 'live',
       direction: 'outbound',
+      from_number: fromNumber,
+      to_number: phoneNorm.e164,
       status: 'registered',
       retell_call_id: null,
       approved_at: now,
       started_at: now,
-    });
+    } as any);
 
     let retellCallId: string | null = null;
 
@@ -338,6 +345,390 @@ export class CallsService {
       retellCallId,
       provider,
     };
+  }
+
+  /**
+   * Initiates a genuine Manual Outbound Call from the Manual Dialpad.
+   *
+   * Guarantees:
+   * - Strict E.164 international phone validation.
+   * - Authorized caller ID enforcement.
+   * - Idempotency key duplicate-click protection.
+   * - Org-wide DNC protection (both linked lead AND any DNC-flagged lead matching the dialed number).
+   * - Calling-hours enforcement when configured.
+   * - Nullable lead_id for unsaved numbers (NEVER fabricates fake "Direct Dial" leads or loosely matches ambiguous numbers).
+   * - Permanent Supabase persistence of every manual call (succeeded, failed, no answer, busy, or disconnected).
+   * - Strict separation from campaign calling (campaign_id = null, call_type = 'manual_outbound').
+   */
+  async initiateManualCall(params: {
+    phoneNumber?: string | null;
+    leadId?: string | null;
+    callerId?: string | null;
+    idempotencyKey?: string | null;
+    aiAgentId?: string | null;
+    recordCall?: boolean;
+    country?: string;
+    operatorId: string;
+    organizationId: string;
+    enforceCallingHours?: boolean;
+    callingWindowStart?: string;
+    callingWindowEnd?: string;
+    callingDays?: number[];
+    timezone?: string;
+    referenceTime?: Date;
+  }) {
+    const orgId = params.organizationId ?? this.defaultOrgId;
+    const operatorId = params.operatorId?.trim();
+    if (!operatorId) {
+      throw new AppError('Operator authorization required to initiate a manual call.', 401);
+    }
+
+    // 1. Idempotency check (duplicate click / retry protection)
+    const idempotencyKey = params.idempotencyKey?.trim() || null;
+    if (idempotencyKey) {
+      const existingByKey = await this.repo.getByIdempotencyKey(idempotencyKey, orgId);
+      if (existingByKey) {
+        const existingLead = existingByKey.lead_id
+          ? await this.leadsRepo.getById(existingByKey.lead_id, orgId)
+          : null;
+        return {
+          call: existingByKey,
+          lead: existingLead,
+          destinationNumber: existingByKey.to_number || '',
+          callerId: existingByKey.from_number || '',
+          retellCallId: existingByKey.retell_call_id || null,
+          provider: 'retell',
+          deduplicated: true,
+        };
+      }
+    }
+
+    // 2. Validate & resolve optional linked lead (strict UUID + org isolation; never synthetic manual_*)
+    let lead: any = null;
+    if (params.leadId && params.leadId.trim()) {
+      const rawLeadId = params.leadId.trim();
+      if (isSyntheticManualId(rawLeadId) || !isSafeUuidQueryValue(rawLeadId, this.supabase)) {
+        throw new AppError(`Invalid leadId '${rawLeadId}': expected a valid lead UUID.`, 400);
+      }
+      lead = await this.leadsRepo.getById(rawLeadId, orgId);
+      if (!lead) {
+        throw new AppError(`Lead '${rawLeadId}' was not found in this organization.`, 404);
+      }
+      if (lead.organization_id !== orgId) {
+        throw new AppError('Unauthorized lead access: organization mismatch.', 403);
+      }
+      if (lead.is_archived || lead.deleted_at) {
+        throw new AppError(`Lead '${lead.full_name || lead.name}' is archived and cannot be called.`, 400);
+      }
+      if (lead.is_dnc || lead.status === 'dnc' || lead.do_not_call) {
+        throw new AppError(`Lead '${lead.full_name || lead.name}' is on the Do Not Call (DNC) list.`, 400);
+      }
+    }
+
+    // 3. Validate and normalize destination phone number to strict E.164
+    const rawDestination = (params.phoneNumber && params.phoneNumber.trim()) || lead?.phone_e164 || lead?.phone || '';
+    if (!rawDestination) {
+      throw new AppError('Phone number is required to place a manual call.', 400);
+    }
+    const phoneNorm = normalizePhone(rawDestination, params.country || lead?.country || 'US');
+    if (!phoneNorm.isValid || !phoneNorm.e164) {
+      throw new AppError(
+        `Invalid phone number: ${phoneNorm.reason || 'Must be a valid international E.164 number (e.g. +14155552671).'}`,
+        400
+      );
+    }
+
+    // 4. Org-wide DNC check by normalized phone number (even for unlinked direct dials!)
+    if (!lead) {
+      const dncMatch = await this.leadsRepo.findDncByPhone(phoneNorm.e164, orgId);
+      if (dncMatch) {
+        throw new AppError(
+          `Number '${phoneNorm.e164}' is on the Do Not Call (DNC) list (matched lead: ${dncMatch.full_name || dncMatch.name}).`,
+          400
+        );
+      }
+    }
+
+    // 5. Verify authorized Caller ID
+    const callerCheck = resolveAuthorizedCallerId(params.callerId);
+    if (!callerCheck.authorized || !callerCheck.callerId) {
+      throw new AppError(callerCheck.reason || 'Unauthorized outbound caller ID.', 400);
+    }
+    const fromNumber = callerCheck.callerId;
+
+    // 6. Calling-hours restriction check (respects explicit enforcement or org settings)
+    let shouldEnforceHours = Boolean(params.enforceCallingHours);
+    let windowStart = params.callingWindowStart || '08:00';
+    let windowEnd = params.callingWindowEnd || '20:00';
+    let callingDays = params.callingDays || [1, 2, 3, 4, 5, 6];
+    let orgTimezone = params.timezone || lead?.timezone || 'America/New_York';
+
+    if (params.enforceCallingHours === undefined) {
+      try {
+        const { data: orgSettingsRow } = await this.supabase
+          .from('organization_settings')
+          .select('settings')
+          .eq('organization_id', orgId)
+          .maybeSingle();
+        const cfg = (orgSettingsRow?.settings as Record<string, any>) || {};
+        if (cfg.enforce_manual_calling_hours === true) {
+          shouldEnforceHours = true;
+          if (typeof cfg.calling_window_start === 'string') windowStart = cfg.calling_window_start;
+          if (typeof cfg.calling_window_end === 'string') windowEnd = cfg.calling_window_end;
+          if (Array.isArray(cfg.calling_days)) callingDays = cfg.calling_days;
+          if (typeof cfg.timezone === 'string') orgTimezone = cfg.timezone;
+        }
+      } catch {
+        // Non-blocking if organization_settings table is unconfigured
+      }
+    }
+
+    if (shouldEnforceHours) {
+      const windowResult = isWithinCallingWindow({
+        campaignTimezone: orgTimezone,
+        leadTimezone: lead?.timezone || null,
+        callingDays,
+        callingWindowStart: windowStart,
+        callingWindowEnd: windowEnd,
+        referenceTime: params.referenceTime,
+      });
+      if (!windowResult.isWithinWindow) {
+        throw new AppError(
+          `Calling-hours restriction: ${windowResult.reasonBlocked || 'Outside permissible calling hours.'}`,
+          400
+        );
+      }
+    }
+
+    // 7. Duplicate active call protection (by leadId AND by destination E.164 phone number)
+    let activeCall = lead
+      ? await this.repo.getActiveCallForLead(lead.id, orgId)
+      : null;
+    if (!activeCall) {
+      activeCall = await this.repo.getActiveCallForPhone(phoneNorm.e164, orgId);
+    }
+    if (activeCall) {
+      const ageMs = Date.now() - new Date(activeCall.created_at).getTime();
+      if (activeCall.retell_call_id || ageMs > 15000) {
+        try {
+          const rec = await this.reconcileCall(activeCall.id, orgId);
+          if (rec.reconciled && rec.isFinal) {
+            activeCall = lead
+              ? await this.repo.getActiveCallForLead(lead.id, orgId)
+              : await this.repo.getActiveCallForPhone(phoneNorm.e164, orgId);
+          }
+        } catch {
+          // keep activeCall guard
+        }
+      }
+      if (activeCall) {
+        throw new AppError(
+          `An active call is already in progress for ${phoneNorm.e164} (Call ID: ${activeCall.id}, Status: ${activeCall.status}).`,
+          409
+        );
+      }
+    }
+
+    // 8. Canary allowlist check if canary mode is enabled
+    const env = getServerEnv();
+    const effectiveAiAgentId =
+      params.aiAgentId ||
+      env.RETELL_AGENT_ID ||
+      env.RETELL_DEFAULT_AGENT_ID ||
+      null;
+
+    if (env.RETELL_CAMPAIGN_MODE === 'canary') {
+      const allowlist = getCanaryAllowlist();
+      const isAllowed =
+        allowlist.includes(phoneNorm.e164) ||
+        (lead?.id && allowlist.includes(lead.id));
+      if (!isAllowed) {
+        throw new AppError(
+          `Canary mode active: destination number '${phoneNorm.e164}' is not on the canary allowlist.`,
+          400
+        );
+      }
+    }
+
+    if (!effectiveAiAgentId) {
+      throw new AppError('Retell AI outbound agent is not configured (RETELL_AGENT_ID missing).', 500);
+    }
+
+    // 9. Persist permanent manual call_sessions record BEFORE calling Retell provider
+    const now = new Date().toISOString();
+    const isAgentUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveAiAgentId);
+    const dbAgentId = isAgentUuid ? effectiveAiAgentId : null;
+
+    const callRecord = await this.repo.create({
+      organization_id: orgId,
+      lead_id: lead?.id || null,
+      campaign_id: null,
+      call_type: 'manual_outbound',
+      agent_id: dbAgentId,
+      created_by: operatorId,
+      provider: 'live',
+      direction: 'outbound',
+      from_number: fromNumber,
+      to_number: phoneNorm.e164,
+      status: 'registered',
+      retell_call_id: null,
+      approved_at: now,
+      started_at: now,
+      idempotency_key: idempotencyKey,
+      ai_analysis_status: 'pending',
+    } as any);
+
+    await this.repo.recordAuditLog({
+      organization_id: orgId,
+      actor_id: operatorId,
+      action: 'call.approved',
+      entity: 'call_session',
+      entity_id: callRecord.id,
+      metadata: {
+        approval_method: 'manual_dialpad',
+        call_type: 'manual_outbound',
+        approved_by: operatorId,
+        approved_at: now,
+        lead_id: lead?.id || null,
+        from_number: fromNumber,
+        destination_number: phoneNorm.e164,
+        campaign_id: null,
+      } as Json,
+    });
+
+    // 10. Resolve Retell agent & initiate real outbound call via existing Retell/Twilio integration
+    let retellAgentId = effectiveAiAgentId;
+    let agentVersionId: string | null = null;
+    try {
+      const agent = await this.agentsRepo.getById(effectiveAiAgentId, orgId);
+      if (agent) {
+        retellAgentId = agent.retell_agent_id || agent.id;
+        agentVersionId = agent.active_version_id || null;
+      }
+    } catch {
+      // Fallback to direct Retell agent ID
+    }
+
+    let retellCallId: string | null = null;
+    try {
+      const dispatchResult = await retellCallService.startOutboundCall({
+        fromNumber,
+        toNumber: phoneNorm.e164,
+        agentId: retellAgentId,
+        metadata: {
+          organizationId: orgId,
+          leadId: lead?.id || null,
+          campaignId: null,
+          agentId: effectiveAiAgentId,
+          agentVersionId,
+          rmCallId: callRecord.id,
+          operatorId,
+          callType: 'manual_outbound',
+          toNumber: phoneNorm.e164,
+        } as any,
+      });
+
+      if (dispatchResult.success && dispatchResult.providerCallId) {
+        retellCallId = dispatchResult.providerCallId;
+        const updatedCall = await this.repo.update(callRecord.id, orgId, {
+          retell_call_id: retellCallId,
+          status: 'queued',
+        });
+
+        await this.repo.logEvent({
+          organization_id: orgId,
+          call_id: callRecord.id,
+          event_type: 'call_created',
+          payload: {
+            callType: 'manual_outbound',
+            fromNumber,
+            destinationNumber: phoneNorm.e164,
+            leadId: lead?.id || null,
+            leadName: lead?.full_name || lead?.name || null,
+            provider: 'retell',
+            retellCallId,
+            approvedBy: operatorId,
+          } as unknown as Json,
+          occurred_at: now,
+        });
+
+        return {
+          call: updatedCall,
+          lead,
+          destinationNumber: phoneNorm.e164,
+          callerId: fromNumber,
+          retellCallId,
+          provider: 'retell',
+          deduplicated: false,
+        };
+      }
+
+      const failMsg = dispatchResult.error || 'Retell provider rejected outbound call request.';
+      const endedAt = new Date().toISOString();
+      await this.repo.update(callRecord.id, orgId, {
+        status: 'failed',
+        failure_reason: failMsg,
+        disconnection_reason: failMsg,
+        ended_at: endedAt,
+        ai_analysis_status: 'skipped',
+        qualification_status: 'FAILED_CALL',
+      } as any);
+      await this.repo.recordOutcome({
+        call_session_id: callRecord.id,
+        organization_id: orgId,
+        disposition: 'FAILED_CALL',
+        notes: failMsg,
+        recorded_by: operatorId,
+      });
+      await this.repo.logEvent({
+        organization_id: orgId,
+        call_id: callRecord.id,
+        event_type: 'call_failed',
+        payload: {
+          callType: 'manual_outbound',
+          destinationNumber: phoneNorm.e164,
+          error: failMsg,
+          approvedBy: operatorId,
+        } as unknown as Json,
+        occurred_at: endedAt,
+      });
+
+      throw new AppError(failMsg, 502);
+    } catch (dispatchErr: unknown) {
+      if (dispatchErr instanceof AppError) {
+        throw dispatchErr;
+      }
+      const errMessage = dispatchErr instanceof Error ? dispatchErr.message : 'Unknown Retell dispatch failure';
+      const endedAt = new Date().toISOString();
+      await this.repo.update(callRecord.id, orgId, {
+        status: 'failed',
+        failure_reason: errMessage,
+        disconnection_reason: errMessage,
+        ended_at: endedAt,
+        ai_analysis_status: 'skipped',
+        qualification_status: 'FAILED_CALL',
+      } as any);
+      await this.repo.recordOutcome({
+        call_session_id: callRecord.id,
+        organization_id: orgId,
+        disposition: 'FAILED_CALL',
+        notes: errMessage,
+        recorded_by: operatorId,
+      });
+      await this.repo.logEvent({
+        organization_id: orgId,
+        call_id: callRecord.id,
+        event_type: 'call_failed',
+        payload: {
+          callType: 'manual_outbound',
+          destinationNumber: phoneNorm.e164,
+          error: errMessage,
+          approvedBy: operatorId,
+        } as unknown as Json,
+        occurred_at: endedAt,
+      });
+      throw new AppError(errMessage, 502);
+    }
   }
 
   /**
@@ -658,6 +1049,11 @@ export class CallsService {
   async getCalls(organizationId?: string, limit: number = 50) {
     const orgId = organizationId ?? this.defaultOrgId;
     return this.repo.list(orgId, limit);
+  }
+
+  async getHydratedCalls(organizationId: string, filters: HydratedCallFilterOptions = {}) {
+    const orgId = organizationId ?? this.defaultOrgId;
+    return this.repo.listHydratedCalls(orgId, filters);
   }
 
   /**

@@ -12,9 +12,11 @@ interface ActiveCallConsoleProps {
 
 interface ConsoleRow {
   id: string;
+  leadId: string | null;
   leadName: string;
   companyName: string;
   phone: string;
+  callType: 'manual_outbound' | 'campaign';
   status: string;
   isActiveSession: boolean;
   connectedAt: string | null;
@@ -81,20 +83,24 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
         const isActive = ['queued', 'registered', 'initiated', 'ringing', 'in_progress'].includes(st);
         const connectedAt = c.connectedAt || c.connected_at || null;
         const dur = Number(c.durationSeconds ?? c.duration_seconds ?? 0);
-        const key = c.leadId || c.lead_id || c.id;
+        const leadId = c.leadId || c.lead_id || null;
+        const key = leadId || c.id;
+        const isManual = c.call_type === 'manual_outbound' || !c.campaign_id;
 
         if (!byLead.has(key)) {
           byLead.set(key, {
             id: c.id,
-            leadName: c.leadName || c.lead?.name || 'Unknown Contact',
-            companyName: c.companyName || c.lead?.company || '—',
-            phone: c.phone || c.lead?.phone || '—',
+            leadId,
+            leadName: c.leadName || c.lead?.name || (isManual ? 'Unlinked Direct Dial' : 'Unknown Contact'),
+            companyName: c.companyName || c.lead?.company || (isManual ? 'Manual Outbound' : '—'),
+            phone: c.to_number || c.phone || c.lead?.phone || '—',
+            callType: isManual ? 'manual_outbound' : 'campaign',
             status: st,
             isActiveSession: isActive,
             connectedAt,
             timestamp: c.startedAt || c.started_at || c.createdAt || c.created_at || null,
             durationSeconds: connectedAt ? dur : 0,
-            lastError: c.failureReason || c.failure_reason || null,
+            lastError: c.failureReason || c.failure_reason || c.disconnection_reason || null,
             nextRetryAt: null,
             retellCallId: c.retellCallId || c.retell_call_id || null,
           });
@@ -110,9 +116,11 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
         } else {
           byLead.set(key, {
             id: e.id,
+            leadId: e.leadId || null,
             leadName: e.lead?.fullName || 'Unknown Contact',
             companyName: e.lead?.companyName || '—',
             phone: e.lead?.phone || '—',
+            callType: 'campaign',
             status: e.callingStatus || e.state || 'queued',
             isActiveSession: false, // Never mark as active without a real call_session
             connectedAt: null,
@@ -192,6 +200,7 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
             <thead>
               <tr className="border-b border-border text-[11px] uppercase tracking-wider text-on-surface-variant">
                 <th className="py-2 pr-3">Contact</th>
+                <th className="py-2 px-3">Type</th>
                 <th className="py-2 px-3">Company</th>
                 <th className="py-2 px-3">Phone</th>
                 <th className="py-2 px-3">Status</th>
@@ -227,6 +236,17 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
                 return (
                   <tr key={row.id} className="hover:bg-surface-elevated/60">
                     <td className="py-2 pr-3 font-medium text-on-surface">{row.leadName}</td>
+                    <td className="py-2 px-3">
+                      <span
+                        className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold border ${
+                          row.callType === 'manual_outbound'
+                            ? 'bg-primary/10 text-primary border-primary/25'
+                            : 'bg-surface-secondary text-on-surface-variant border-border'
+                        }`}
+                      >
+                        {row.callType === 'manual_outbound' ? 'Manual' : 'Campaign'}
+                      </span>
+                    </td>
                     <td className="py-2 px-3 text-on-surface-variant">{row.companyName}</td>
                     <td className="py-2 px-3 font-mono text-on-surface-variant">{row.phone}</td>
                     <td className="py-2 px-3">

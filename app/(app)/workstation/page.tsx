@@ -175,30 +175,15 @@ function WorkstationCockpit() {
       }
 
       if (dialParam && dialParam.trim()) {
+        // Never fabricate synthetic manual_* lead IDs; only select an existing lead matching this exact phone if present.
         const decodedPhone = decodeURIComponent(dialParam).trim();
-        const adHocLead: QueueLead = {
-          id: leadIdParam || 'manual_' + Date.now(),
-          full_name: `Direct Dial (${decodedPhone})`,
-          phone_e164: decodedPhone,
-          phone: decodedPhone,
-          company_name: 'Manual Call',
-          status: 'new',
-          attempts: 0,
-        };
         setLeads((prev) => {
           const existingIdx = prev.findIndex((l) => (l.phone_e164 || l.phone) === decodedPhone);
           if (existingIdx >= 0) {
             setCurrentLeadIndex(existingIdx);
-            return prev;
           }
-          setCurrentLeadIndex(0);
-          return [adHocLead, ...prev];
+          return prev;
         });
-
-        if (autodialParam === 'true' && !hasAutoDialedRef.current) {
-          hasAutoDialedRef.current = true;
-          startCall(adHocLead.id as string, undefined, String(adHocLead.phone_e164 || adHocLead.phone || '')).catch(console.error);
-        }
       }
     }
 

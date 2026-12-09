@@ -1,6 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-// Note: scheduleFollowUp from '@/services/email/run-follow-up' deferred to Step 7
 import { RetellWebhookService } from '@/services/retell/RetellWebhookService';
 import type { RetellWebhookEvent } from '@/services/retell/types';
 import { checkRateLimit, rateLimitExceededResponse } from '@/lib/security/rate-limit';
@@ -37,8 +36,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Process event
-    const result = await webhookService.processWebhook(payload, rawBody, signature);
+    // 3. Process event fast (persist webhook, call status, transcript, recording immediately;
+    //    run lengthy Claude post-call analysis outside the critical webhook response window via after())
+    const result = await webhookService.processWebhook(payload, rawBody, signature, {
+      deferAnalysis: true,
+    });
 
     if (!result.success) {
       const isSignatureError = result.error?.includes('signature');
@@ -48,18 +50,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Note: Follow-up email automation and Resend dispatch are deferred to Step 7.
-    // In Step 6, Retell voice call qualification and database synchronization are complete.
-    // Follow-up email automation hook will be reconnected in Step 7.
-    /*
-    if (result.callId && !result.isDuplicate && (result.eventType === 'call_analyzed' || result.eventType === 'call_ended')) {
+    if (result.deferredAnalysis && !result.isDuplicate) {
+      const runAnalysis = result.deferredAnalysis;
       const callId = result.callId;
-      const trigger = result.eventType === 'call_analyzed' ? 'analyzed' : 'completed';
-      after(() => {
-        void scheduleFollowUp(callId, trigger).catch((error) => logFollowUpFailure(callId, error));
+      after(async () => {
+        try {
+          await runAnalysis();
+        } catch (err) {
+          console.error(`[RetellWebhook:after] Deferred Claude analysis failed for call ${callId}:`, err);
+        }
       });
     }
-    */
 
     return NextResponse.json(
       {
@@ -68,6 +69,7 @@ export async function POST(req: NextRequest) {
           isDuplicate: result.isDuplicate || false,
           eventType: result.eventType,
           callId: result.callId,
+          analysisQueued: Boolean(result.deferredAnalysis && !result.isDuplicate),
           message: result.message,
         },
       },

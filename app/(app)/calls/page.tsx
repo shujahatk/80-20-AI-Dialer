@@ -17,27 +17,29 @@ import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components
 import { callOutcomeLabel, callOutcomeTone } from '@/lib/ui/status';
 import type { Call, CallOutcome, CallStatus, TranscriptEntry } from '@/types';
 
-function mapCall(c: Record<string, unknown>): Call {
+function mapCall(c: Record<string, unknown>): Call & { callType: 'manual_outbound' | 'campaign'; isUnlinked: boolean } {
   const durationSec = Number(c.duration_seconds) || 0;
   const mins = Math.floor(durationSec / 60);
   const secs = durationSec % 60;
   const lead = c.lead as Record<string, unknown> | undefined;
   const startedAt = c.started_at ? String(c.started_at) : undefined;
   const sentiment = typeof c.sentiment === 'string' ? c.sentiment : '';
+  const isManual = c.call_type === 'manual_outbound' || !c.campaign_id;
+  const isUnlinked = !c.lead_id;
   return {
     id: String(c.id),
-    sessionId: String(c.provider_call_id || c.id),
-    leadId: String(c.lead_id || 'unknown'),
-    leadName: lead ? String(lead.full_name || lead.name || 'Direct Contact') : 'Direct Contact',
-    leadTitle: lead ? String(lead.job_title || lead.title || 'Contact') : 'Contact',
-    company: lead ? String(lead.company_name || lead.company || 'Account') : 'Account',
-    phone: lead ? String(lead.phone_e164 || lead.phone || '—') : '—',
-    campaignId: String(c.campaign_id || 'direct'),
-    campaignName: String(c.campaign_name || 'Direct Calling'),
+    sessionId: String(c.provider_call_id || c.retell_call_id || c.id),
+    leadId: String(c.lead_id || ''),
+    leadName: lead ? String(lead.full_name || lead.name || 'Direct Contact') : 'Unlinked Direct Dial',
+    leadTitle: lead ? String(lead.job_title || lead.title || 'Contact') : 'Manual Call',
+    company: lead ? String(lead.company_name || lead.company || '—') : 'Unlinked Number',
+    phone: String(c.to_number || (lead ? lead.phone_e164 || lead.phone : '') || '—'),
+    campaignId: String(c.campaign_id || 'manual'),
+    campaignName: isManual ? 'Manual Outbound' : String(c.campaign_name || 'Campaign'),
     agentId: String(c.operator_id || c.agent_id || 'operator'),
-    agentName: String(c.agent_name || 'RM AI Assistant'),
+    agentName: String((c.initiator as any)?.name || c.agent_name || 'RM AI Assistant'),
     status: (c.status || 'completed') as CallStatus,
-    outcome: (c.outcome || 'connected') as CallOutcome,
+    outcome: (c.outcome || 'completed') as CallOutcome,
     outcomeLabel: String(c.outcome || 'Completed'),
     durationSeconds: durationSec,
     durationFormatted: `${mins}:${secs.toString().padStart(2, '0')}`,
@@ -48,11 +50,14 @@ function mapCall(c: Record<string, unknown>): Call {
     sentimentLabel: sentiment && sentiment !== '—' ? sentiment : '',
     audioUrl: typeof c.recording_url === 'string' ? c.recording_url : undefined,
     transcript: [],
+    callType: isManual ? 'manual_outbound' : 'campaign',
+    isUnlinked,
   };
 }
 
 export default function CallsPage() {
-  const [calls, setCalls] = useState<Call[]>([]);
+  const [calls, setCalls] = useState<Array<Call & { callType: 'manual_outbound' | 'campaign'; isUnlinked: boolean }>>([]);
+  const [callTypeTab, setCallTypeTab] = useState<'all' | 'manual_outbound' | 'campaign'>('all');
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [selectedCallTranscripts, setSelectedCallTranscripts] = useState<TranscriptEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -63,8 +68,8 @@ export default function CallsPage() {
 
   useEffect(() => {
     async function loadCalls() {
-      const cacheKey = '/api/calls?limit=50';
-      const cached = getCachedValue<{ calls: Call[]; timestamps: Record<string, string> }>(cacheKey, 25_000);
+      const cacheKey = `/api/calls?limit=100&callType=${callTypeTab}`;
+      const cached = getCachedValue<{ calls: Array<Call & { callType: 'manual_outbound' | 'campaign'; isUnlinked: boolean }>; timestamps: Record<string, string> }>(cacheKey, 25_000);
       if (cached) {
         setCalls(cached.calls);
         setStartedAtById(cached.timestamps);
@@ -72,11 +77,11 @@ export default function CallsPage() {
       }
 
       try {
-        const res = await fetch(cacheKey);
+        const res = await fetch(cacheKey, { cache: 'no-store' });
         const json = await res.json();
         if (json.success && json.data && json.data.length > 0) {
           const timestamps: Record<string, string> = {};
-          const mapped: Call[] = json.data.map((c: Record<string, unknown>) => {
+          const mapped = json.data.map((c: Record<string, unknown>) => {
             const mappedCall = mapCall(c);
             if (c.started_at) timestamps[mappedCall.id] = String(c.started_at);
             return mappedCall;
@@ -94,7 +99,7 @@ export default function CallsPage() {
       }
     }
     loadCalls();
-  }, []);
+  }, [callTypeTab]);
 
   useEffect(() => {
     async function loadTranscripts() {
@@ -178,6 +183,29 @@ export default function CallsPage() {
         onFilterOutcome={setOutcomeFilter}
         onDateChange={setDateFilter}
       />
+      {/* Explicit Manual vs Campaign Call Separation Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: 'all', label: 'All Calls' },
+            { id: 'manual_outbound', label: 'Manual Outbound Calls' },
+            { id: 'campaign', label: 'Campaign Calls' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setCallTypeTab(tab.id)}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              callTypeTab === tab.id
+                ? 'bg-primary text-on-primary border-primary'
+                : 'bg-surface text-on-surface-variant border-border hover:text-on-surface'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
       {outcomeCounts.length > 0 && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {outcomeCounts.map(([label, count]) => (
@@ -197,6 +225,7 @@ export default function CallsPage() {
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead>Lead</TableHead>
+                <TableHead>Type</TableHead>
                 <TableHead>Number</TableHead>
                 <TableHead>Agent</TableHead>
                 <TableHead>Duration</TableHead>
@@ -207,13 +236,13 @@ export default function CallsPage() {
             <tbody>
               {isLoading ? (
                 <tr>
-                  <td colSpan={6}>
-                    <TableSkeleton rows={8} cols={6} />
+                  <td colSpan={7}>
+                    <TableSkeleton rows={8} cols={7} />
                   </td>
                 </tr>
               ) : filteredCalls.length === 0 ? (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={7}>
                     <EmptyState title="No matching calls" description="Completed calls, transcripts, and recordings will appear here." />
                   </td>
                 </tr>
@@ -227,6 +256,11 @@ export default function CallsPage() {
                     <TableCell>
                       <div className="font-semibold text-on-surface">{call.leadName}</div>
                       <div className="text-[12px] text-on-surface-variant">{call.company}</div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge tone={call.callType === 'manual_outbound' ? 'info' : 'neutral'}>
+                        {call.callType === 'manual_outbound' ? 'Manual' : call.campaignName}
+                      </Badge>
                     </TableCell>
                     <TableCell className="font-mono tabular-nums">{call.phone}</TableCell>
                     <TableCell>{call.agentName}</TableCell>

@@ -24,17 +24,28 @@ export interface HydratedCallDetail {
   lead_id: string | null;
   campaign_id: string | null;
   agent_id: string | null;
+  created_by: string | null;
+  call_type: 'manual_outbound' | 'campaign' | 'inbound';
   status: string;
   direction: string;
   started_at: string | null;
+  ringing_started_at: string | null;
+  connected_at: string | null;
   ended_at: string | null;
+  ringing_duration_seconds: number | null;
   duration_seconds: number;
   from_number: string | null;
   to_number: string | null;
   retell_call_id: string | null;
   provider_call_id: string | null;
+  failure_reason: string | null;
   disconnection_reason: string | null;
+  ai_analysis_status: string;
+  ai_analysis_error: string | null;
+  extracted_data: Record<string, unknown> | null;
+  qualification_status: string | null;
   created_at: string;
+  updated_at: string | null;
   outcome: string;
   outcome_notes: string | null;
   outcome_recorded_at: string | null;
@@ -42,6 +53,35 @@ export interface HydratedCallDetail {
   transcript_turns: Array<{ id: string; body: string; created_at: string }>;
   recording_url: string | null;
   analysis: Record<string, unknown> | null;
+  lead?: {
+    id: string;
+    name: string;
+    company: string;
+    phone: string;
+    email: string;
+    status: string;
+  } | null;
+  initiator?: {
+    id: string;
+    name: string;
+    email: string;
+  } | null;
+  campaign_name?: string | null;
+}
+
+export interface HydratedCallFilterOptions {
+  callType?: 'manual_outbound' | 'campaign' | 'all';
+  search?: string;
+  status?: string;
+  outcome?: string;
+  userId?: string;
+  leadId?: string;
+  campaignId?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  unlinkedOnly?: boolean;
+  limit?: number;
+  offset?: number;
 }
 
 export interface ListCallsOptions {
@@ -50,18 +90,23 @@ export interface ListCallsOptions {
   status?: string;
   leadId?: string;
   campaignId?: string;
+  callType?: 'manual_outbound' | 'campaign' | 'inbound';
 }
 
 export class CallsRepository {
-  constructor(private readonly supabase: SupabaseClient<Database>) {}
+  constructor(private readonly supabase: SupabaseClient<Database>) { }
 
   /**
    * Helper to enrich a raw call_sessions row with backward-compatible aliases
    */
   private enrichCallRow(row: any): CallRow {
     if (!row) return row;
+    const derivedCallType =
+      row.call_type ||
+      (row.campaign_id ? 'campaign' : row.direction === 'inbound' ? 'inbound' : 'manual_outbound');
     return {
       ...row,
+      call_type: derivedCallType,
       operator_id: row.created_by ?? row.operator_id ?? null,
       ai_agent_id: row.agent_id ?? row.ai_agent_id ?? null,
       provider_call_id: row.retell_call_id ?? row.provider_call_id ?? null,
@@ -73,7 +118,7 @@ export class CallsRepository {
    * Unsupported fields (such as operator_id, provider_metadata, recording_status) are excluded
    * or mapped to verified remote columns (created_by, agent_id, retell_call_id).
    */
-  async create(input: CallInsert): Promise<CallRow> {
+  async create(input: CallInsert & Record<string, unknown>): Promise<CallRow> {
     const createdBy = input.created_by ?? (input as any).operator_id ?? null;
     const rawAgentId = input.agent_id ?? (input as any).ai_agent_id ?? null;
     // Strict UUID validation: call_sessions.agent_id is a UUID column. Non-UUID strings (e.g. Retell agent IDs) must be null.
@@ -81,6 +126,9 @@ export class CallsRepository {
     const agentId = isAgentUuid ? rawAgentId : null;
     const retellCallId = input.retell_call_id ?? (input as any).provider_call_id ?? null;
     const now = new Date().toISOString();
+    const callType =
+      (input as any).call_type ||
+      (input.campaign_id ? 'campaign' : input.direction === 'inbound' ? 'inbound' : 'manual_outbound');
 
     // Strict remote schema projection: public.call_sessions columns only
     const payload: Record<string, unknown> = {
@@ -89,9 +137,13 @@ export class CallsRepository {
       campaign_id: input.campaign_id ?? null,
       agent_id: agentId,
       created_by: createdBy,
+      call_type: callType,
       status: input.status,
       started_at: input.started_at ?? now,
+      ringing_started_at: (input as any).ringing_started_at ?? null,
+      connected_at: input.connected_at ?? null,
       ended_at: input.ended_at ?? null,
+      ringing_duration_seconds: (input as any).ringing_duration_seconds ?? null,
       duration_seconds: input.duration_seconds ?? null,
       direction: input.direction,
       from_number: input.from_number ?? null,
@@ -102,6 +154,7 @@ export class CallsRepository {
       approved_at: input.approved_at ?? null,
       idempotency_key: input.idempotency_key ?? null,
       provider: input.provider || 'live',
+      ai_analysis_status: (input as any).ai_analysis_status ?? 'pending',
     };
 
     if (input.id) {
@@ -148,6 +201,48 @@ export class CallsRepository {
     return data ? this.enrichCallRow(data) : null;
   }
 
+  async getByIdempotencyKey(idempotencyKey: string, orgId: string): Promise<CallRow | null> {
+    if (!idempotencyKey) return null;
+    const { data, error } = await this.supabase
+      .from('call_sessions')
+      .select('*')
+      .eq('organization_id', orgId)
+      .eq('idempotency_key', idempotencyKey)
+      .maybeSingle();
+    if (error) return null;
+    return data ? this.enrichCallRow(data) : null;
+  }
+
+  async getActiveCallForPhone(phoneE164: string, orgId: string): Promise<CallRow | null> {
+    if (!phoneE164) return null;
+    const { data, error } = await this.supabase
+      .from('call_sessions')
+      .select('*')
+      .eq('organization_id', orgId)
+      .eq('to_number', phoneE164)
+      .in('status', ['registered', 'queued', 'ringing', 'in_progress'])
+      .is('ended_at', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) return null;
+    if (!data) return null;
+
+    if (data.disconnection_reason || data.ended_at) {
+      const terminalStatus = data.disconnection_reason
+        ? mapDisconnectionToCallStatus(data.disconnection_reason)
+        : 'completed';
+      void this.update(data.id, orgId, {
+        status: terminalStatus,
+        ended_at: data.ended_at || new Date().toISOString(),
+      }).catch(() => { });
+      return null;
+    }
+
+    return this.enrichCallRow(data);
+  }
+
   async getActiveCallForLead(leadId: string, orgId: string): Promise<CallRow | null> {
     const { data, error } = await this.supabase
       .from('call_sessions')
@@ -182,14 +277,18 @@ export class CallsRepository {
    * Updates an existing call session in public.call_sessions.
    * Excludes updated_at and unmapped columns not present in the remote schema.
    */
-  async update(id: string, orgId?: string, input?: CallUpdate): Promise<CallRow> {
+  async update(id: string, orgId?: string, input?: CallUpdate & Record<string, unknown>): Promise<CallRow> {
     const payload: Record<string, unknown> = {};
 
     if (input) {
       if (input.status !== undefined) payload.status = input.status;
       if (input.started_at !== undefined) payload.started_at = input.started_at;
+      if ((input as any).ringing_started_at !== undefined) payload.ringing_started_at = (input as any).ringing_started_at;
       if (input.connected_at !== undefined) payload.connected_at = input.connected_at;
       if (input.ended_at !== undefined) payload.ended_at = input.ended_at;
+      if ((input as any).ringing_duration_seconds !== undefined) {
+        payload.ringing_duration_seconds = (input as any).ringing_duration_seconds;
+      }
       if (input.duration_seconds !== undefined) payload.duration_seconds = input.duration_seconds;
       if (input.retell_call_id !== undefined) payload.retell_call_id = input.retell_call_id;
       if ((input as any).provider_call_id !== undefined && payload.retell_call_id === undefined) {
@@ -210,9 +309,14 @@ export class CallsRepository {
       }
       if (input.lead_id !== undefined) payload.lead_id = input.lead_id;
       if (input.campaign_id !== undefined) payload.campaign_id = input.campaign_id;
+      if ((input as any).call_type !== undefined) payload.call_type = (input as any).call_type;
       if (input.direction !== undefined) payload.direction = input.direction;
       if (input.provider !== undefined) payload.provider = input.provider;
       if (input.idempotency_key !== undefined) payload.idempotency_key = input.idempotency_key;
+      if ((input as any).ai_analysis_status !== undefined) payload.ai_analysis_status = (input as any).ai_analysis_status;
+      if ((input as any).ai_analysis_error !== undefined) payload.ai_analysis_error = (input as any).ai_analysis_error;
+      if ((input as any).extracted_data !== undefined) payload.extracted_data = (input as any).extracted_data;
+      if ((input as any).qualification_status !== undefined) payload.qualification_status = (input as any).qualification_status;
     }
 
     let query = this.supabase
@@ -587,11 +691,23 @@ export class CallsRepository {
   }
 
   async updateWebhookEventStatus(
-    _id: string,
-    _status: WebhookStatusDb,
-    _error?: string
+    id: string,
+    status: WebhookStatusDb,
+    error?: string
   ): Promise<void> {
-    // No-op: webhook_events table in remote schema does not maintain mutable processing_status columns
+    if (!id) return;
+    try {
+      await this.supabase
+        .from('webhook_events')
+        .update({
+          processing_status: status,
+          processing_error: error || null,
+          processed_at: status === 'processed' || status === 'failed' || status === 'ignored' ? new Date().toISOString() : null,
+        } as any)
+        .eq('id', id);
+    } catch {
+      // Non-blocking for older mock clients
+    }
   }
 
   async assignWebhookOrganization(id: string, orgId: string): Promise<void> {
@@ -770,17 +886,28 @@ export class CallsRepository {
         lead_id: c.lead_id,
         campaign_id: c.campaign_id,
         agent_id: c.agent_id,
+        created_by: c.created_by || null,
+        call_type: ((c as any).call_type || (c.campaign_id ? 'campaign' : 'manual_outbound')) as HydratedCallDetail['call_type'],
         status: c.status,
         direction: c.direction,
         started_at: c.started_at,
+        ringing_started_at: (c as any).ringing_started_at || null,
+        connected_at: c.connected_at || null,
         ended_at: c.ended_at,
+        ringing_duration_seconds: (c as any).ringing_duration_seconds ?? null,
         duration_seconds: c.duration_seconds || 0,
         from_number: c.from_number,
         to_number: c.to_number,
         retell_call_id: c.retell_call_id,
         provider_call_id: c.retell_call_id,
+        failure_reason: c.failure_reason || null,
         disconnection_reason: c.disconnection_reason,
+        ai_analysis_status: (c as any).ai_analysis_status || (analysisMetadata ? 'completed' : 'pending'),
+        ai_analysis_error: (c as any).ai_analysis_error || null,
+        extracted_data: ((c as any).extracted_data as Record<string, unknown>) || (analysisMetadata?.extracted_contact as Record<string, unknown>) || null,
+        qualification_status: (c as any).qualification_status || outcome,
         created_at: c.created_at,
+        updated_at: (c as any).updated_at || null,
         outcome,
         outcome_notes: outcomeRecord?.notes || analysisMetadata?.summary || null,
         outcome_recorded_at: outcomeRecord?.created_at || null,
@@ -790,6 +917,271 @@ export class CallsRepository {
         analysis: analysisMetadata,
       };
     });
+  }
+
+  /**
+   * Lists hydrated calls (manual, campaign, or all) with batch-joined lead, user, outcome,
+   * transcript, recording, and Claude analysis metadata. Supports search and filters cleanly.
+   */
+  async listHydratedCalls(
+    orgId: string,
+    filters: HydratedCallFilterOptions = {}
+  ): Promise<{
+    calls: HydratedCallDetail[];
+    totalCount: number;
+    users: Array<{ id: string; name: string; email: string }>;
+  }> {
+    const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
+    const offset = Math.max(filters.offset ?? 0, 0);
+
+    let query = this.supabase
+      .from('call_sessions')
+      .select('*', { count: 'exact' })
+      .eq('organization_id', orgId);
+
+    if (filters.callType === 'manual_outbound') {
+      query = query.is('campaign_id', null);
+    } else if (filters.callType === 'campaign') {
+      query = query.not('campaign_id', 'is', null);
+    }
+
+    if (filters.status && filters.status !== 'all') {
+      query = query.eq('status', filters.status as CallStatusDb);
+    }
+    if (filters.userId && filters.userId !== 'all') {
+      query = query.eq('created_by', filters.userId);
+    }
+    if (filters.leadId) {
+      query = query.eq('lead_id', filters.leadId);
+    }
+    if (filters.campaignId) {
+      query = query.eq('campaign_id', filters.campaignId);
+    }
+    if (filters.unlinkedOnly) {
+      query = query.is('lead_id', null);
+    }
+    if (filters.dateFrom) {
+      query = query.gte('created_at', filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      query = query.lte('created_at', filters.dateTo);
+    }
+
+    // When searching across phone/lead name/company or filtering by outcome, fetch up to 500 recent rows to filter accurately
+    const hasPostFilter = Boolean((filters.search && filters.search.trim()) || (filters.outcome && filters.outcome !== 'all'));
+    const fetchLimit = hasPostFilter ? 500 : limit;
+    const fetchOffset = hasPostFilter ? 0 : offset;
+
+    const { data: rawCalls, count, error } = await query
+      .order('created_at', { ascending: false })
+      .range(fetchOffset, fetchOffset + fetchLimit - 1);
+
+    if (error) throw error;
+    const calls = (rawCalls ?? []) as any[];
+    if (calls.length === 0) {
+      return { calls: [], totalCount: 0, users: [] };
+    }
+
+    const callIds = calls.map((c) => c.id);
+    const leadIds = Array.from(new Set(calls.map((c) => c.lead_id).filter(Boolean)));
+    const userIds = Array.from(new Set(calls.map((c) => c.created_by).filter(Boolean)));
+    const campaignIds = Array.from(new Set(calls.map((c) => c.campaign_id).filter(Boolean)));
+
+    const [leadsRes, profilesRes, campaignsRes, outcomesRes, transcriptsRes, recordingsRes, auditLogsRes] = await Promise.all([
+      leadIds.length > 0
+        ? this.supabase
+          .from('leads')
+          .select('id, name, company, phone, email, status')
+          .eq('organization_id', orgId)
+          .in('id', leadIds)
+        : Promise.resolve({ data: [] }),
+      userIds.length > 0
+        ? this.supabase
+          .from('profiles')
+          .select('id, display_name, email')
+          .in('id', userIds)
+        : Promise.resolve({ data: [] }),
+      campaignIds.length > 0
+        ? this.supabase
+          .from('campaigns')
+          .select('id, name')
+          .eq('organization_id', orgId)
+          .in('id', campaignIds)
+        : Promise.resolve({ data: [] }),
+      this.supabase
+        .from('call_outcomes')
+        .select('*')
+        .in('call_session_id', callIds)
+        .order('created_at', { ascending: false }),
+      this.supabase
+        .from('call_transcripts')
+        .select('*')
+        .in('call_session_id', callIds)
+        .order('created_at', { ascending: true }),
+      this.supabase
+        .from('call_recordings')
+        .select('*')
+        .in('call_session_id', callIds)
+        .order('created_at', { ascending: false }),
+      this.supabase
+        .from('audit_logs')
+        .select('*')
+        .in('action', ['call.call_analyzed', 'call.call_analysis_ready', 'call.call_analyzed_on_demand'])
+        .eq('entity', 'call_session')
+        .in('entity_id', callIds)
+        .order('created_at', { ascending: false }),
+    ]);
+
+    const leadMap = new Map<string, any>();
+    for (const l of (leadsRes.data as any[]) ?? []) leadMap.set(l.id, l);
+
+    const profileMap = new Map<string, { id: string; name: string; email: string }>();
+    for (const p of (profilesRes.data as any[]) ?? []) {
+      profileMap.set(p.id, {
+        id: p.id,
+        name: p.display_name || p.email || 'Operator',
+        email: p.email || '',
+      });
+    }
+
+    const campaignMap = new Map<string, string>();
+    for (const cmp of (campaignsRes.data as any[]) ?? []) campaignMap.set(cmp.id, cmp.name);
+
+    const outcomeMap = new Map<string, any>();
+    for (const o of (outcomesRes.data as any[]) ?? []) {
+      if (!outcomeMap.has(o.call_session_id)) outcomeMap.set(o.call_session_id, o);
+    }
+
+    const transcriptMap = new Map<string, any[]>();
+    for (const t of (transcriptsRes.data as any[]) ?? []) {
+      const arr = transcriptMap.get(t.call_session_id) || [];
+      arr.push(t);
+      transcriptMap.set(t.call_session_id, arr);
+    }
+
+    const recordingMap = new Map<string, string>();
+    for (const r of (recordingsRes.data as any[]) ?? []) {
+      if (!recordingMap.has(r.call_session_id)) {
+        recordingMap.set(r.call_session_id, r.external_url || r.storage_path || '');
+      }
+    }
+
+    const analysisMap = new Map<string, any>();
+    for (const a of (auditLogsRes.data as any[]) ?? []) {
+      if (!analysisMap.has(a.entity_id)) analysisMap.set(a.entity_id, a.metadata);
+    }
+
+    let hydrated: HydratedCallDetail[] = calls.map((c) => {
+      const leadRow = c.lead_id ? leadMap.get(c.lead_id) : null;
+      const outcomeRecord = outcomeMap.get(c.id);
+      const callTranscripts = transcriptMap.get(c.id) || [];
+      const joinedTranscript = callTranscripts.map((t) => t.body).join('\n');
+      const analysisMetadata = analysisMap.get(c.id) || null;
+      const derivedCallType = (c.call_type || (c.campaign_id ? 'campaign' : 'manual_outbound')) as HydratedCallDetail['call_type'];
+
+      const outcome =
+        outcomeRecord?.disposition ||
+        c.qualification_status ||
+        analysisMetadata?.call_outcome ||
+        analysisMetadata?.qualification?.outcome ||
+        (c.status === 'completed' ? 'COMPLETED' : String(c.status || 'unknown').toUpperCase());
+
+      return {
+        id: c.id,
+        organization_id: c.organization_id,
+        lead_id: c.lead_id || null,
+        campaign_id: c.campaign_id || null,
+        agent_id: c.agent_id || null,
+        created_by: c.created_by || null,
+        call_type: derivedCallType,
+        status: c.status,
+        direction: c.direction,
+        started_at: c.started_at || null,
+        ringing_started_at: c.ringing_started_at || null,
+        connected_at: c.connected_at || null,
+        ended_at: c.ended_at || null,
+        ringing_duration_seconds: c.ringing_duration_seconds ?? null,
+        duration_seconds: c.duration_seconds || 0,
+        from_number: c.from_number || null,
+        to_number: c.to_number || leadRow?.phone || null,
+        retell_call_id: c.retell_call_id || null,
+        provider_call_id: c.retell_call_id || null,
+        failure_reason: c.failure_reason || null,
+        disconnection_reason: c.disconnection_reason || null,
+        ai_analysis_status: c.ai_analysis_status || (analysisMetadata ? 'completed' : 'pending'),
+        ai_analysis_error: c.ai_analysis_error || null,
+        extracted_data: (c.extracted_data as Record<string, unknown>) || (analysisMetadata?.extracted_contact as Record<string, unknown>) || null,
+        qualification_status: c.qualification_status || outcome,
+        created_at: c.created_at,
+        updated_at: c.updated_at || null,
+        outcome,
+        outcome_notes: outcomeRecord?.notes || analysisMetadata?.summary || null,
+        outcome_recorded_at: outcomeRecord?.created_at || null,
+        transcript: joinedTranscript || null,
+        transcript_turns: callTranscripts.map((t) => ({ id: t.id, body: t.body, created_at: t.created_at })),
+        recording_url: recordingMap.get(c.id) || null,
+        analysis: analysisMetadata,
+        lead: leadRow
+          ? {
+            id: leadRow.id,
+            name: leadRow.name || 'Unnamed lead',
+            company: leadRow.company || '',
+            phone: leadRow.phone || '',
+            email: leadRow.email || '',
+            status: leadRow.status || 'NEW',
+          }
+          : null,
+        initiator: c.created_by ? profileMap.get(c.created_by) || null : null,
+        campaign_name: c.campaign_id ? campaignMap.get(c.campaign_id) || 'Campaign' : null,
+      };
+    });
+
+    if (filters.search && filters.search.trim()) {
+      const q = filters.search.trim().toLowerCase();
+      const qDigits = q.replace(/\D/g, '');
+      hydrated = hydrated.filter((item) => {
+        const hay = [
+          item.to_number,
+          item.from_number,
+          item.lead?.name,
+          item.lead?.company,
+          item.lead?.phone,
+          item.lead?.email,
+          item.retell_call_id,
+          item.outcome,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (hay.includes(q)) return true;
+        if (qDigits.length >= 4) {
+          const phoneDigits = `${item.to_number || ''} ${item.lead?.phone || ''}`.replace(/\D/g, '');
+          if (phoneDigits.includes(qDigits)) return true;
+        }
+        return false;
+      });
+    }
+
+    if (filters.outcome && filters.outcome !== 'all') {
+      const wanted = filters.outcome.trim().toUpperCase();
+      hydrated = hydrated.filter((item) => {
+        const out = String(item.outcome || '').toUpperCase();
+        const qual = String(item.qualification_status || '').toUpperCase();
+        if (wanted === 'FAILED_CALL' || wanted === 'FAILED') {
+          return out === 'FAILED' || out === 'FAILED_CALL' || qual === 'FAILED' || qual === 'FAILED_CALL';
+        }
+        return out === wanted || qual === wanted;
+      });
+    }
+
+    const totalCount = hasPostFilter ? hydrated.length : (count ?? hydrated.length);
+    const paged = hasPostFilter ? hydrated.slice(offset, offset + limit) : hydrated;
+
+    return {
+      calls: paged,
+      totalCount,
+      users: Array.from(profileMap.values()),
+    };
   }
 
   /**
@@ -806,7 +1198,7 @@ export class CallsRepository {
       this.supabase
         .from('audit_logs')
         .select('*')
-        .in('action', ['call.call_analyzed', 'call.call_analysis_ready'])
+        .in('action', ['call.call_analyzed', 'call.call_analysis_ready', 'call.call_analyzed_on_demand'])
         .eq('entity', 'call_session')
         .eq('entity_id', callSessionId)
         .order('created_at', { ascending: false })
@@ -819,6 +1211,7 @@ export class CallsRepository {
 
     const outcomeDisposition =
       outcome?.disposition ||
+      (call as any).qualification_status ||
       (analysisMetadata?.call_outcome as string) ||
       ((analysisMetadata?.qualification as any)?.outcome as string) ||
       (call.status === 'completed' ? 'COMPLETED' : call.status.toUpperCase());
@@ -829,17 +1222,28 @@ export class CallsRepository {
       lead_id: call.lead_id,
       campaign_id: call.campaign_id,
       agent_id: call.agent_id,
+      created_by: call.created_by || null,
+      call_type: ((call as any).call_type || (call.campaign_id ? 'campaign' : 'manual_outbound')) as HydratedCallDetail['call_type'],
       status: call.status,
       direction: call.direction,
       started_at: call.started_at,
+      ringing_started_at: (call as any).ringing_started_at || null,
+      connected_at: call.connected_at || null,
       ended_at: call.ended_at,
+      ringing_duration_seconds: (call as any).ringing_duration_seconds ?? null,
       duration_seconds: call.duration_seconds || 0,
       from_number: call.from_number,
       to_number: call.to_number,
       retell_call_id: call.retell_call_id,
       provider_call_id: call.retell_call_id,
+      failure_reason: call.failure_reason || null,
       disconnection_reason: call.disconnection_reason,
+      ai_analysis_status: (call as any).ai_analysis_status || (analysisMetadata ? 'completed' : 'pending'),
+      ai_analysis_error: (call as any).ai_analysis_error || null,
+      extracted_data: ((call as any).extracted_data as Record<string, unknown>) || (analysisMetadata?.extracted_contact as Record<string, unknown>) || null,
+      qualification_status: (call as any).qualification_status || outcomeDisposition,
       created_at: call.created_at,
+      updated_at: (call as any).updated_at || null,
       outcome: outcomeDisposition,
       outcome_notes: outcome?.notes || (analysisMetadata?.summary as string) || null,
       outcome_recorded_at: outcome?.created_at || null,

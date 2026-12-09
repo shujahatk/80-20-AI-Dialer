@@ -97,6 +97,8 @@ export function retellEventToNormalizedType(
 ): NormalizedRMCallEventType {
   switch (retellEvent) {
     case 'call_started':
+      return 'call_ringing';
+    case 'call_connected':
       return 'call_connected';
     case 'transcript_updated':
       return 'transcript_updated';

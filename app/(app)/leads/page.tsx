@@ -39,6 +39,7 @@ function LeadsContent() {
   const actionParam = searchParams.get('action') || searchParams.get('view');
   const initialStatusParam = searchParams.get('status');
   const initialSearchParam = searchParams.get('search');
+  const initialLeadIdParam = searchParams.get('leadId');
 
   if (actionParam === 'import') {
     return <CsvImportStudio />;
@@ -50,9 +51,10 @@ function LeadsContent() {
 
   return (
     <LeadsMainTable
-      key={`${initialStatusParam || 'all'}-${initialSearchParam || 'all'}`}
+      key={`${initialStatusParam || 'all'}-${initialSearchParam || 'all'}-${initialLeadIdParam || 'none'}`}
       initialStatus={initialStatusParam}
       initialSearch={initialSearchParam}
+      initialLeadId={initialLeadIdParam}
     />
   );
 }
@@ -60,9 +62,11 @@ function LeadsContent() {
 function LeadsMainTable({
   initialStatus,
   initialSearch,
+  initialLeadId,
 }: {
   initialStatus?: string | null;
   initialSearch?: string | null;
+  initialLeadId?: string | null;
 }) {
   const router = useRouter();
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -96,7 +100,7 @@ function LeadsMainTable({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [allFilteredSelected, setAllFilteredSelected] = useState(false);
   const [userRole, setUserRole] = useState<string>('agent');
-  const [selectedLeadIdForDrawer, setSelectedLeadIdForDrawer] = useState<string | null>(null);
+  const [selectedLeadIdForDrawer, setSelectedLeadIdForDrawer] = useState<string | null>(initialLeadId || null);
   const [drawerInitialEditMode, setDrawerInitialEditMode] = useState(false);
   const [leadToDelete, setLeadToDelete] = useState<Lead | null>(null);
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
@@ -279,8 +283,10 @@ function LeadsMainTable({
       showToast(`Cannot dial ${lead.name}: Prospect is marked Do-Not-Call (DNC).`);
       return;
     }
-    showToast(`Opening dialer workstation for ${lead.name}...`);
-    router.push(`/workstation?leadId=${encodeURIComponent(lead.id)}&dial=${encodeURIComponent(lead.phone)}&autodial=true`);
+    showToast(`Opening Manual Dialpad for ${lead.name}...`);
+    router.push(
+      `/workstation?action=dial&leadId=${encodeURIComponent(lead.id)}&phone=${encodeURIComponent(lead.phone || '')}`
+    );
   };
 
   const handleConfirmSingleDelete = async (opts?: { permanent?: boolean }) => {
@@ -619,11 +625,15 @@ function LeadsMainTable({
         <AddLeadModal
           isOpen={isAddLeadOpen}
           onClose={() => setIsAddLeadOpen(false)}
-          onLeadCreated={() => {
+          onLeadCreated={(created) => {
             invalidateCachePrefix('/api/leads');
             invalidateCachePrefix('/api/analytics');
-            showToast('Lead created successfully');
+            showToast(created ? `Lead "${created.name}" created successfully.` : 'Lead created successfully.');
             fetchLeads({ force: true });
+          }}
+          onSelectExistingLead={(existingId) => {
+            setDrawerInitialEditMode(false);
+            setSelectedLeadIdForDrawer(existingId);
           }}
         />
 

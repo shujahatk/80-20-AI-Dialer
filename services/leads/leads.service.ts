@@ -40,6 +40,17 @@ import type { Lead, LeadStatus } from '@/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json, LeadStatusDb } from '@/lib/supabase/types';
 
+export class DuplicateLeadError extends AppError {
+  public readonly code = 'DUPLICATE_EMAIL';
+  public readonly existingLead: Lead;
+
+  constructor(existingLead: Lead, email: string) {
+    super(`A lead with email "${email}" already exists in this organization (${existingLead.name}).`, 409);
+    this.name = 'DuplicateLeadError';
+    this.existingLead = existingLead;
+  }
+}
+
 export interface HydratedLeadDetails extends Lead {
   notesList?: HydratedLeadNote[];
   tagsList?: LeadTagRow[];
@@ -117,6 +128,9 @@ export class LeadsService {
       website: (row as any).website || '',
       city: row.city || '',
       state: (row as any).state || row.region || '',
+      country: row.country || '',
+      materialCategories: Array.isArray((row as any).material_categories) ? (row as any).material_categories : [],
+      polymerTypes: Array.isArray((row as any).polymer_types) ? (row as any).polymer_types : [],
       timezone: tzDisplay,
       localTime: '02:45 PM CST',
       fleetSize,
@@ -400,12 +414,38 @@ export class LeadsService {
     const validated = leadCreateSchema.parse(input);
     const orgId = organizationId ?? this.defaultOrgId;
 
-    // Normalization check
-    const phoneNorm = normalizePhone(validated.phone, validated.country);
-    const phoneE164 = phoneNorm.isValid && phoneNorm.e164 ? phoneNorm.e164 : validated.phoneE164;
+    // Strict phone normalization & E.164 validation
+    const phoneNorm = normalizePhone(validated.phone, validated.country || 'US');
+    const phoneE164 =
+      phoneNorm.isValid && phoneNorm.e164
+        ? phoneNorm.e164
+        : validated.phoneE164 && /^\+[1-9]\d{6,14}$/.test(validated.phoneE164)
+          ? validated.phoneE164
+          : null;
+
+    if (!phoneE164) {
+      throw new AppError(
+        phoneNorm.reason || 'Invalid phone number. Please enter a valid international E.164 or local phone number.',
+        400
+      );
+    }
+
+    const normalizedEmail = validated.email ? validated.email.trim().toLowerCase() : null;
+    const noteText = (validated.note ?? validated.initialNote ?? '').trim() || null;
+    const materialCategories = validated.materialCategories ?? [];
+    const polymerTypes = validated.polymerTypes ?? [];
+    const productSummary = [...materialCategories, ...polymerTypes].join(', ');
 
     if (this.isMockDevMode) {
       const store = getDevStore();
+      if (normalizedEmail) {
+        const dup = store.leads.find(
+          (l) => !l.is_archived && l.organization_id === orgId && (l.email || '').toLowerCase() === normalizedEmail
+        );
+        if (dup) {
+          throw new DuplicateLeadError(this.toDomain(dup), normalizedEmail);
+        }
+      }
       const newId = `ld_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const newRow: LeadRow = {
         id: newId,
@@ -421,11 +461,11 @@ export class LeadsService {
         full_name: `${validated.firstName} ${validated.lastName}`.trim(),
         company_name: validated.companyName,
         job_title: validated.jobTitle ?? '',
-        phone: validated.phone,
-        phone_e164: phoneE164 || validated.phone,
-        email: validated.email ? validated.email.toLowerCase() : null,
+        phone: phoneE164,
+        phone_e164: phoneE164,
+        email: normalizedEmail,
         country: validated.country,
-        region: validated.region ?? '',
+        region: validated.state || validated.region || '',
         city: validated.city ?? '',
         timezone: validated.timezone,
         source: validated.source,
@@ -445,13 +485,13 @@ export class LeadsService {
 
       store.leads.unshift(newRow);
 
-      if (validated.note) {
+      if (noteText) {
         store.notes[newId] = [
           {
             id: `note_${Date.now()}`,
             lead_id: newId,
             author_id: actorId ?? 'usr_operator',
-            content: validated.note,
+            content: noteText,
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
             author_name: 'Operator',
@@ -472,23 +512,35 @@ export class LeadsService {
       return this.toDomain(newRow, validated.tags || []);
     }
 
-    const leadInsert: LeadInsert = {
+    // Duplicate normalized email check within organization scope (never silently duplicate)
+    if (normalizedEmail) {
+      const existingDup = await this.repo.findByNormalizedEmail(normalizedEmail, orgId);
+      if (existingDup) {
+        throw new DuplicateLeadError(this.toDomain(existingDup), normalizedEmail);
+      }
+    }
+
+    const leadInsert: LeadInsert & Record<string, unknown> = {
       organization_id: orgId,
       created_by: actorId || null,
       first_name: validated.firstName,
       last_name: validated.lastName,
       company_name: validated.companyName,
       job_title: validated.jobTitle,
-      phone: validated.phone,
-      phone_e164: phoneE164 || validated.phone,
-      email: validated.email ? validated.email.toLowerCase() : null,
+      phone: phoneE164,
+      phone_e164: phoneE164,
+      email: normalizedEmail,
       website: validated.website || null,
       country: validated.country,
       region: validated.state || validated.region,
       city: validated.city,
       state: validated.state || validated.region || null,
+      material_categories: materialCategories,
+      polymer_types: polymerTypes,
+      product: productSummary || undefined,
+      notes: noteText || '',
       timezone: validated.timezone,
-      source: validated.source,
+      source: validated.source || 'manual_entry',
       status: validated.status,
       priority: validated.priority,
       is_dnc: validated.isDnc,
@@ -496,30 +548,51 @@ export class LeadsService {
       custom_fields: validated.customFields as Json,
     };
 
-    const row = await this.repo.create(leadInsert);
+    let row: LeadRow;
+    try {
+      row = await this.repo.create(leadInsert as LeadInsert);
+    } catch (createErr: any) {
+      if (normalizedEmail && (createErr?.code === '23505' || String(createErr?.message || '').includes('leads_org_email_active'))) {
+        const existingDup = await this.repo.findByNormalizedEmail(normalizedEmail, orgId);
+        if (existingDup) {
+          throw new DuplicateLeadError(this.toDomain(existingDup), normalizedEmail);
+        }
+      }
+      throw createErr;
+    }
 
     // Initial note if provided
-    if (validated.note && actorId) {
-      await this.notesRepo.create({
-        lead_id: row.id,
-        author_id: actorId,
-        content: validated.note,
-      });
+    if (noteText && actorId) {
+      try {
+        await this.notesRepo.create({
+          lead_id: row.id,
+          author_id: actorId,
+          content: noteText,
+        });
+      } catch {
+        // lead.notes already saved; keep lead creation resilient
+      }
     }
 
     // Assign initial tags if provided
     if (validated.tags && validated.tags.length > 0) {
       for (const tag of validated.tags) {
-        const tagRow = await this.tagsRepo.getOrCreateTag(orgId, tag);
-        await this.tagsRepo.assignTag(row.id, tagRow.id);
+        try {
+          const tagRow = await this.tagsRepo.getOrCreateTag(orgId, tag);
+          await this.tagsRepo.assignTag(row.id, tagRow.id);
+        } catch {
+          // non-blocking
+        }
       }
     }
 
-    // Audit log
-    await this.logAudit(orgId, actorId, 'lead.created', 'lead', row.id, {
+    // Audit log (entity: 'leads' so Unified Lead Timeline displays creation event)
+    await this.logAudit(orgId, actorId, 'lead.created', 'leads', row.id, {
       fullName: row.full_name,
       phone: row.phone_e164,
+      email: row.email || null,
       company: row.company_name,
+      source: validated.source || 'manual_entry',
     });
 
     return this.toDomain(row, validated.tags);
@@ -580,7 +653,16 @@ export class LeadsService {
       updatePayload.title = validated.jobTitle;
       updatePayload.job_title = validated.jobTitle;
     }
-    if (validated.email !== undefined) updatePayload.email = validated.email ? validated.email.toLowerCase() : null;
+    if (validated.email !== undefined) {
+      const nextEmail = validated.email ? validated.email.trim().toLowerCase() : null;
+      if (nextEmail && nextEmail !== (existing.email || '').trim().toLowerCase()) {
+        const dup = await this.repo.findByNormalizedEmail(nextEmail, orgId);
+        if (dup && dup.id !== id) {
+          throw new DuplicateLeadError(this.toDomain(dup), nextEmail);
+        }
+      }
+      updatePayload.email = nextEmail;
+    }
     if (validated.website !== undefined) (updatePayload as any).website = validated.website || null;
     if (validated.city !== undefined) updatePayload.city = validated.city;
     if (validated.state !== undefined) {
@@ -590,7 +672,17 @@ export class LeadsService {
       updatePayload.region = validated.region;
       (updatePayload as any).state = validated.region;
     }
-    if (validated.country) updatePayload.country = validated.country;
+    if (validated.country !== undefined) updatePayload.country = validated.country;
+    if (validated.materialCategories !== undefined) {
+      (updatePayload as any).material_categories = validated.materialCategories;
+    }
+    if (validated.polymerTypes !== undefined) {
+      (updatePayload as any).polymer_types = validated.polymerTypes;
+    }
+    if (validated.source !== undefined) updatePayload.source = validated.source;
+    if (validated.note !== undefined && validated.note !== null) {
+      (updatePayload as any).notes = validated.note;
+    }
     if (validated.timezone) updatePayload.timezone = validated.timezone;
     if (validated.status) updatePayload.status = validated.status;
     if (validated.priority) updatePayload.priority = validated.priority;
@@ -601,11 +693,12 @@ export class LeadsService {
     if (validated.dncReason !== undefined) updatePayload.dnc_reason = validated.dncReason;
 
     if (validated.phone) {
-      const phoneNorm = normalizePhone(validated.phone, validated.country ?? existing.country);
-      if (phoneNorm.isValid && phoneNorm.e164) {
-        updatePayload.phone = validated.phone;
-        updatePayload.phone_e164 = phoneNorm.e164;
+      const phoneNorm = normalizePhone(validated.phone, validated.country ?? existing.country ?? 'US');
+      if (!phoneNorm.isValid || !phoneNorm.e164) {
+        throw new AppError(phoneNorm.reason || 'Invalid phone number format.', 400);
       }
+      updatePayload.phone = phoneNorm.e164;
+      updatePayload.phone_e164 = phoneNorm.e164;
     }
 
     if (validated.customFields) {
@@ -619,7 +712,7 @@ export class LeadsService {
 
     const row = await this.repo.update(id, orgId, updatePayload);
 
-    await this.logAudit(orgId, actorId, 'lead.updated', 'lead', id, {
+    await this.logAudit(orgId, actorId, 'lead.updated', 'leads', id, {
       changedFields: Object.keys(updatePayload),
     });
 

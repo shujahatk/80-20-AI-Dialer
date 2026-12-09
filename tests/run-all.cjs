@@ -33,6 +33,7 @@ const suites = [
   { name: 'Claude Qualification Failure, Recovery & Regression Suite', file: path.join(__dirname, 'test-claude-qualification-regression.cjs') },
   { name: 'RM Group Master Campaign Automation & CRM Intelligence Suite (28 Cases)', file: path.join(__dirname, 'test-rm-group-master-automation.cjs') },
   { name: 'RM Additional Master Features Acceptance Suite (17 Cases)', file: path.join(__dirname, 'test-rm-additional-master-features.cjs') },
+  { name: 'Manual Dialpad, Permanent Call History, Call Outputs & Individual Leads Suite (17 Cases)', file: path.join(__dirname, 'test-manual-dialpad-and-leads.cjs') },
 ];
 
 let allPassed = true;

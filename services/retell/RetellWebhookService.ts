@@ -28,6 +28,7 @@ export interface WebhookProcessingResult {
   callId?: string | null;
   message?: string;
   error?: string;
+  deferredAnalysis?: () => Promise<void>;
 }
 
 export class RetellWebhookService {
@@ -88,7 +89,8 @@ export class RetellWebhookService {
   async processWebhook(
     payload: RetellWebhookEvent,
     rawBody?: string,
-    signatureHeader?: string | null
+    signatureHeader?: string | null,
+    options?: { deferAnalysis?: boolean }
   ): Promise<WebhookProcessingResult> {
     if (!payload || !payload.event || !payload.call) {
       return {
@@ -166,18 +168,23 @@ export class RetellWebhookService {
           id: metadata.rmCallId || undefined,
           organization_id: organizationId,
           campaign_id: metadata.campaignId || null,
+          call_type: metadata.campaignId ? 'campaign' : ((metadata as any).callType || 'manual_outbound'),
           lead_id: metadata.leadId || null,
           agent_id: metadata.agentId || null,
           created_by: (metadata.operatorId as string) || null,
           provider: 'live',
           retell_call_id: retellCallId,
           direction: 'outbound',
+          from_number: call.from_number || null,
+          to_number: call.to_number || (metadata as any).toNumber || null,
           status: 'registered',
           approved_at: approvedAt,
           started_at: call.start_timestamp ? new Date(call.start_timestamp).toISOString() : new Date().toISOString(),
-        });
+        } as any);
         callId = rmCall.id;
       }
+
+      let deferredAnalysis: (() => Promise<void>) | undefined;
 
       // 5. Handle Specific Retell Webhook Events
       switch (event) {
@@ -198,7 +205,10 @@ export class RetellWebhookService {
                 status: 'ringing',
                 retell_call_id: retellCallId,
                 started_at: rmCall?.started_at || startIso,
-              });
+                ringing_started_at: (rmCall as any)?.ringing_started_at || startIso,
+                ...(call.from_number && !rmCall?.from_number ? { from_number: call.from_number } : {}),
+                ...(call.to_number && !rmCall?.to_number ? { to_number: call.to_number } : {}),
+              } as any);
             }
 
             await this.callsRepo.logEvent({
@@ -226,13 +236,19 @@ export class RetellWebhookService {
               cur === 'failed' ||
               cur === 'cancelled';
             const connectedIso = rmCall?.connected_at || new Date().toISOString();
+            const ringStartIso = (rmCall as any)?.ringing_started_at || rmCall?.started_at || null;
+            const ringingDurationSec =
+              ringStartIso && !Number.isNaN(Date.parse(ringStartIso))
+                ? Math.max(0, Math.round((Date.parse(connectedIso) - Date.parse(ringStartIso)) / 1000))
+                : null;
 
             if (!isTerminal) {
               await this.callsRepo.update(callId, organizationId, {
                 status: 'in_progress',
                 retell_call_id: retellCallId,
                 connected_at: connectedIso,
-              });
+                ...(ringingDurationSec !== null ? { ringing_duration_seconds: ringingDurationSec } : {}),
+              } as any);
             }
 
             await this.callsRepo.logEvent({
@@ -245,6 +261,7 @@ export class RetellWebhookService {
                 agent_id: call.agent_id,
                 status: isTerminal ? cur : 'in_progress',
                 connected_at: connectedIso,
+                ringing_duration_seconds: ringingDurationSec,
               },
             });
           }
@@ -270,14 +287,23 @@ export class RetellWebhookService {
               ['dial_no_answer', 'dial_busy', 'dial_failed', 'user_no_answer'].includes(call.disconnection_reason || '');
 
             const durationSec = isNonConnected ? 0 : (call.duration_ms ? Math.round(call.duration_ms / 1000) : (mappedFields.duration_seconds ?? 0));
+            const endedIso = call.end_timestamp ? new Date(call.end_timestamp).toISOString() : new Date().toISOString();
+            const ringStartForEnded = (rmCall as any)?.ringing_started_at || rmCall?.started_at || null;
+            const computedRingingSec =
+              (rmCall as any)?.ringing_duration_seconds != null
+                ? (rmCall as any).ringing_duration_seconds
+                : ringStartForEnded && !rmCall?.connected_at && !Number.isNaN(Date.parse(ringStartForEnded))
+                  ? Math.max(0, Math.round((Date.parse(endedIso) - Date.parse(ringStartForEnded)) / 1000))
+                  : undefined;
 
             await this.callsRepo.update(callId, organizationId, {
               status: terminalStatus,
-              ended_at: call.end_timestamp ? new Date(call.end_timestamp).toISOString() : new Date().toISOString(),
+              ended_at: endedIso,
               duration_seconds: durationSec,
               disconnection_reason: call.disconnection_reason || null,
-              ...(isNonConnected ? { connected_at: null } : {}),
-            });
+              ...(isNonConnected ? { connected_at: null, ai_analysis_status: 'skipped' } : {}),
+              ...(computedRingingSec !== undefined ? { ringing_duration_seconds: computedRingingSec } : {}),
+            } as any);
 
             // If recording URL is available, save recording entry matching remote schema
             if (call.recording_url) {
@@ -328,16 +354,32 @@ export class RetellWebhookService {
             const existingOutcome = await this.callsRepo.getOutcomeByCallSessionId(callId);
 
             if (!existingOutcome) {
-              // If Retell included call_analysis inside call_ended, process analysis immediately!
+              // If Retell included call_analysis inside call_ended, process analysis (deferred if requested)
               if (call.call_analysis) {
-                await this.processCallAnalysis({
-                  callId,
-                  organizationId,
-                  call,
-                  externalEventId,
-                  metadata,
-                  rmCall,
-                });
+                if (options?.deferAnalysis) {
+                  await this.callsRepo.update(callId, organizationId, { ai_analysis_status: 'queued' } as any);
+                  const capturedCallId = callId;
+                  const capturedOrgId = organizationId;
+                  deferredAnalysis = async () => {
+                    await this.processCallAnalysis({
+                      callId: capturedCallId,
+                      organizationId: capturedOrgId,
+                      call,
+                      externalEventId,
+                      metadata,
+                      rmCall,
+                    });
+                  };
+                } else {
+                  await this.processCallAnalysis({
+                    callId,
+                    organizationId,
+                    call,
+                    externalEventId,
+                    metadata,
+                    rmCall,
+                  });
+                }
               } else {
                 // If no analysis yet, record non-connected outcome based on disconnection reason
                 const reason = (call.disconnection_reason || '').toLowerCase();
@@ -368,6 +410,10 @@ export class RetellWebhookService {
                     disposition: nonConnectedOutcome,
                     notes: nonConnectedNotes,
                   });
+                  await this.callsRepo.update(callId, organizationId, {
+                    qualification_status: nonConnectedOutcome === 'FAILED' ? 'FAILED_CALL' : nonConnectedOutcome,
+                    ai_analysis_status: 'skipped',
+                  } as any);
                 }
               }
             }
@@ -447,23 +493,74 @@ export class RetellWebhookService {
 
         case 'call_analyzed': {
           if (callId && organizationId) {
-            // Update session status and completion
+            // Update session status and completion; preserve recording & transcript BEFORE Claude analysis
             const durationSec = call.duration_ms ? Math.round(call.duration_ms / 1000) : undefined;
+            const mappedTerminal = call.disconnection_reason
+              ? mapDisconnectionToCallStatus(call.disconnection_reason)
+              : 'completed';
             await this.callsRepo.update(callId, organizationId, {
-              status: 'completed',
+              status: mappedTerminal,
               ended_at: call.end_timestamp ? new Date(call.end_timestamp).toISOString() : new Date().toISOString(),
               duration_seconds: durationSec,
               disconnection_reason: call.disconnection_reason || null,
-            });
+              ai_analysis_status: options?.deferAnalysis ? 'queued' : 'processing',
+            } as any);
 
-            await this.processCallAnalysis({
-              callId,
-              organizationId,
-              call,
-              externalEventId,
-              metadata,
-              rmCall,
-            });
+            if (call.recording_url) {
+              try {
+                await this.callsRepo.saveRecording({
+                  organization_id: organizationId,
+                  call_session_id: callId,
+                  storage_path: call.recording_url,
+                  external_url: call.recording_url,
+                });
+              } catch {
+                // non-blocking
+              }
+            }
+
+            try {
+              if (call.transcript) {
+                await this.callsRepo.saveTranscriptSegment({
+                  organization_id: organizationId,
+                  call_session_id: callId,
+                  body: call.transcript,
+                });
+              } else if (call.transcript_object && call.transcript_object.length > 0) {
+                const transcripts = RetellMapper.mapRetellTranscriptToRM(call.transcript_object, callId);
+                await this.callsRepo.saveTranscriptSegment({
+                  organization_id: organizationId,
+                  call_session_id: callId,
+                  body: transcripts.map((t) => `${t.speaker}: ${t.text}`).join('\n'),
+                });
+              }
+            } catch {
+              // non-blocking
+            }
+
+            if (options?.deferAnalysis) {
+              const capturedCallId = callId;
+              const capturedOrgId = organizationId;
+              deferredAnalysis = async () => {
+                await this.processCallAnalysis({
+                  callId: capturedCallId,
+                  organizationId: capturedOrgId,
+                  call,
+                  externalEventId,
+                  metadata,
+                  rmCall,
+                });
+              };
+            } else {
+              await this.processCallAnalysis({
+                callId,
+                organizationId,
+                call,
+                externalEventId,
+                metadata,
+                rmCall,
+              });
+            }
           }
           break;
         }
@@ -568,6 +665,7 @@ export class RetellWebhookService {
         eventType: event,
         callId: callId || null,
         message: `Retell event '${event}' processed successfully.`,
+        deferredAnalysis,
       };
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'Webhook processing failure';
@@ -654,48 +752,110 @@ export class RetellWebhookService {
       ? Math.round(call.duration_ms / 1000)
       : (rmCall?.duration_seconds ?? 0);
 
-    // 3. Run Claude CRM Intelligence Brain (with deterministic fallback)
-    const claudeResult = await claudeCrmIntelligenceService.analyzeCompletedCall({
-      callId,
-      retellCallId: call.call_id,
-      transcriptText,
-      retellSummary: analysis.summary,
-      retellCustomData: analysis.qualificationData,
-      retellCallOutcome: analysis.callOutcome,
-      retellLeadStatus: analysis.leadStatus,
-      retellSentiment: analysis.sentiment,
-      retellInVoicemail: analysis.inVoicemail,
-      disconnectionReason: call.disconnection_reason || null,
-      durationSeconds: durationSec,
-      callStatus: call.call_status,
-      leadContext: leadRow
-        ? {
-          id: leadRow.id,
-          name: leadRow.name || leadRow.full_name || null,
-          company: leadRow.company || leadRow.company_name || null,
-          title: leadRow.title || leadRow.job_title || null,
-          email: leadRow.email || null,
-          phone: leadRow.phone || null,
-          city: leadRow.city || null,
-          product: leadRow.product || null,
+    // 3. Persist transcript & recording FIRST so they are never lost if Claude analysis fails
+    try {
+      if (call.recording_url) {
+        const existingRec = await this.callsRepo.getRecordingByCallId(callId);
+        if (!existingRec) {
+          await this.callsRepo.saveRecording({
+            organization_id: organizationId,
+            call_session_id: callId,
+            storage_path: call.recording_url,
+            external_url: call.recording_url,
+          });
         }
-        : undefined,
-      campaignContext: campaignRow
-        ? {
-          id: campaignRow.id,
-          name: campaignRow.name,
-          desiredOutcome:
-            (campaignRow as any).desiredOutcome ||
-            (campaignCriteria as any)?.desiredOutcome ||
-            null,
-          qualificationCriteria: campaignCriteria,
-          requiredCommercialInfo:
-            (campaignRow as any).requiredCommercialInfo ||
-            unpackCampaignInstructions(campaignRow.email_instructions).requiredCommercialInfo ||
-            null,
-        }
-        : undefined,
-    });
+      }
+      if (call.transcript) {
+        await this.callsRepo.saveTranscriptSegment({
+          organization_id: organizationId,
+          call_session_id: callId,
+          body: call.transcript,
+        });
+      } else if (call.transcript_object && call.transcript_object.length > 0) {
+        const transcripts = RetellMapper.mapRetellTranscriptToRM(call.transcript_object, callId);
+        const fullText = transcripts.map((t) => `${t.speaker}: ${t.text}`).join('\n');
+        await this.callsRepo.saveTranscriptSegment({
+          organization_id: organizationId,
+          call_session_id: callId,
+          body: fullText,
+        });
+      }
+    } catch (tErr) {
+      console.warn('[RetellWebhookService] Non-blocking pre-analysis media persistence notice:', tErr);
+    }
+
+    try {
+      await this.callsRepo.update(callId, organizationId, {
+        ai_analysis_status: 'processing',
+        ai_analysis_error: null,
+      } as any);
+    } catch {
+      // non-blocking
+    }
+
+    // 4. Run Claude CRM Intelligence Brain (with resilient failure capture)
+    let claudeResult: Awaited<ReturnType<typeof claudeCrmIntelligenceService.analyzeCompletedCall>>;
+    try {
+      claudeResult = await claudeCrmIntelligenceService.analyzeCompletedCall({
+        callId,
+        retellCallId: call.call_id,
+        transcriptText,
+        retellSummary: analysis.summary,
+        retellCustomData: analysis.qualificationData,
+        retellCallOutcome: analysis.callOutcome,
+        retellLeadStatus: analysis.leadStatus,
+        retellSentiment: analysis.sentiment,
+        retellInVoicemail: analysis.inVoicemail,
+        disconnectionReason: call.disconnection_reason || null,
+        durationSeconds: durationSec,
+        callStatus: call.call_status,
+        leadContext: leadRow
+          ? {
+            id: leadRow.id,
+            name: leadRow.name || leadRow.full_name || null,
+            company: leadRow.company || leadRow.company_name || null,
+            title: leadRow.title || leadRow.job_title || null,
+            email: leadRow.email || null,
+            phone: leadRow.phone || null,
+            city: leadRow.city || null,
+            product: leadRow.product || null,
+          }
+          : undefined,
+        campaignContext: campaignRow
+          ? {
+            id: campaignRow.id,
+            name: campaignRow.name,
+            desiredOutcome:
+              (campaignRow as any).desiredOutcome ||
+              (campaignCriteria as any)?.desiredOutcome ||
+              null,
+            qualificationCriteria: campaignCriteria,
+            requiredCommercialInfo:
+              (campaignRow as any).requiredCommercialInfo ||
+              unpackCampaignInstructions(campaignRow.email_instructions).requiredCommercialInfo ||
+              null,
+          }
+          : undefined,
+      });
+    } catch (analysisErr: unknown) {
+      const errMsg = analysisErr instanceof Error ? analysisErr.message : 'Claude post-call analysis failed';
+      try {
+        await this.callsRepo.update(callId, organizationId, {
+          ai_analysis_status: 'failed',
+          ai_analysis_error: errMsg,
+        } as any);
+        await this.callsRepo.logEvent({
+          organization_id: organizationId,
+          call_id: callId,
+          event_type: 'call_analysis_failed',
+          provider_event_id: `${externalEventId}_failed`,
+          payload: { error: errMsg } as unknown as Json,
+        });
+      } catch {
+        // non-blocking
+      }
+      throw analysisErr;
+    }
 
     const claudeAnalysis = claudeResult.claudeAnalysis;
     const usedClaude = claudeAnalysis.analysisSource === 'claude_live';
@@ -743,13 +903,51 @@ export class RetellWebhookService {
 
     const finalSummary = claudeAnalysis.callSummary || qualificationEval.summary || analysis.summary || '';
 
-    // 5. Persist call outcome to public.call_outcomes
+    // 5. Persist call outcome to public.call_outcomes and structured analysis fields on call_sessions
     await this.callsRepo.recordOutcome({
       call_session_id: callId,
       organization_id: organizationId,
       disposition: qualificationEval.outcome,
       notes: finalSummary,
     });
+
+    const extractedPayload = {
+      contact_name: claudeAnalysis.contactName || analysis.contactName || null,
+      email: claudeAnalysis.email || analysis.emailAddress || null,
+      phone: claudeAnalysis.phoneNumber || analysis.directPhoneNumber || null,
+      company: claudeAnalysis.companyName || analysis.companyName || null,
+      job_title: claudeAnalysis.jobTitle || analysis.jobTitle || null,
+      department: claudeAnalysis.department || null,
+      material_category: claudeAnalysis.materialCategory || null,
+      material_or_product: claudeAnalysis.materialOrProduct || analysis.materialInterest || null,
+      polymer: claudeAnalysis.polymer || null,
+      material_grade: claudeAnalysis.materialGrade || analysis.materialGrade || null,
+      estimated_volume: claudeAnalysis.estimatedVolume || analysis.estimatedVolume || null,
+      packaging: claudeAnalysis.packaging || null,
+      location: claudeAnalysis.location || null,
+      price: claudeAnalysis.price || null,
+      price_terms: claudeAnalysis.priceTerms || null,
+      tds_available: claudeAnalysis.tdsAvailable ?? null,
+      photos_available: claudeAnalysis.photosAvailable ?? null,
+      callback_requested: claudeAnalysis.callbackRequested || analysis.callbackRequested || false,
+      callback_time: claudeAnalysis.callbackDateTime || analysis.callbackTime || null,
+      interest_level: claudeAnalysis.interestLevel || null,
+      next_action: claudeAnalysis.nextSteps || analysis.nextSteps || null,
+      summary: finalSummary,
+      confidence: claudeAnalysis.confidence ?? null,
+      analysis_source: claudeAnalysis.analysisSource,
+    };
+
+    try {
+      await this.callsRepo.update(callId, organizationId, {
+        ai_analysis_status: 'completed',
+        ai_analysis_error: null,
+        qualification_status: qualificationEval.outcome,
+        extracted_data: extractedPayload,
+      } as any);
+    } catch {
+      // Non-blocking for older mock clients
+    }
 
     // 6. Ingest transcript turns into call_transcripts if not already ingested
     try {
@@ -850,25 +1048,25 @@ export class RetellWebhookService {
           department: claudeAnalysis.department || null,
           imported_snapshot: leadRow
             ? {
-                name: leadRow.name || leadRow.full_name || null,
-                email: leadRow.email || null,
-                phone: leadRow.phone || null,
-                company: leadRow.company || leadRow.company_name || null,
-                title: leadRow.title || leadRow.job_title || null,
-              }
+              name: leadRow.name || leadRow.full_name || null,
+              email: leadRow.email || null,
+              phone: leadRow.phone || null,
+              company: leadRow.company || leadRow.company_name || null,
+              title: leadRow.title || leadRow.job_title || null,
+            }
             : null,
           discrepancies: {
             email_differs: Boolean(
               (claudeAnalysis.email || analysis.emailAddress) &&
               leadRow?.email &&
               String(claudeAnalysis.email || analysis.emailAddress).trim().toLowerCase() !==
-                String(leadRow.email).trim().toLowerCase()
+              String(leadRow.email).trim().toLowerCase()
             ),
             phone_differs: Boolean(
               (claudeAnalysis.phoneNumber || analysis.directPhoneNumber) &&
               leadRow?.phone &&
               String(claudeAnalysis.phoneNumber || analysis.directPhoneNumber).replace(/\D/g, '') !==
-                String(leadRow.phone).replace(/\D/g, '')
+              String(leadRow.phone).replace(/\D/g, '')
             ),
           },
         },

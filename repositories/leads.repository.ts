@@ -33,7 +33,7 @@ export interface LeadFilterOptions {
 }
 
 const LEAD_LIST_COLUMNS =
-  'id, organization_id, assigned_to, created_by, name, first_name, last_name, company, title, email, phone, website, city, state, status, temperature, score, deal_value, product, next_action, deleted_at, created_at, updated_at, do_not_call';
+  'id, organization_id, assigned_to, created_by, name, first_name, last_name, company, title, email, phone, website, city, state, country, material_categories, polymer_types, source, status, temperature, score, deal_value, product, next_action, notes, deleted_at, created_at, updated_at, do_not_call';
 
 /**
  * Projects an input payload to only columns physically existing on the remote 'leads' table:
@@ -87,6 +87,18 @@ export function sanitizeRemoteLeadPayload(input: Record<string, any>, isUpdate: 
     const st = input.state !== undefined ? input.state : input.region;
     clean.state = st ? String(st).trim() : null;
   }
+  if (input.country !== undefined) clean.country = input.country ? String(input.country).trim() : '';
+  if (input.material_categories !== undefined) {
+    clean.material_categories = Array.isArray(input.material_categories)
+      ? input.material_categories.map((v: unknown) => String(v).trim()).filter(Boolean)
+      : [];
+  }
+  if (input.polymer_types !== undefined) {
+    clean.polymer_types = Array.isArray(input.polymer_types)
+      ? input.polymer_types.map((v: unknown) => String(v).trim()).filter(Boolean)
+      : [];
+  }
+  if (input.source !== undefined) clean.source = input.source ? String(input.source).trim() : 'manual_entry';
   if (input.assigned_to !== undefined) clean.assigned_to = input.assigned_to;
   if (input.created_by !== undefined) clean.created_by = input.created_by;
   if (input.notes !== undefined) clean.notes = input.notes;
@@ -130,13 +142,15 @@ export class LeadsRepository {
       phone_e164: row.phone_e164 || row.phone || '',
       is_dnc: row.is_dnc ?? row.do_not_call ?? false,
       is_archived: row.is_archived ?? Boolean(row.deleted_at),
-      country: row.country || 'US',
+      country: row.country || '',
       region: row.region || row.state || '',
       city: row.city || '',
       state: row.state || row.region || '',
       website: row.website || '',
+      material_categories: Array.isArray(row.material_categories) ? row.material_categories : [],
+      polymer_types: Array.isArray(row.polymer_types) ? row.polymer_types : [],
       timezone: row.timezone || 'America/Chicago',
-      source: row.source || 'manual',
+      source: row.source || 'manual_entry',
       priority: row.priority || 'medium',
       custom_fields: row.custom_fields || {},
     } as LeadRow;
@@ -317,6 +331,41 @@ export class LeadsRepository {
     }
     const { data, error } = await query.maybeSingle();
     if (error) throw error;
+    return data ? this.enrichLeadRow(data) : null;
+  }
+
+  async findByNormalizedEmail(email: string, orgId: string): Promise<LeadRow | null> {
+    const normalized = String(email || '').trim().toLowerCase();
+    if (!normalized) return null;
+    const baseQuery: any = this.supabase
+      .from('leads')
+      .select('*')
+      .eq('organization_id', orgId)
+      .is('deleted_at', null);
+    const filteredQuery =
+      typeof baseQuery.ilike === 'function'
+        ? baseQuery.ilike('email', normalized)
+        : baseQuery.eq('email', normalized);
+    const { data, error } = await filteredQuery.limit(1).maybeSingle();
+    if (error) throw error;
+    return data ? this.enrichLeadRow(data) : null;
+  }
+
+  async findDncByPhone(phoneE164: string, orgId: string): Promise<LeadRow | null> {
+    const normalized = String(phoneE164 || '').trim();
+    if (!normalized) return null;
+    const digitsOnly = normalized.replace(/\D/g, '');
+    const candidates = Array.from(new Set([normalized, digitsOnly].filter(Boolean)));
+    const { data, error } = await this.supabase
+      .from('leads')
+      .select('*')
+      .eq('organization_id', orgId)
+      .eq('do_not_call', true)
+      .is('deleted_at', null)
+      .in('phone', candidates)
+      .limit(1)
+      .maybeSingle();
+    if (error) return null;
     return data ? this.enrichLeadRow(data) : null;
   }
 

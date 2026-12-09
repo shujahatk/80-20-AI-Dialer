@@ -94,6 +94,9 @@ export interface Lead {
   website?: string;
   city?: string;
   state?: string;
+  country?: string;
+  materialCategories?: string[];
+  polymerTypes?: string[];
   timezone?: string;
   localTime?: string;
   fleetSize?: string;

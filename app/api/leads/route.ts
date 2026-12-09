@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
-import { LeadsService } from '@/services/leads/leads.service';
+import { LeadsService, DuplicateLeadError } from '@/services/leads/leads.service';
+import { ZodError } from 'zod';
 import { sanitizeError } from '@/lib/errors';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { checkRateLimit, rateLimitExceededResponse } from '@/lib/security/rate-limit';
@@ -84,6 +85,29 @@ export async function GET(req: NextRequest) {
       headers: NO_CACHE_HEADERS,
     });
   } catch (error: unknown) {
+    if (error instanceof DuplicateLeadError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: error.code,
+          error: error.message,
+          existingLead: error.existingLead,
+        },
+        { status: 409 }
+      );
+    }
+    if (error instanceof ZodError) {
+      const firstIssue = error.issues[0];
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'VALIDATION_ERROR',
+          error: firstIssue ? `${firstIssue.path.join('.') || 'Input'}: ${firstIssue.message}` : 'Invalid lead input',
+          issues: error.issues,
+        },
+        { status: 400 }
+      );
+    }
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }
@@ -113,6 +137,29 @@ export async function POST(req: NextRequest) {
       { status: 201 }
     );
   } catch (error: unknown) {
+    if (error instanceof DuplicateLeadError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: error.code,
+          error: error.message,
+          existingLead: error.existingLead,
+        },
+        { status: 409 }
+      );
+    }
+    if (error instanceof ZodError) {
+      const firstIssue = error.issues[0];
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'VALIDATION_ERROR',
+          error: firstIssue ? `${firstIssue.path.join('.') || 'Input'}: ${firstIssue.message}` : 'Invalid lead input',
+          issues: error.issues,
+        },
+        { status: 400 }
+      );
+    }
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }

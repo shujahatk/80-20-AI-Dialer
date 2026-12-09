@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
-import { LeadsService } from '@/services/leads/leads.service';
+import { LeadsService, DuplicateLeadError } from '@/services/leads/leads.service';
+import { ZodError } from 'zod';
 import { sanitizeError } from '@/lib/errors';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { leadUpdateSchema } from '@/lib/validation';
@@ -25,7 +26,29 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ success: true, data: lead });
   } catch (error: unknown) {
-    console.error('[API /api/leads/[id] DELETE] Error:', error);
+    if (error instanceof DuplicateLeadError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: error.code,
+          error: error.message,
+          existingLead: error.existingLead,
+        },
+        { status: 409 }
+      );
+    }
+    if (error instanceof ZodError) {
+      const firstIssue = error.issues[0];
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'VALIDATION_ERROR',
+          error: firstIssue ? `${firstIssue.path.join('.') || 'Input'}: ${firstIssue.message}` : 'Invalid lead update',
+        },
+        { status: 400 }
+      );
+    }
+    console.error('[API /api/leads/[id] PATCH] Error:', error);
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }
@@ -47,7 +70,29 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ success: true, data: updated });
   } catch (error: unknown) {
-    console.error('[API /api/leads/[id] DELETE] Error:', error);
+    if (error instanceof DuplicateLeadError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: error.code,
+          error: error.message,
+          existingLead: error.existingLead,
+        },
+        { status: 409 }
+      );
+    }
+    if (error instanceof ZodError) {
+      const firstIssue = error.issues[0];
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'VALIDATION_ERROR',
+          error: firstIssue ? `${firstIssue.path.join('.') || 'Input'}: ${firstIssue.message}` : 'Invalid lead update',
+        },
+        { status: 400 }
+      );
+    }
+    console.error('[API /api/leads/[id] PATCH] Error:', error);
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }
@@ -86,7 +131,29 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
       data: archived,
     });
   } catch (error: unknown) {
-    console.error('[API /api/leads/[id] DELETE] Error:', error);
+    if (error instanceof DuplicateLeadError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: error.code,
+          error: error.message,
+          existingLead: error.existingLead,
+        },
+        { status: 409 }
+      );
+    }
+    if (error instanceof ZodError) {
+      const firstIssue = error.issues[0];
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'VALIDATION_ERROR',
+          error: firstIssue ? `${firstIssue.path.join('.') || 'Input'}: ${firstIssue.message}` : 'Invalid lead update',
+        },
+        { status: 400 }
+      );
+    }
+    console.error('[API /api/leads/[id] PATCH] Error:', error);
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });
   }
