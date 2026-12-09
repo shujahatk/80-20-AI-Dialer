@@ -25,6 +25,10 @@ const DonutChart = dynamic(
   () => import('@/components/charts/DonutChart').then((m) => m.DonutChart),
   { ssr: false }
 );
+const CampaignIntelligencePanel = dynamic(
+  () => import('@/features/analytics/CampaignIntelligencePanel').then((m) => m.CampaignIntelligencePanel),
+  { ssr: false }
+);
 
 interface DashboardData {
   kpis: {
@@ -476,6 +480,11 @@ export default function DashboardPage() {
             </Link>
           </div>
         </section>
+      </div>
+
+      {/* Campaign & Material Intelligence Dashboard */}
+      <div className="mt-5">
+        <CampaignIntelligencePanel />
       </div>
     </PageShell>
   );

@@ -428,7 +428,8 @@ async function main() {
     const sb = makeSupabaseStub({
       onQuery: (state) => {
         if (state.table === 'leads' && state.ops.some((o) => o[0] === 'update')) {
-          leadPatch = state.ops.find((o) => o[0] === 'update')[1];
+          const upd = state.ops.find((o) => o[0] === 'update')[1];
+          leadPatch = { ...(leadPatch || {}), ...upd };
           return { data: { id: LEAD_ID, organization_id: ORG_ID, ...leadPatch }, error: null };
         }
         if (state.table === 'leads' && state.ops.some((o) => o[0] === 'select')) {
@@ -492,7 +493,8 @@ async function main() {
     const sb = makeSupabaseStub({
       onQuery: (state) => {
         if (state.table === 'leads' && state.ops.some((o) => o[0] === 'update')) {
-          leadPatch = state.ops.find((o) => o[0] === 'update')[1];
+          const upd = state.ops.find((o) => o[0] === 'update')[1];
+          leadPatch = { ...(leadPatch || {}), ...upd };
           return { data: { id: LEAD_ID, organization_id: ORG_ID, ...leadPatch }, error: null };
         }
         if (state.table === 'leads' && state.ops.some((o) => o[0] === 'select')) {

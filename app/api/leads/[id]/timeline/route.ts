@@ -53,7 +53,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ success: false, error: 'Lead not found.' }, { status: 404 });
     }
 
-    const [enrollRes, callsRes, emailsRes, jobsRes, callbacksRes, leadAuditsRes] = await Promise.all([
+    const [enrollRes, callsRes, emailsRes, jobsRes, callbacksRes, leadAuditsRes, repliesRes] = await Promise.all([
       supabase
         .from('campaign_enrollments')
         .select('id, campaign_id, state, attempt_count, outcome, qualification_outcome, next_attempt_at, last_error, created_at, updated_at, campaigns(id, name)')
@@ -96,6 +96,12 @@ export async function GET(req: NextRequest, context: RouteContext) {
         .eq('entity_id', id)
         .order('created_at', { ascending: false })
         .limit(50),
+      (supabase.from('supplier_email_replies' as any) as any)
+        .select('id, from_email, subject, classification, reply_status, ai_summary, received_at')
+        .eq('organization_id', orgId)
+        .eq('lead_id', id)
+        .order('received_at', { ascending: false })
+        .limit(30),
     ]);
 
     const events: LeadTimelineEvent[] = [];
@@ -248,6 +254,25 @@ export async function GET(req: NextRequest, context: RouteContext) {
           tone: j.status === 'failed' ? 'error' : 'warning',
         });
       }
+    }
+
+    // 4b. Inbound Supplier Email Replies
+    for (const r of (repliesRes?.data as any[]) ?? []) {
+      events.push({
+        id: `supplier-reply-${r.id}`,
+        type: 'email',
+        title: `Supplier Reply (${r.classification || 'UNKNOWN'}) — ${r.subject || '(No Subject)'}`,
+        description: `From: ${r.from_email}${r.ai_summary ? ` · ${r.ai_summary}` : ''}`,
+        timestamp: r.received_at,
+        source: 'Inbound Email',
+        tone:
+          ['STOCKLIST_PROVIDED', 'OFFER_RECEIVED', 'INTERESTED', 'PRICE_NEGOTIATION'].includes(String(r.classification))
+            ? 'success'
+            : r.classification === 'UNSUBSCRIBE' || r.classification === 'NOT_INTERESTED'
+              ? 'error'
+              : 'info',
+        metadata: { replyId: r.id, classification: r.classification, replyStatus: r.reply_status },
+      });
     }
 
     // 5. Callbacks

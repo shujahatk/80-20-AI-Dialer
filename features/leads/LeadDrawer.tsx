@@ -8,6 +8,8 @@ import type { HydratedLeadNote } from '@/repositories/lead-notes.repository';
 import type { LeadTagRow } from '@/repositories/lead-tags.repository';
 import { Tabs } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
+import { LeadOpportunityScoreCard } from './LeadOpportunityScoreCard';
+import { SupplierRepliesInbox } from '@/features/emails/SupplierRepliesInbox';
 import {
   leadStatusLabel,
   leadStatusTone,
@@ -1170,6 +1172,8 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
 
               {drawerTab === 'intelligence' && (
                 <div className="flex flex-col gap-4">
+                  <LeadOpportunityScoreCard leadId={lead.id} onScoreChanged={onLeadUpdated} />
+
                   <div className="flex flex-col gap-space-xs p-space-md rounded-xl border border-border bg-surface-elevated">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
@@ -1578,10 +1582,18 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
               )}
 
               {drawerTab === 'emails' && (
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-4">
+                  {/* Inbound Supplier Email Conversations & Manual Reply */}
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-primary">
+                      Supplier Replies &amp; Conversation Thread
+                    </span>
+                    <SupplierRepliesInbox leadId={lead.id} compact />
+                  </div>
+
                   <div className="flex items-center justify-between pb-1 border-b border-border">
                     <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
-                      Email History ({leadEmails.length})
+                      Outbound Email History ({leadEmails.length})
                     </span>
                     <button
                       type="button"

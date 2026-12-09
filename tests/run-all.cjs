@@ -32,6 +32,7 @@ const suites = [
   { name: 'System Speed, Indexes & Bulk Lead/Campaign Deletion Suite', file: path.join(__dirname, 'test-speed-and-bulk-deletion.cjs') },
   { name: 'Claude Qualification Failure, Recovery & Regression Suite', file: path.join(__dirname, 'test-claude-qualification-regression.cjs') },
   { name: 'RM Group Master Campaign Automation & CRM Intelligence Suite (28 Cases)', file: path.join(__dirname, 'test-rm-group-master-automation.cjs') },
+  { name: 'RM Additional Master Features Acceptance Suite (17 Cases)', file: path.join(__dirname, 'test-rm-additional-master-features.cjs') },
 ];
 
 let allPassed = true;

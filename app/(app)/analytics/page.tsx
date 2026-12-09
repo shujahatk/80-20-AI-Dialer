@@ -13,6 +13,7 @@ import { formatDuration } from '@/lib/ui/operations-summary';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { InsightCards, type Insight } from '@/components/ui/insight-cards';
+import { CampaignIntelligencePanel } from '@/features/analytics/CampaignIntelligencePanel';
 
 export default function AnalyticsPage() {
   const { data, isLoading, updatedAt } = useOperationsSummary();
@@ -112,6 +113,8 @@ export default function AnalyticsPage() {
           <div className="text-[20px] font-semibold">{data.agents.length}</div>
         </div>
       </Card>
+
+      <CampaignIntelligencePanel />
     </PageShell>
   );
 }

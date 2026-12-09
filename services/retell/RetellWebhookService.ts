@@ -17,6 +17,7 @@ import { CampaignsService } from '@/services/campaigns/campaigns.service';
 import { evaluateCampaignPostCallQualification } from '@/services/campaigns/campaign-qualification.service';
 import { claudeCrmIntelligenceService } from '@/services/ai/claude-crm-intelligence.service';
 import { scheduleFollowUp } from '@/services/email/run-follow-up';
+import { MaterialOpportunityScoringService } from '@/services/intelligence/opportunity-scoring.service';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json, LeadStatusDb } from '@/lib/supabase/types';
 
@@ -1025,6 +1026,19 @@ export class RetellWebhookService {
         } catch (cbErr) {
           console.warn('[RetellWebhookService] Callback creation notice:', cbErr);
         }
+      }
+
+      // 8c. Automatic Material Opportunity Score Recalculation (non-blocking)
+      try {
+        const scorer = new MaterialOpportunityScoringService(this.supabase);
+        await scorer.recalculateAndPersistForLead({
+          organizationId,
+          leadId: effectiveLeadId,
+          campaignId: effectiveCampaignId,
+          triggerSource: 'call_analysis',
+        });
+      } catch {
+        // Non-blocking in case unit-test mock client does not mock material_opportunity_scores
       }
 
       // 9. Update campaign enrollment state, retry queue & trigger email automation

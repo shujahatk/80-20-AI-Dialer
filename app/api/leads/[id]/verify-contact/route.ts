@@ -3,6 +3,7 @@ import { createServerClient } from '@/lib/supabase/server';
 import { LeadsRepository } from '@/repositories/leads.repository';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { isValidUuid } from '@/lib/validation/uuid';
+import { MaterialOpportunityScoringService } from '@/services/intelligence/opportunity-scoring.service';
 import { sanitizeError } from '@/lib/errors';
 import type { Json } from '@/lib/supabase/types';
 
@@ -109,6 +110,18 @@ export async function POST(req: NextRequest, context: RouteContext) {
       });
     } catch {
       // non-blocking audit log
+    }
+
+    // Recalculate Material Opportunity Score with newly verified contact evidence
+    try {
+      const scorer = new MaterialOpportunityScoringService(supabase);
+      await scorer.recalculateAndPersistForLead({
+        organizationId: auth.organizationId,
+        leadId: id,
+        triggerSource: 'contact_verified',
+      });
+    } catch {
+      // non-blocking
     }
 
     return NextResponse.json({

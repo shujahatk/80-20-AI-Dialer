@@ -32,6 +32,7 @@ import { PageShell } from '@/components/ui/page-shell';
 import { Badge } from '@/components/ui/badge';
 import { authenticatedFetch } from '@/lib/api/client';
 import { OutcomeTemplatesEditor } from '@/features/emails/OutcomeTemplatesEditor';
+import { SupplierRepliesInbox } from '@/features/emails/SupplierRepliesInbox';
 
 interface LeadItem {
   id: string;
@@ -83,7 +84,7 @@ interface EmailHistoryItem {
 }
 
 export default function EmailWorkspacePage() {
-  const [activeTab, setActiveTab] = useState<'templates' | 'compose' | 'history'>('templates');
+  const [activeTab, setActiveTab] = useState<'templates' | 'compose' | 'replies' | 'history'>('templates');
   const [mode, setMode] = useState<'mode_a_uploaded' | 'mode_b_generated'>('mode_a_uploaded');
 
   // Campaigns & Leads Data
@@ -476,6 +477,16 @@ export default function EmailWorkspacePage() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('replies')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
+                activeTab === 'replies' ? 'bg-[#192E25] text-[#5FA788] shadow-xs' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5" />
+              <span>Supplier Replies</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('history')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
                 activeTab === 'history' ? 'bg-[#192E25] text-[#5FA788] shadow-xs' : 'text-zinc-400 hover:text-white'
@@ -526,6 +537,13 @@ export default function EmailWorkspacePage() {
 
       {/* TAB 0: OUTCOME TEMPLATES */}
       {activeTab === 'templates' && <OutcomeTemplatesEditor />}
+
+      {/* TAB 1b: SUPPLIER REPLIES & UNMATCHED INBOX */}
+      {activeTab === 'replies' && (
+        <div className="mt-6">
+          <SupplierRepliesInbox />
+        </div>
+      )}
 
       {/* TAB 1: COMPOSE & STUDIO */}
       {activeTab === 'compose' && (
