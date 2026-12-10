@@ -127,43 +127,46 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
       {/* Primary Action Buttons Row */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Mute Button */}
+          {/* Mute Button (disabled when idle — fixes B49) */}
           <button
             onClick={onMuteToggle}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors border ${isMuted
+            disabled={!isCallActive}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors border disabled:opacity-40 disabled:cursor-not-allowed ${isMuted
               ? 'bg-error/15 text-error border-error/40'
               : 'bg-surface text-on-surface hover:bg-surface-secondary border-border'
               }`}
             type="button"
-            title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+            title={!isCallActive ? 'Available during a live call' : isMuted ? 'Unmute microphone' : 'Mute microphone'}
           >
             <Icon name={isMuted ? 'mic_off' : 'mic'} size={17} />
             <span>{isMuted ? 'Muted' : 'Mute'}</span>
           </button>
 
-          {/* Keypad Toggle Button */}
+          {/* Keypad Toggle Button (disabled when idle — fixes B49) */}
           <button
             onClick={() => setShowKeypad(!showKeypad)}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors border ${showKeypad
+            disabled={!isCallActive}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors border disabled:opacity-40 disabled:cursor-not-allowed ${showKeypad
               ? 'bg-primary/15 text-primary border-primary'
               : 'bg-surface text-on-surface hover:bg-surface-secondary border-border'
               }`}
             type="button"
-            title="Open phone keypad"
+            title={!isCallActive ? 'Available during a live call' : 'Open phone keypad'}
           >
             <Icon name="dialpad" size={17} />
             <span>Keypad</span>
           </button>
 
-          {/* Pause AI Button */}
+          {/* Pause AI Button (disabled when idle — fixes B49) */}
           <button
             onClick={toggleAi}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors border ${isAiPaused
+            disabled={!isCallActive}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors border disabled:opacity-40 disabled:cursor-not-allowed ${isAiPaused
               ? 'bg-warning/15 text-warning border-warning/40'
               : 'bg-surface text-on-surface hover:bg-surface-secondary border-border'
               }`}
             type="button"
-            title={isAiPaused ? 'Resume AI Agent' : 'Pause AI Agent'}
+            title={!isCallActive ? 'Available during a live call' : isAiPaused ? 'Resume AI Agent' : 'Pause AI Agent'}
           >
             <Icon name={isAiPaused ? 'play_arrow' : 'pause'} size={17} />
             <span>{isAiPaused ? 'Resume AI' : 'Pause AI'}</span>
@@ -216,32 +219,32 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
       <div className="pt-2.5 border-t border-border flex items-center justify-between flex-wrap gap-2.5">
         <div className="flex items-center gap-2.5 flex-wrap">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-on-surface-muted uppercase tracking-wider">
-            <Icon name="psychology" size={15} className="text-[#4E8B72]" />
-            <span>AI Decision Engine:</span>
+            <Icon name="psychology" size={15} className="text-primary" />
+            <span>Call Outcome:</span>
           </div>
 
           {isCallActive ? (
             <div className="flex items-center gap-2 px-3 py-1 rounded-md bg-surface text-on-surface-variant text-[12.5px] border border-border">
-              <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
-              <span>Call in progress · Live conversational extraction</span>
+              <span className="h-2 w-2 rounded-full bg-warning animate-pulse"></span>
+              <span>On call · capturing notes automatically</span>
             </div>
           ) : aiOutcome ? (
             <div className={`flex items-center gap-2 px-3 py-1 rounded-md text-[12.5px] font-semibold border ${getOutcomeBadgeStyle(aiOutcome)}`}>
               <span>{aiOutcome}</span>
               {aiConfidence !== null && aiConfidence !== undefined && (
                 <span className="text-[11px] opacity-80 tabular-nums">
-                  ({Math.round(aiConfidence * 100)}% conf)
+                  ({Math.round(aiConfidence * 100)}%)
                 </span>
               )}
             </div>
           ) : analysisStatus === 'pending' ? (
             <div className="flex items-center gap-2 px-3 py-1 rounded-md bg-surface text-on-surface-variant text-[12.5px] border border-border">
-              <span className="h-2 w-2 rounded-full bg-blue-400 animate-spin"></span>
-              <span>Claude post-call analysis pending...</span>
+              <span className="h-2 w-2 rounded-full bg-primary animate-spin"></span>
+              <span>Preparing call summary...</span>
             </div>
           ) : (
             <div className="px-3 py-1 rounded-md bg-surface text-on-surface-muted text-[12px] border border-border">
-              No outcome recorded yet (Automatic on call completion)
+              Outcome updates automatically when a call ends
             </div>
           )}
 
@@ -260,9 +263,9 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
               onClick={handleTriggerReanalyze}
               disabled={isReanalyzing || isCallActive}
               className="px-2.5 py-1 rounded-md text-[11.5px] font-medium border border-border bg-surface hover:bg-surface-secondary text-on-surface-variant transition-colors disabled:opacity-50"
-              title="Re-run Claude post-call intelligence analysis"
+              title="Re-run call summary and extraction"
             >
-              {isReanalyzing ? 'Analyzing...' : 'Re-analyze'}
+              {isReanalyzing ? 'Analyzing...' : 'Re-run analysis'}
             </button>
           )}
 
@@ -270,66 +273,76 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
             type="button"
             onClick={() => setShowOverrideModal(true)}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] font-medium border border-border bg-surface hover:bg-surface-secondary text-on-surface-variant transition-colors"
-            title="Admin Override: modify outcome with mandatory audit justification"
+            title="Change call outcome with an audit reason"
           >
             <Icon name="tune" size={13} />
-            <span>Admin Override</span>
+            <span>Change outcome</span>
           </button>
         </div>
       </div>
 
-      {/* Admin Override Dialog Modal */}
+      {/* Change Outcome Modal (matches app theme — fixes B50) */}
       {showOverrideModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-xl border border-border bg-[#131916] p-5 shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setShowOverrideModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center gap-2">
-                <Icon name="gavel" size={18} className="text-[#4E8B72]" />
-                <h3 className="text-[14px] font-semibold text-white">Admin Outcome Override</h3>
+                <Icon name="gavel" size={18} className="text-primary" />
+                <h3 className="text-[14px] font-semibold text-on-surface">Change Call Outcome</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close modal"
                 onClick={() => setShowOverrideModal(false)}
-                className="text-zinc-400 hover:text-white"
+                className="text-on-surface-variant hover:text-on-surface"
               >
                 ✕
               </button>
             </div>
 
             <form onSubmit={handleOverrideSubmit} className="mt-4 flex flex-col gap-4">
-              <p className="text-[12px] text-zinc-400">
-                This will authoritatively override the AI decision in the CRM and record an immutable event in the audit log.
+              <p className="text-[12px] text-on-surface-variant">
+                Update the outcome for this call and record your reason in the activity log.
               </p>
 
               <div>
-                <label className="block text-[12px] font-medium text-zinc-300 mb-1">
-                  Target Outcome
+                <label className="block text-[12px] font-medium text-on-surface mb-1">
+                  New Outcome
                 </label>
                 <select
                   value={overrideOutcome}
                   onChange={(e) => setOverrideOutcome(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[13px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                  className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
                 >
-                  <option value="QUALIFIED">QUALIFIED (Technical Evaluation)</option>
-                  <option value="COMMERCIAL_DISCUSSION">COMMERCIAL DISCUSSION (Proposal Requested)</option>
-                  <option value="NEEDS_REVIEW">NEEDS REVIEW (Engaged / Partial Spec)</option>
-                  <option value="CALLBACK_REQUESTED">CALLBACK REQUESTED</option>
-                  <option value="NOT_INTERESTED">NOT INTERESTED</option>
-                  <option value="DO_NOT_CALL">DO NOT CALL (DNC)</option>
+                  <option value="QUALIFIED">Interested: has material</option>
+                  <option value="CALLBACK_REQUESTED">Callback requested</option>
+                  <option value="NOT_INTERESTED">Not interested / no material</option>
+                  <option value="WRONG_CONTACT">Wrong contact / gatekeeper</option>
+                  <option value="HUNG_UP_EARLY">Hung up early</option>
+                  <option value="NO_ANSWER">No answer</option>
+                  <option value="VOICEMAIL">Voicemail</option>
+                  <option value="BUSY">Busy</option>
+                  <option value="DO_NOT_CALL">Do Not Call</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-[12px] font-medium text-zinc-300 mb-1">
-                  Justification / Reason (Mandatory for Audit Trail)
+                <label className="block text-[12px] font-medium text-on-surface mb-1">
+                  Reason (required)
                 </label>
                 <textarea
                   required
                   rows={3}
                   value={overrideReason}
                   onChange={(e) => setOverrideReason(e.target.value)}
-                  placeholder="Explain why human judgment differs from automated analysis..."
-                  className="w-full rounded-lg border border-border bg-[#0B0F10] p-2.5 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden placeholder:text-zinc-600"
+                  placeholder="Explain why you are updating this outcome..."
+                  className="w-full rounded-lg border border-border bg-surface-secondary p-2.5 text-[12.5px] text-on-surface focus:border-primary focus:outline-none placeholder:text-on-surface-muted"
                 />
               </div>
 
@@ -337,16 +350,16 @@ export const CallControlsBar: React.FC<CallControlsBarProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowOverrideModal(false)}
-                  className="px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-zinc-400 hover:text-white"
+                  className="px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-on-surface-variant hover:text-on-surface"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingOverride || overrideReason.trim().length < 3}
-                  className="px-4 py-1.5 rounded-lg text-[12.5px] font-semibold bg-[#4E8B72] hover:bg-[#5FA788] disabled:opacity-50 text-white transition-colors"
+                  className="px-4 py-1.5 rounded-lg text-[12.5px] font-semibold bg-primary hover:bg-primary-hover disabled:opacity-50 text-on-primary transition-colors"
                 >
-                  {isSubmittingOverride ? 'Saving...' : 'Confirm Override'}
+                  {isSubmittingOverride ? 'Saving...' : 'Save Outcome'}
                 </button>
               </div>
             </form>

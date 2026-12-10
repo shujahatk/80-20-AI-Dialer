@@ -1,6 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
+import { toCanonicalOutcome, CANONICAL_OUTCOMES } from '@/lib/telephony/canonical-outcomes';
+import { formatBrusselsDateTime } from '@/lib/telephony/timezone';
+import { getServerEnv } from '@/lib/env';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+function getBrusselsDayStartIso(now: Date = new Date()): string {
+  // Compute today's 00:00 in Europe/Brussels cleanly
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Brussels',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const y = parts.find((p) => p.type === 'year')?.value || String(now.getUTCFullYear());
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  // CET is +01:00 in winter / +02:00 in summer — approximate midnight UTC adjusted cleanly
+  const probe = new Date(`${y}-${m}-${d}T00:00:00Z`);
+  return new Date(probe.getTime() - 2 * 3600 * 1000).toISOString();
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -17,13 +39,15 @@ export async function GET(request: NextRequest) {
     let endDate: Date = now;
 
     if (range === 'today') {
-      startDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      startDate = new Date(getBrusselsDayStartIso(now));
     } else if (range === '7d') {
       startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     } else if (range === '30d') {
       startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     } else if (range === 'month') {
       startDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    } else if (range === 'all') {
+      startDate = new Date('2020-01-01T00:00:00Z');
     } else if (range === 'custom' && customStart) {
       startDate = new Date(customStart);
       if (customEnd) endDate = new Date(customEnd);
@@ -33,76 +57,83 @@ export async function GET(request: NextRequest) {
 
     const startIso = startDate.toISOString();
     const endIso = endDate.toISOString();
+    const todayStartIso = getBrusselsDayStartIso(now);
 
-    const supabase = await createServerClient();
+    const supabase = await createServerClient(request);
     const orgId = auth.organizationId;
 
-    // Fast path: 1 single Postgres aggregation RPC (avoids downloading all tables)
-    if (orgId && typeof (supabase as any).rpc === 'function') {
-      try {
-        const { data: rpcData, error: rpcError } = await (supabase.rpc as any)('get_dashboard_analytics', {
-          p_org_id: orgId,
-          p_start: startIso,
-          p_end: endIso,
-        });
-        if (!rpcError && rpcData && typeof rpcData === 'object' && (rpcData as any).kpis) {
-          return NextResponse.json(
-            {
-              success: true,
-              data: {
-                ...(rpcData as any),
-                range: {
-                  type: range,
-                  startDate: startIso,
-                  endDate: endIso,
-                },
-              },
-            },
-            {
-              headers: {
-                'Cache-Control': 'private, max-age=15, stale-while-revalidate=30',
-              },
-            }
-          );
+    // Unified single-source-of-truth queries (Section 4 — fixes B10 & B11)
+    const [leadsRes, callsRes, liveCallsRes, callbacksRes, campaignsRes, enrollmentsRes, emailsRes] = await Promise.all([
+      supabase
+        .from('leads')
+        .select('id, name, company, phone, status, qualification, do_not_call, attempts_count, last_outcome')
+        .eq('organization_id', orgId)
+        .is('deleted_at', null),
+      supabase
+        .from('call_sessions')
+        .select('id, lead_id, campaign_id, status, canonical_outcome, answered_by_human, needs_review, started_at, connected_at, ended_at, duration_seconds, disconnection_reason, retell_call_id, to_number, summary, created_at')
+        .eq('organization_id', orgId)
+        .gte('started_at', startIso)
+        .lte('started_at', endIso)
+        .order('started_at', { ascending: false }),
+      supabase
+        .from('call_sessions')
+        .select('id, lead_id, campaign_id, status, to_number, started_at, connected_at, created_at')
+        .eq('organization_id', orgId)
+        .in('status', ['queued', 'ringing', 'in_progress'] as any)
+        .is('ended_at', null)
+        .order('created_at', { ascending: false })
+        .limit(10),
+      supabase
+        .from('callbacks')
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', orgId)
+        .eq('status', 'pending'),
+      supabase
+        .from('campaigns')
+        .select('id, name, status')
+        .eq('organization_id', orgId)
+        .is('deleted_at', null),
+      supabase
+        .from('campaign_enrollments')
+        .select('campaign_id, lead_id, state')
+        .eq('organization_id', orgId),
+      supabase
+        .from('email_messages')
+        .select('id, status, created_at')
+        .eq('organization_id', orgId)
+        .gte('created_at', startIso)
+        .lte('created_at', endIso),
+    ]);
+
+    const leads = (leadsRes.data || []) as any[];
+    const callSessions = (callsRes.data || []) as any[];
+    const liveCallsRaw = (liveCallsRes.data || []) as any[];
+    const callbacksCount = callbacksRes.count ?? 0;
+    const campaigns = (campaignsRes.data || []) as any[];
+    const enrollments = (enrollmentsRes.data || []) as any[];
+    const emails = (emailsRes.data || []) as any[];
+
+    const leadById = new Map<string, any>();
+    for (const l of leads) leadById.set(l.id, l);
+
+    // Fetch latest call_outcomes for these sessions as fallback when canonical_outcome isn't set yet
+    const sessionIds = callSessions.map((c) => c.id);
+    const outcomeByCall = new Map<string, { disposition: string; notes: string | null }>();
+    if (sessionIds.length > 0) {
+      const { data: outcomesData } = await supabase
+        .from('call_outcomes')
+        .select('call_session_id, disposition, notes')
+        .in('call_session_id', sessionIds)
+        .order('created_at', { ascending: false });
+      for (const o of (outcomesData || []) as any[]) {
+        if (!outcomeByCall.has(o.call_session_id)) {
+          outcomeByCall.set(o.call_session_id, { disposition: o.disposition, notes: o.notes });
         }
-      } catch {
-        // Fall back to parallelized queries below
       }
     }
 
-    // Fallback: run independent queries in parallel instead of sequentially
-    let leadsQuery = supabase.from('leads').select('id, status, do_not_call').is('deleted_at', null);
-    let callsQuery = supabase
-      .from('call_sessions')
-      .select('id, status, started_at, connected_at, duration_seconds, disconnection_reason')
-      .gte('started_at', startIso)
-      .lte('started_at', endIso);
-    let callbacksQuery = supabase.from('callbacks').select('id', { count: 'exact', head: true }).eq('status', 'pending');
-    let campaignsQuery = supabase.from('campaigns').select('id, name, status').is('deleted_at', null);
-    let enrollmentsQuery = supabase.from('campaign_enrollments').select('campaign_id, state');
-
-    if (orgId) {
-      leadsQuery = leadsQuery.eq('organization_id', orgId);
-      callsQuery = callsQuery.eq('organization_id', orgId);
-      callbacksQuery = callbacksQuery.eq('organization_id', orgId);
-      campaignsQuery = campaignsQuery.eq('organization_id', orgId);
-      enrollmentsQuery = enrollmentsQuery.eq('organization_id', orgId);
-    }
-
-    const [leadsRes, callsRes, callbacksRes, campaignsRes, enrollmentsRes] = await Promise.all([
-      leadsQuery,
-      callsQuery,
-      callbacksQuery,
-      campaignsQuery,
-      enrollmentsQuery,
-    ]);
-
-    const leads = leadsRes.data || [];
-    const callSessions = callsRes.data || [];
-    const callbacksCount = callbacksRes.count ?? 0;
-    const campaigns = campaignsRes.data || [];
-    const enrollments = enrollmentsRes.data || [];
-
+    // 1. Lead Pipeline Counts (consistent across Leads page & Dashboard)
     const totalLeads = leads.length;
     let newLeads = 0;
     let contactedLeads = 0;
@@ -116,178 +147,235 @@ export async function GET(request: NextRequest) {
         dncLeads++;
         continue;
       }
-      const st = (l.status || '').toUpperCase();
-      if (st === 'NEW') newLeads++;
-      else if (st === 'CONTACTED') contactedLeads++;
+      const st = String(l.status || 'NEW').toUpperCase();
+      if (st === 'COMMERCIAL_DISCUSSION') commDiscussionLeads++;
+      else if (st === 'TECHNICAL_EVALUATION' || l.qualification === 'qualified') techEvalLeads++;
       else if (st === 'ENGAGED') engagedLeads++;
-      else if (st === 'TECHNICAL_EVALUATION') techEvalLeads++;
-      else if (st === 'COMMERCIAL_DISCUSSION') commDiscussionLeads++;
+      else if (st === 'CONTACTED' || Number(l.attempts_count || 0) > 0) contactedLeads++;
       else newLeads++;
     }
 
-    const qualifiedLeadsTotal = techEvalLeads + commDiscussionLeads;
+    // 2. Call Metrics (strict Section 4 definitions)
+    const canonicalCounts: Record<string, number> = {
+      interested: 0,
+      callback: 0,
+      not_interested: 0,
+      wrong_contact: 0,
+      hung_up: 0,
+      no_answer: 0,
+      voicemail: 0,
+      busy: 0,
+      failed: 0,
+      do_not_call: 0,
+    };
 
-    const callsMade = callSessions.length;
-    const sessionIds = callSessions.map((c) => c.id);
-
-    let connectedCalls = 0;
-    let noAnswerCalls = 0;
-    let busyCalls = 0;
-    let failedCalls = 0;
+    let callsMade = 0;
+    let pickedUp = 0;
+    let pickedUpToday = 0;
+    let pickedUpDurationSum = 0;
+    let pendingAnalysis = 0;
+    const leadsCalledSet = new Set<string>();
+    const interestedLeadsInPeriod = new Set<string>();
+    const hotLeadsToday: Array<{
+      callId: string;
+      leadId: string | null;
+      leadName: string;
+      company: string;
+      phone: string;
+      outcome: string;
+      outcomeLabel: string;
+      summary: string;
+      timestamp: string;
+    }> = [];
 
     for (const c of callSessions) {
-      const st = (c.status || '').toLowerCase();
-      const isConnected =
-        Boolean(c.connected_at) ||
-        (st === 'completed' && Number(c.duration_seconds || 0) > 0) ||
-        st === 'in_progress';
+      const isFailedBeforeDial = c.status === 'failed' && !c.retell_call_id;
+      if (!isFailedBeforeDial) {
+        callsMade++;
+      }
+      if (c.lead_id) leadsCalledSet.add(c.lead_id);
 
-      if (isConnected) {
-        connectedCalls++;
-      } else if (st === 'no_answer' || (c.disconnection_reason || '').toLowerCase().includes('no_answer')) {
-        noAnswerCalls++;
-      } else if (st === 'busy' || (c.disconnection_reason || '').toLowerCase().includes('busy')) {
-        busyCalls++;
-      } else {
-        failedCalls++;
+      const outRec = outcomeByCall.get(c.id);
+      const code = toCanonicalOutcome({
+        canonicalOutcome: c.canonical_outcome,
+        outcome: outRec?.disposition,
+        status: c.status,
+        disconnectionReason: c.disconnection_reason,
+        durationSeconds: c.duration_seconds,
+      });
+
+      if (!isFailedBeforeDial) {
+        canonicalCounts[code] = (canonicalCounts[code] || 0) + 1;
+      }
+
+      const answeredHuman =
+        typeof c.answered_by_human === 'boolean'
+          ? c.answered_by_human
+          : CANONICAL_OUTCOMES[code].answeredByHuman;
+
+      if (answeredHuman) {
+        pickedUp++;
+        pickedUpDurationSum += Number(c.duration_seconds || 0);
+        const ts = c.started_at || c.created_at;
+        if (ts && ts >= todayStartIso) {
+          pickedUpToday++;
+        }
+        if (!outRec && !c.summary && !c.canonical_outcome) {
+          pendingAnalysis++;
+        }
+      }
+
+      if (code === 'interested' && c.lead_id) {
+        interestedLeadsInPeriod.add(c.lead_id);
+      }
+
+      if ((code === 'interested' || code === 'callback') && hotLeadsToday.length < 8) {
+        const lead = c.lead_id ? leadById.get(c.lead_id) : null;
+        hotLeadsToday.push({
+          callId: c.id,
+          leadId: c.lead_id,
+          leadName: lead?.name || c.to_number || 'Contact',
+          company: lead?.company || '—',
+          phone: c.to_number || lead?.phone || '—',
+          outcome: code,
+          outcomeLabel: CANONICAL_OUTCOMES[code].label,
+          summary: c.summary || outRec?.notes || 'Answered call — open lead for details.',
+          timestamp: formatBrusselsDateTime(c.started_at || c.created_at),
+        });
       }
     }
 
-    // 3. Query Call Outcomes for these calls
-    let outcomes: Array<{ call_session_id: string; disposition: string; notes?: string | null }> = [];
-    if (sessionIds.length > 0) {
-      const { data: outcomesData } = await supabase
-        .from('call_outcomes')
-        .select('call_session_id, disposition, notes')
-        .in('call_session_id', sessionIds);
-      outcomes = outcomesData || [];
-    }
+    const qualifiedLeadsTotal = Math.max(techEvalLeads + commDiscussionLeads, interestedLeadsInPeriod.size);
+    const pickupRate = callsMade > 0 ? Math.round((pickedUp / callsMade) * 1000) / 10 : 0;
+    const avgCallLengthSeconds = pickedUp > 0 ? Math.round(pickedUpDurationSum / pickedUp) : 0;
+    const conversionRate = pickedUp > 0 ? Math.round((interestedLeadsInPeriod.size / pickedUp) * 1000) / 10 : 0;
 
-    const outcomeCounts: Record<string, number> = {};
-    const analyzedSessionIds = new Set<string>();
+    // 3. Emails sent in period
+    const emailsSent = emails.filter((e) => ['sent', 'accepted', 'delivered'].includes(String(e.status || '').toLowerCase())).length;
+    const emailsDelivered = emails.filter((e) => String(e.status || '').toLowerCase() === 'delivered').length;
+    const emailsBounced = emails.filter((e) => ['bounced', 'complained'].includes(String(e.status || '').toLowerCase())).length;
 
-    for (const o of outcomes) {
-      analyzedSessionIds.add(o.call_session_id);
-      const disp = (o.disposition || 'UNKNOWN').toUpperCase();
-      outcomeCounts[disp] = (outcomeCounts[disp] || 0) + 1;
-    }
-
-    const pendingAnalysis = Math.max(0, connectedCalls - analyzedSessionIds.size);
-
-    // Qualified calls in range
-    const qualifiedCallsCount =
-      (outcomeCounts['QUALIFIED'] || 0) +
-      (outcomeCounts['COMMERCIAL_DISCUSSION'] || 0) +
-      (outcomeCounts['MEETING_BOOKED'] || 0);
-
-    // 4 & 5. Active Campaigns & Enrollments (already fetched in parallel above)
-    const activeCampaigns = campaigns.filter(
-      (c) => (c.status as string) === 'running' || (c.status as string) === 'live' || c.status === 'scheduled'
-    ).length;
-
+    // 4. Campaigns & Enrollments
+    const activeCampaigns = campaigns.filter((c) => ['running', 'live', 'scheduled'].includes(String(c.status))).length;
     const totalCampaignLeads = enrollments.length;
-    const completedCampaignLeads = enrollments.filter((e) => e.state === 'completed').length;
+    const completedCampaignLeads = enrollments.filter((e) => e.state === 'completed' || e.state === 'exhausted').length;
     const remainingCampaignLeads = Math.max(0, totalCampaignLeads - completedCampaignLeads);
 
     const enrollmentsByCamp: Record<string, { total: number; completed: number }> = {};
     for (const e of enrollments) {
-      if (!enrollmentsByCamp[e.campaign_id]) {
-        enrollmentsByCamp[e.campaign_id] = { total: 0, completed: 0 };
-      }
+      if (!enrollmentsByCamp[e.campaign_id]) enrollmentsByCamp[e.campaign_id] = { total: 0, completed: 0 };
       enrollmentsByCamp[e.campaign_id].total++;
-      if (e.state === 'completed') {
-        enrollmentsByCamp[e.campaign_id].completed++;
-      }
+      if (e.state === 'completed' || e.state === 'exhausted') enrollmentsByCamp[e.campaign_id].completed++;
     }
 
-    // 6. Conversion Rate (% of connected calls resulting in qualification)
-    const conversionRate =
-      connectedCalls > 0
-        ? Math.round((qualifiedCallsCount / connectedCalls) * 1000) / 10
-        : 0;
-
-    // 7. Data-viz Payloads for the 4 Donut Charts (RM Group green design system tokens)
-    // Donut 1: Call Outcome Distribution
+    // 5. Canonical Donut Charts (sum of Call Outcome Distribution === callsMade)
     const callOutcomeDistribution = [
-      { key: 'qual', label: 'Qualified', value: outcomeCounts['QUALIFIED'] || 0, color: '#4E8B72' },
-      { key: 'comm', label: 'Proposal / Comm', value: outcomeCounts['COMMERCIAL_DISCUSSION'] || outcomeCounts['MEETING_BOOKED'] || 0, color: '#5FA788' },
-      { key: 'cb', label: 'Callback', value: outcomeCounts['CALLBACK_REQUESTED'] || outcomeCounts['CALLBACK'] || 0, color: '#D4A373' },
-      { key: 'review', label: 'Needs Review', value: outcomeCounts['NEEDS_REVIEW'] || outcomeCounts['ENGAGED'] || outcomeCounts['INTERESTED'] || 0, color: '#3D5A80' },
-      { key: 'dnc', label: 'Do Not Call', value: outcomeCounts['DO_NOT_CALL'] || outcomeCounts['DNC'] || 0, color: '#E07A5F' },
-      { key: 'not_int', label: 'Not Interested', value: outcomeCounts['NOT_INTERESTED'] || 0, color: '#8D99AE' },
-      { key: 'no_ans', label: 'No Answer', value: noAnswerCalls, color: '#6C757D' },
-      { key: 'busy', label: 'Busy Line', value: busyCalls, color: '#495057' },
+      { key: 'interested', label: 'Interested', value: canonicalCounts.interested, color: '#2F6F54' },
+      { key: 'callback', label: 'Callback requested', value: canonicalCounts.callback, color: '#D4A373' },
+      { key: 'not_interested', label: 'Not interested', value: canonicalCounts.not_interested, color: '#8D99AE' },
+      { key: 'wrong_contact', label: 'Wrong contact', value: canonicalCounts.wrong_contact, color: '#4A7C9B' },
+      { key: 'hung_up', label: 'Hung up early', value: canonicalCounts.hung_up, color: '#7D8A82' },
+      { key: 'no_answer', label: 'No answer', value: canonicalCounts.no_answer, color: '#6C757D' },
+      { key: 'voicemail', label: 'Voicemail', value: canonicalCounts.voicemail, color: '#5A6772' },
+      { key: 'busy', label: 'Busy', value: canonicalCounts.busy, color: '#495057' },
+      { key: 'do_not_call', label: 'Asked not to call', value: canonicalCounts.do_not_call, color: '#C85A4A' },
+      { key: 'failed', label: 'Call failed', value: canonicalCounts.failed, color: '#9B2C2C' },
     ];
 
-    // Donut 2: Lead Qualification Distribution
-    const leadQualificationDistribution = [
-      { key: 'tech', label: 'Technical Eval', value: techEvalLeads, color: '#4E8B72' },
-      { key: 'comm', label: 'Commercial Disc', value: commDiscussionLeads, color: '#5FA788' },
-      { key: 'engaged', label: 'Engaged / Review', value: engagedLeads, color: '#3D5A80' },
-      { key: 'contacted', label: 'Contacted', value: contactedLeads, color: '#D4A373' },
-      { key: 'new', label: 'New / Queued', value: newLeads, color: '#8D99AE' },
-      { key: 'dnc', label: 'DNC Restricted', value: dncLeads, color: '#E07A5F' },
+    const leadQualificationPipeline = [
+      { key: 'new', label: 'New', value: newLeads, color: '#6C757D' },
+      { key: 'contacted', label: 'Contacted', value: contactedLeads, color: '#3D5A80' },
+      { key: 'engaged', label: 'Needs review / Callback', value: engagedLeads, color: '#D4A373' },
+      { key: 'tech', label: 'Qualified', value: techEvalLeads, color: '#4E8B72' },
+      { key: 'comm', label: 'Commercial discussion', value: commDiscussionLeads, color: '#2F6F54' },
+      { key: 'dnc', label: 'Do not call', value: dncLeads, color: '#E07A5F' },
     ];
 
-    // Donut 3: Campaign Completion Rate
-    const campaignCompletionRate = [
-      { key: 'done', label: 'Completed Leads', value: completedCampaignLeads, color: '#4E8B72' },
-      { key: 'rem', label: 'Remaining in Queue', value: remainingCampaignLeads, color: '#1E2B25' },
+    const campaignCompletion = [
+      { key: 'completed', label: 'Finished', value: completedCampaignLeads, color: '#4E8B72' },
+      { key: 'remaining', label: 'Remaining', value: remainingCampaignLeads, color: '#2B3630' },
     ];
 
-    // Donut 4: Connected vs Unanswered Calls
+    const unansweredCalls = canonicalCounts.no_answer + canonicalCounts.voicemail + canonicalCounts.busy + canonicalCounts.failed;
     const connectedVsUnanswered = [
-      { key: 'conn', label: 'Connected', value: connectedCalls, color: '#4E8B72' },
-      { key: 'no_ans', label: 'No Answer', value: noAnswerCalls, color: '#6C757D' },
-      { key: 'busy', label: 'Busy Line', value: busyCalls, color: '#495057' },
-      { key: 'fail', label: 'Failed / Error', value: failedCalls, color: '#E07A5F' },
+      { key: 'connected', label: 'Picked up', value: pickedUp, color: '#4E8B72' },
+      { key: 'no_answer', label: 'No answer / Voicemail', value: canonicalCounts.no_answer + canonicalCounts.voicemail, color: '#6C757D' },
+      { key: 'busy', label: 'Busy', value: canonicalCounts.busy, color: '#D4A373' },
+      { key: 'failed', label: 'Failed', value: canonicalCounts.failed, color: '#E07A5F' },
     ];
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        kpis: {
-          totalLeads,
-          callsMade,
-          connected: connectedCalls,
-          qualified: qualifiedCallsCount,
-          qualifiedLeadsTotal,
-          callbacks: callbacksCount,
-          pendingAnalysis,
-          activeCampaigns,
-          conversionRate,
-        },
-        charts: {
-          callOutcomeDistribution,
-          leadQualificationDistribution,
-          campaignCompletionRate,
-          connectedVsUnanswered,
-        },
-        range: {
-          type: range,
-          startDate: startIso,
-          endDate: endIso,
-        },
-        campaignsSummary: campaigns.slice(0, 5).map((c) => {
-          const stats = enrollmentsByCamp[c.id] || { total: 0, completed: 0 };
-          return {
-            id: c.id,
-            name: c.name,
-            status: c.status,
-            totalLeads: stats.total,
-            completedLeads: stats.completed,
-            progressPercent:
-              stats.total > 0
-                ? Math.round((stats.completed / stats.total) * 100)
-                : 0,
-          };
-        }),
-      },
+    const liveNow = liveCallsRaw.map((lc) => {
+      const lead = lc.lead_id ? leadById.get(lc.lead_id) : null;
+      return {
+        callId: lc.id,
+        leadId: lc.lead_id,
+        leadName: lead?.name || lc.to_number || 'Contact',
+        company: lead?.company || '—',
+        phone: lc.to_number || lead?.phone || '—',
+        status: lc.status === 'in_progress' && lc.connected_at ? 'On call' : lc.status === 'ringing' ? 'Ringing' : 'Calling',
+        startedAt: lc.started_at || lc.created_at,
+      };
     });
+
+    const env = getServerEnv();
+    const systemAlerts: string[] = [];
+    if (!env.RETELL_API_KEY) systemAlerts.push('Calling is not connected. Open Settings → Connections to fix.');
+    if (!env.RESEND_API_KEY) systemAlerts.push('Email sending is not connected. Open Settings → Connections to fix.');
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          range: { type: range, startDate: startIso, endDate: endIso, timezone: 'Europe/Brussels' },
+          kpis: {
+            totalLeads,
+            leadsCalled: leadsCalledSet.size,
+            callsMade,
+            callsConnected: pickedUp,
+            pickedUpToday,
+            pickupRate,
+            unansweredCalls,
+            qualifiedLeads: qualifiedLeadsTotal,
+            interestedLeads: interestedLeadsInPeriod.size,
+            callbacksDue: callbacksCount,
+            pendingAnalysis,
+            activeCampaigns,
+            conversionRate,
+            noAnswerEmailsSent: emailsSent,
+            emailsDelivered,
+            emailsBounced,
+            avgCallLengthSeconds,
+          },
+          liveNow,
+          hotLeadsToday,
+          systemAlerts,
+          charts: {
+            callOutcomeDistribution,
+            leadQualificationPipeline,
+            campaignCompletion,
+            connectedVsUnanswered,
+          },
+          campaigns: campaigns.map((c) => {
+            const stats = enrollmentsByCamp[c.id] || { total: 0, completed: 0 };
+            return {
+              id: c.id,
+              name: c.name,
+              status: c.status,
+              totalLeads: stats.total,
+              completedLeads: stats.completed,
+              completionPercent: stats.total > 0 ? Math.min(100, Math.round((stats.completed / stats.total) * 100)) : 0,
+            };
+          }),
+        },
+      },
+      {
+        headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
+      }
+    );
   } catch (err: unknown) {
     console.error('[API /api/analytics/dashboard GET] Error:', err);
     return NextResponse.json(
-      { success: false, error: { message: err instanceof Error ? err.message : 'Internal Server Error' } },
+      { success: false, error: { message: err instanceof Error ? err.message : 'Failed to load dashboard metrics' } },
       { status: 500 }
     );
   }

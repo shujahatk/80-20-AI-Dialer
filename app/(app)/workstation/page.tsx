@@ -292,7 +292,9 @@ function WorkstationCockpit() {
         campaignName={activeCampaign?.name || 'Direct Outbound'}
         campaignStatus={activeCampaign?.status}
         campaignProgress={campaignProgress}
-        availableCampaigns={availableCampaigns.map((c) => ({ id: c.id, name: c.name, status: c.status }))}
+        availableCampaigns={availableCampaigns
+          .filter((c) => !['completed', 'cancelled', 'archived'].includes(String(c.status)))
+          .map((c) => ({ id: c.id, name: c.name, status: c.status }))}
         selectedCampaignId={activeCampaign?.id || null}
         onSelectCampaign={(selectedId) => {
           if (!selectedId) {
@@ -308,6 +310,44 @@ function WorkstationCockpit() {
         onToggleDiagnostics={() => setShowDiagnostics((prev) => !prev)}
         showDiagnostics={showDiagnostics}
       />
+
+      {/* Real Collapsible Diagnostics Panel (fixes B48) */}
+      {showDiagnostics && (
+        <div className="mx-3 mt-3 xl:mx-4 rounded-xl border border-border bg-surface p-4 text-xs shadow-xs">
+          <div className="flex items-center justify-between border-b border-border pb-2 mb-3">
+            <span className="font-semibold text-on-surface">Calling Diagnostics</span>
+            <button
+              type="button"
+              onClick={() => setShowDiagnostics(false)}
+              className="text-on-surface-variant hover:text-on-surface font-medium"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-lg border border-border bg-surface-secondary/50 p-3">
+              <div className="text-[11px] text-on-surface-muted">Call status</div>
+              <div className="mt-1 font-semibold text-on-surface capitalize">{statusLabel || callState || 'Ready'}</div>
+            </div>
+            <div className="rounded-lg border border-border bg-surface-secondary/50 p-3">
+              <div className="text-[11px] text-on-surface-muted">Selected campaign</div>
+              <div className="mt-1 font-semibold text-on-surface truncate">
+                {activeCampaign ? `${activeCampaign.name} (${activeCampaign.status})` : 'Direct outbound'}
+              </div>
+            </div>
+            <div className="rounded-lg border border-border bg-surface-secondary/50 p-3">
+              <div className="text-[11px] text-on-surface-muted">Queue remaining</div>
+              <div className="mt-1 font-semibold text-on-surface font-mono">
+                {Math.max(0, leads.length - currentLeadIndex)} of {leads.length} leads
+              </div>
+            </div>
+            <div className="rounded-lg border border-border bg-surface-secondary/50 p-3">
+              <div className="text-[11px] text-on-surface-muted">Last error</div>
+              <div className="mt-1 font-medium text-on-surface truncate">{errorMessage || 'None'}</div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {errorMessage && (
         <div className="mx-6 mt-4 p-3.5 bg-error-container text-on-error-container rounded-lg border border-error/20 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -327,7 +367,7 @@ function WorkstationCockpit() {
                 }}
                 className="px-3 py-1 bg-primary text-primary-foreground font-semibold rounded hover:brightness-110 transition-all text-xs flex items-center gap-1.5 shadow-sm"
               >
-                {isReconciling ? 'Checking Retell...' : 'Reconcile Stuck Call'}
+                {isReconciling ? 'Checking call status...' : 'Sync Stuck Call'}
               </button>
             )}
             <button onClick={resetCallSession} className="underline font-semibold ml-2 text-on-error-container hover:text-on-surface transition-colors">

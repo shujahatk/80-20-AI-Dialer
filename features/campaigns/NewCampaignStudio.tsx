@@ -33,10 +33,10 @@ export const NewCampaignStudio: React.FC = () => {
 
   // Step 3: Schedule & Retries
   const [callingDays, setCallingDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]); // All days
-  const [callingWindowStart, setCallingWindowStart] = useState('00:00');
-  const [callingWindowEnd, setCallingWindowEnd] = useState('23:59');
-  const [timezone, setTimezone] = useState('UTC');
-  const [maxAttempts, setMaxAttempts] = useState('4');
+  const [callingWindowStart, setCallingWindowStart] = useState('09:00');
+  const [callingWindowEnd, setCallingWindowEnd] = useState('18:00');
+  const [timezone, setTimezone] = useState('America/New_York');
+  const [maxAttempts, setMaxAttempts] = useState('3');
   const [retryDelayMinutes, setRetryDelayMinutes] = useState('60');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [endDate, setEndDate] = useState('');
@@ -60,7 +60,7 @@ export const NewCampaignStudio: React.FC = () => {
           setSelectedLeadIds(list.filter((l) => !l.isDnc).map((l) => l.id));
         }
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => setIsLoadingLeads(false));
   }, []);
 
@@ -173,7 +173,7 @@ export const NewCampaignStudio: React.FC = () => {
               <span>New Outbound Campaign Studio</span>
             </h1>
             <p className="text-sm text-on-surface-variant">
-              Configure target list enrollment, assign a published Retell AI agent, and define TCPA pacing rules.
+              Select leads, choose an AI voice agent, and set calling hours in each lead&apos;s local timezone.
             </p>
           </div>
         </div>
@@ -190,20 +190,18 @@ export const NewCampaignStudio: React.FC = () => {
               key={item.s}
               type="button"
               onClick={() => setStep(item.s as any)}
-              className={`py-3 px-4 flex items-center justify-center gap-2 border-r last:border-r-0 border-border transition-colors ${
-                step === item.s
-                  ? 'bg-primary text-primary-foreground font-bold'
-                  : step > item.s
+              className={`py-3 px-4 flex items-center justify-center gap-2 border-r last:border-r-0 border-border transition-colors ${step === item.s
+                ? 'bg-primary text-primary-foreground font-bold'
+                : step > item.s
                   ? 'bg-surface-secondary text-on-surface'
                   : 'text-on-surface-variant'
-              }`}
+                }`}
             >
               <span
-                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${
-                  step === item.s
-                    ? 'bg-primary-foreground text-primary'
-                    : 'bg-surface text-on-surface border border-border'
-                }`}
+                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${step === item.s
+                  ? 'bg-primary-foreground text-primary'
+                  : 'bg-surface text-on-surface border border-border'
+                  }`}
               >
                 {step > item.s ? '✓' : item.s}
               </span>
@@ -254,8 +252,7 @@ export const NewCampaignStudio: React.FC = () => {
                   onChange={(e) => setAgentId(e.target.value)}
                   className="px-3.5 py-2.5 rounded-lg bg-surface-elevated border border-border text-on-surface text-sm focus:outline-none focus:border-primary font-medium"
                 >
-                  <option value="ag_rachel">Rachel - RM Purchasing & Surplus Materials (Published v2.4 • Retell AI)</option>
-                  <option value="ag_marcus">Marcus - Enterprise Logistics Dispatch (Published v1.8 • Retell AI)</option>
+                  <option value="ag_rachel">Rachel — RM Commercial Trading &amp; Materials Agent</option>
                 </select>
                 <span className="text-xs text-on-surface-variant">
                   Only published, simulation-verified AI voice agents can be assigned to active campaigns.
@@ -466,11 +463,10 @@ export const NewCampaignStudio: React.FC = () => {
                     key={d.num}
                     type="button"
                     onClick={() => handleToggleDay(d.num)}
-                    className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
-                      callingDays.includes(d.num)
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-surface-elevated border border-border text-on-surface-variant hover:text-on-surface'
-                    }`}
+                    className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${callingDays.includes(d.num)
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-surface-elevated border border-border text-on-surface-variant hover:text-on-surface'
+                      }`}
                   >
                     {d.name}
                   </button>
@@ -509,7 +505,7 @@ export const NewCampaignStudio: React.FC = () => {
               </div>
               <div>
                 <span className="text-xs text-on-surface-variant uppercase font-mono block">Assigned Agent</span>
-                <span className="font-bold text-primary text-base">Rachel (Retell AI v2.4)</span>
+                <span className="font-bold text-primary text-base">Rachel — RM Commercial Agent</span>
               </div>
               <div>
                 <span className="text-xs text-on-surface-variant uppercase font-mono block">Enrolled Leads</span>

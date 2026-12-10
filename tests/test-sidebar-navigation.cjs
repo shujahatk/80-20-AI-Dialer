@@ -18,17 +18,17 @@ const expectedMain = [
   { id: 'leads', href: '/leads', name: 'Leads', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
   { id: 'campaigns', href: '/campaigns', name: 'Campaigns', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive'] },
   { id: 'workstation', href: '/workstation', name: 'Workstation', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
+  { id: 'calls', href: '/calls', name: 'Call History', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
   { id: 'qualified-pipeline', href: '/leads?status=qualified', name: 'Qualified Pipeline', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
   { id: 'emails', href: '/emails', name: 'Email Workspace', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive'] },
   { id: 'dnc-search', href: '/leads?status=dnc', name: 'DNC Search List', allowedRoles: ['admin', 'manager', 'operator', 'sdr', 'executive', 'viewer'] },
   { id: 'manual-dialpad', href: '/workstation?action=dial', name: 'Manual Dialpad', allowedRoles: ['admin', 'manager', 'operator', 'sdr'] },
-  { id: 'settings', href: '/settings', name: 'Settings & Gateways', allowedRoles: ['admin'] },
+  { id: 'settings', href: '/settings', name: 'Settings', allowedRoles: ['admin'] },
 ];
 
 const removedIds = [
   'active-call',
   'callback-queue',
-  'calls',
   'analytics',
   'import-csv',
   'handoff-queue',
@@ -37,13 +37,13 @@ const removedIds = [
 
 const sidebarSource = fs.readFileSync(path.join(__dirname, '..', 'components', 'layout', 'Sidebar.tsx'), 'utf8');
 
-console.log('--- 1. ESSENTIAL PRIMARY MODULES (EXACTLY 9 REQUIRED) ---');
-assert.strictEqual(expectedMain.length, 9, 'Must have exactly 9 primary items');
+console.log('--- 1. ESSENTIAL PRIMARY MODULES (EXACTLY 10 REQUIRED) ---');
+assert.strictEqual(expectedMain.length, 10, 'Must have exactly 10 primary items');
 assert.ok(sidebarSource.includes('w-[212px]'), 'Sidebar expanded width must be compact (212px)');
 assert.ok(sidebarSource.includes('w-[68px]'), 'Sidebar collapsed width must be compact (68px)');
 expectedMain.forEach((item, idx) => {
   assert.ok(sidebarSource.includes(`id: '${item.id}'`), `Sidebar must define primary item ${item.id}`);
-  console.log(`[PASS] Main [${idx + 1}/9]: "${item.name}" -> ${item.href}`);
+  console.log(`[PASS] Main [${idx + 1}/10]: "${item.name}" -> ${item.href}`);
 });
 
 console.log('\n--- 2. REMOVED LEGACY ITEMS ARE ABSENT ---');
@@ -77,6 +77,7 @@ const testCases = [
   { url: '/leads', search: '', expectedId: 'leads' },
   { url: '/campaigns', search: '', expectedId: 'campaigns' },
   { url: '/workstation', search: '', expectedId: 'workstation' },
+  { url: '/calls', search: '', expectedId: 'calls' },
   { url: '/workstation', search: 'action=dial', expectedId: 'manual-dialpad' },
   { url: '/leads', search: 'status=qualified', expectedId: 'qualified-pipeline' },
   { url: '/leads', search: 'status=dnc', expectedId: 'dnc-search' },

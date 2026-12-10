@@ -8,6 +8,7 @@ import { normalizePhone, formatDisplayPhone } from '@/lib/telephony/phone';
 import { Icon } from '@/lib/ui/icons';
 import { Badge } from '@/components/ui/badge';
 import { ManualCallHistoryPanel } from '@/features/dialer/ManualCallHistoryPanel';
+import { sanitizeUserError } from '@/lib/telephony/canonical-outcomes';
 
 type ManualLifecycleState =
   | 'IDLE'
@@ -84,6 +85,9 @@ export const ManualDialpadStudio: React.FC = () => {
   const [selectedCallerId, setSelectedCallerId] = useState<string>('');
   const [linkedLead, setLinkedLead] = useState<LinkedLeadContext | null>(null);
   const [loadingLead, setLoadingLead] = useState(false);
+  const [leadSearchQuery, setLeadSearchQuery] = useState('');
+  const [leadSearchResults, setLeadSearchResults] = useState<LinkedLeadContext[]>([]);
+  const [showLeadSuggestions, setShowLeadSuggestions] = useState(false);
 
   // Call lifecycle state
   const [lifecycle, setLifecycle] = useState<ManualLifecycleState>('IDLE');
@@ -171,7 +175,42 @@ export const ManualDialpadStudio: React.FC = () => {
     };
   }, [leadIdParam, phoneParam]);
 
-  // Live E.164 phone validation
+  // Live lead search combobox (Section 5.8)
+  useEffect(() => {
+    const q = leadSearchQuery.trim();
+    if (q.length < 2) {
+      setLeadSearchResults([]);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const res = await authenticatedFetch(`/api/leads?search=${encodeURIComponent(q)}&limit=6`);
+        const json = await res.json();
+        if (!cancelled && json.success && Array.isArray(json.data)) {
+          setLeadSearchResults(
+            json.data.map((row: any) => ({
+              id: row.id,
+              name: row.name || row.full_name || 'Unnamed contact',
+              company: row.company || row.company_name || '',
+              phone: row.phone || row.phone_e164 || '',
+              email: row.email || '',
+              status: row.status,
+              isDnc: Boolean(row.isDnc || row.is_dnc),
+            }))
+          );
+        }
+      } catch {
+        if (!cancelled) setLeadSearchResults([]);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [leadSearchQuery]);
+
+  // Live phone validation
   const phoneValidation = useMemo(() => {
     if (!phoneNumber.trim()) return null;
     return normalizePhone(phoneNumber, 'US');
@@ -453,10 +492,10 @@ export const ManualDialpadStudio: React.FC = () => {
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-on-surface flex items-center gap-2.5">
               <Icon name="phone" size={24} className="text-primary" />
-              <span>Manual Outbound Dialpad</span>
+              <span>Manual Dialpad</span>
             </h1>
             <p className="text-xs sm:text-sm text-on-surface-variant">
-              Place verified Retell / Twilio outbound calls to any saved lead or international E.164 number. Every call is permanently recorded below.
+              Call a lead or any number. Every call is saved automatically.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -506,29 +545,67 @@ export const ManualDialpadStudio: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="px-3 py-2 rounded-lg bg-surface-elevated border border-border text-[11px] text-on-surface-variant">
-                Direct dial mode: call will be saved permanently as an unlinked manual call; you can create a lead from call details afterward.
+              <div className="relative flex flex-col gap-1">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                  Search lead (optional)
+                </label>
+                <input
+                  type="search"
+                  value={leadSearchQuery}
+                  onChange={(e) => {
+                    setLeadSearchQuery(e.target.value);
+                    setShowLeadSuggestions(true);
+                  }}
+                  onFocus={() => setShowLeadSuggestions(true)}
+                  onBlur={() => setTimeout(() => setShowLeadSuggestions(false), 180)}
+                  placeholder="Type a contact name, company, or phone..."
+                  className="w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-xs text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:outline-none"
+                />
+                {showLeadSuggestions && leadSearchResults.length > 0 && (
+                  <div className="absolute top-full left-0 right-0 z-30 mt-1 max-h-48 overflow-y-auto rounded-lg border border-border bg-surface shadow-lg">
+                    {leadSearchResults.map((candidate) => (
+                      <button
+                        key={candidate.id}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setLinkedLead(candidate);
+                          if (candidate.phone) setPhoneNumber(candidate.phone);
+                          setLeadSearchQuery('');
+                          setShowLeadSuggestions(false);
+                        }}
+                        className="flex w-full items-center justify-between border-b border-border/50 px-3 py-2 text-left text-xs last:border-b-0 hover:bg-surface-secondary"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-on-surface">{candidate.name}</div>
+                          <div className="truncate text-[11px] text-on-surface-variant">{candidate.company || 'No company'}</div>
+                        </div>
+                        <span className="ml-2 shrink-0 font-mono text-[11px] text-primary">{candidate.phone}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Authorized Caller ID Selector */}
+            {/* Caller ID Selector */}
             <div className="flex flex-col gap-1">
               <label className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
-                Authorized Outbound Caller ID
+                Call from
               </label>
               <select
-                aria-label="Authorized outbound caller ID"
+                aria-label="Call from phone number"
                 value={selectedCallerId}
                 onChange={(e) => setSelectedCallerId(e.target.value)}
                 disabled={isCallInProgress}
                 className="w-full px-3 py-2 rounded-lg bg-surface-elevated border border-border text-xs font-mono font-semibold text-on-surface focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
               >
                 {callerIds.length === 0 ? (
-                  <option value="">Default Verified Trunk</option>
+                  <option value="">Default outbound number</option>
                 ) : (
                   callerIds.map((c) => (
                     <option key={c.e164} value={c.e164}>
-                      {c.label}
+                      {c.label.replace(/\s*\(Primary Retell Trunk\)/i, '')}
                     </option>
                   ))
                 )}
@@ -649,7 +726,7 @@ export const ManualDialpadStudio: React.FC = () => {
                   {isSubmitting
                     ? 'Initiating Call...'
                     : lifecycle === 'INITIATING'
-                      ? 'Dialing via Retell...'
+                      ? 'Calling...'
                       : lifecycle === 'RINGING'
                         ? 'Ringing (Timer starts on answer)...'
                         : lifecycle === 'CONNECTED'

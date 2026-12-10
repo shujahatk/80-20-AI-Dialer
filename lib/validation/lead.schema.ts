@@ -70,7 +70,15 @@ export const leadCreateSchema = z.object({
 
 export type LeadCreateInput = z.input<typeof leadCreateSchema>;
 
-export const leadUpdateSchema = leadCreateSchema.partial();
+export const leadUpdateSchema = leadCreateSchema
+  .extend({
+    is_dnc: z.boolean().optional(),
+    do_not_call: z.boolean().optional(),
+    pipelineStage: z.string().trim().max(80).optional().nullable(),
+    qualification: z.string().trim().max(80).optional().nullable(),
+    unsubscribed: z.boolean().optional(),
+  })
+  .partial();
 export type LeadUpdateInput = z.input<typeof leadUpdateSchema>;
 
 export const leadBulkFiltersSchema = z.object({

@@ -18,6 +18,8 @@ import { evaluateCampaignPostCallQualification } from '@/services/campaigns/camp
 import { claudeCrmIntelligenceService } from '@/services/ai/claude-crm-intelligence.service';
 import { scheduleFollowUp } from '@/services/email/run-follow-up';
 import { MaterialOpportunityScoringService } from '@/services/intelligence/opportunity-scoring.service';
+import { NotificationsService } from '@/services/notifications/notifications.service';
+import { toCanonicalOutcome, CANONICAL_OUTCOMES } from '@/lib/telephony/canonical-outcomes';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json, LeadStatusDb } from '@/lib/supabase/types';
 
@@ -247,8 +249,27 @@ export class RetellWebhookService {
                 status: 'in_progress',
                 retell_call_id: retellCallId,
                 connected_at: connectedIso,
+                answered_by_human: true,
                 ...(ringingDurationSec !== null ? { ringing_duration_seconds: ringingDurationSec } : {}),
               } as any);
+
+              // Immediate live pickup in-app notification (Section 5.7 #1)
+              try {
+                const leadForNotif = (metadata.leadId || rmCall?.lead_id)
+                  ? await this.leadsRepo.getById((metadata.leadId || rmCall?.lead_id) as string, organizationId)
+                  : null;
+                const notifSvc = new NotificationsService(this.supabase);
+                await notifSvc.notifyLivePickup({
+                  organizationId,
+                  callId,
+                  leadId: leadForNotif?.id || rmCall?.lead_id || null,
+                  leadName: leadForNotif?.full_name || leadForNotif?.name || rmCall?.to_number || 'Contact',
+                  company: leadForNotif?.company_name || leadForNotif?.company || null,
+                  phone: rmCall?.to_number || leadForNotif?.phone || null,
+                });
+              } catch {
+                // Non-blocking notification
+              }
             }
 
             await this.callsRepo.logEvent({
@@ -404,6 +425,12 @@ export class RetellWebhookService {
                 }
 
                 if (nonConnectedOutcome) {
+                  const canonicalCode = toCanonicalOutcome({
+                    outcome: nonConnectedOutcome,
+                    status: terminalStatus,
+                    disconnectionReason: call.disconnection_reason,
+                    durationSeconds: durationSec,
+                  });
                   await this.callsRepo.recordOutcome({
                     call_session_id: callId,
                     organization_id: organizationId,
@@ -412,8 +439,48 @@ export class RetellWebhookService {
                   });
                   await this.callsRepo.update(callId, organizationId, {
                     qualification_status: nonConnectedOutcome === 'FAILED' ? 'FAILED_CALL' : nonConnectedOutcome,
+                    canonical_outcome: canonicalCode,
+                    answered_by_human: false,
+                    summary: nonConnectedNotes,
                     ai_analysis_status: 'skipped',
                   } as any);
+
+                  // Fix B2: Immediately update lead attempt count, last_call_at, last_outcome & status on unanswered call end
+                  const targetLeadId = metadata.leadId || rmCall?.lead_id || null;
+                  if (targetLeadId) {
+                    try {
+                      const existingLead = await this.leadsRepo.getById(targetLeadId, organizationId);
+                      if (existingLead) {
+                        const rawSt = String((existingLead as any).raw_db_status || existingLead.status || 'NEW').toUpperCase();
+                        const nextAttempts = Number((existingLead as any).attempts_count || 0) + 1;
+                        await this.leadsRepo.update(targetLeadId, organizationId, {
+                          attempts_count: nextAttempts,
+                          last_call_at: endedIso,
+                          last_outcome: canonicalCode,
+                          ...(rawSt === 'NEW' ? { status: 'CONTACTED' } : {}),
+                        } as any);
+                      }
+                    } catch {
+                      // Non-blocking sync
+                    }
+                  }
+
+                  // If call turned out to be voicemail, update any live pickup notification
+                  if (canonicalCode === 'voicemail') {
+                    try {
+                      const notifSvc = new NotificationsService(this.supabase);
+                      await notifSvc.notifyCallCompleted({
+                        organizationId,
+                        callId,
+                        leadId: targetLeadId,
+                        leadName: rmCall?.to_number || 'Contact',
+                        canonicalOutcome: 'voicemail',
+                        summary: nonConnectedNotes,
+                      });
+                    } catch {
+                      // non-blocking
+                    }
+                  }
                 }
               }
             }
@@ -451,14 +518,14 @@ export class RetellWebhookService {
                   outcome: retryOutcome,
                   qualificationOutcome: qualOutcome,
                 });
-                if (isNoAnswer) {
+                if (isNoAnswer || isBusy) {
                   try {
                     const camp = await this.campaignsRepo.getById(effectiveCampaignIdForEnded, organizationId);
                     if (camp?.email_followup_enabled || (camp as any)?.emailFollowupEnabled) {
                       await scheduleFollowUp(callId, 'analyzed');
                     }
                   } catch (e) {
-                    console.warn('[RetellWebhookService] NO_ANSWER follow-up notice:', e);
+                    console.warn('[RetellWebhookService] NO_ANSWER/BUSY follow-up notice:', e);
                   }
                 }
               } else if (isVoicemail) {
@@ -470,6 +537,14 @@ export class RetellWebhookService {
                   outcome: 'voicemail',
                   qualificationOutcome: 'VOICEMAIL',
                 });
+                try {
+                  const camp = await this.campaignsRepo.getById(effectiveCampaignIdForEnded, organizationId);
+                  if (camp?.email_followup_enabled || (camp as any)?.emailFollowupEnabled) {
+                    await scheduleFollowUp(callId, 'analyzed');
+                  }
+                } catch (e) {
+                  console.warn('[RetellWebhookService] VOICEMAIL follow-up notice:', e);
+                }
               }
               // Otherwise (connected call waiting for call_analyzed), preserve enrollment until call_analyzed arrives.
 
@@ -938,11 +1013,24 @@ export class RetellWebhookService {
       analysis_source: claudeAnalysis.analysisSource,
     };
 
+    const canonicalCode = toCanonicalOutcome({
+      outcome: qualificationEval.outcome,
+      status: call.call_status,
+      disconnectionReason: call.disconnection_reason,
+      durationSeconds: durationSec,
+    });
+    const canonicalMeta = CANONICAL_OUTCOMES[canonicalCode];
+    const isNeedsReviewFlag = String(qualificationEval.outcome || '').toUpperCase() === 'NEEDS_REVIEW';
+
     try {
       await this.callsRepo.update(callId, organizationId, {
         ai_analysis_status: 'completed',
         ai_analysis_error: null,
         qualification_status: qualificationEval.outcome,
+        canonical_outcome: canonicalCode,
+        answered_by_human: canonicalMeta.answeredByHuman,
+        needs_review: isNeedsReviewFlag,
+        summary: finalSummary,
         extracted_data: extractedPayload,
       } as any);
     } catch {
@@ -1127,6 +1215,20 @@ export class RetellWebhookService {
       const leadUpdate: Record<string, any> = {
         status: targetStatus,
         notes: `[Call ${qualificationEval.outcome}] ${finalSummary}`,
+        attempts_count: Number((leadRow as any)?.attempts_count || 0) + 1,
+        last_call_at: call.end_timestamp ? new Date(call.end_timestamp).toISOString() : new Date().toISOString(),
+        last_outcome: canonicalCode,
+        qualification: qualificationEval.isQualified
+          ? 'qualified'
+          : canonicalCode === 'not_interested'
+            ? 'not_qualified'
+            : (leadRow as any)?.qualification || 'unknown',
+        captured_data: {
+          ...((leadRow as any)?.captured_data && typeof (leadRow as any).captured_data === 'object'
+            ? (leadRow as any).captured_data
+            : {}),
+          ...Object.fromEntries(Object.entries(extractedPayload).filter(([, v]) => v !== null && v !== undefined && v !== '')),
+        },
       };
 
       const extractedName = claudeAnalysis.contactName || analysis.contactName;
@@ -1237,6 +1339,27 @@ export class RetellWebhookService {
         });
       } catch {
         // Non-blocking in case unit-test mock client does not mock material_opportunity_scores
+      }
+
+      // 8d. Pickup & Hot-Lead Notifications (in-app + email alert per Settings -> Notifications, Section 5.7)
+      try {
+        const notifSvc = new NotificationsService(this.supabase);
+        await notifSvc.notifyCallCompleted({
+          organizationId,
+          callId,
+          leadId: effectiveLeadId,
+          leadName: leadRow?.full_name || leadRow?.name || rmCall?.to_number || 'Contact',
+          leadTitle: leadRow?.job_title || leadRow?.title || null,
+          company: leadRow?.company_name || leadRow?.company || null,
+          phone: leadRow?.phone || rmCall?.to_number || null,
+          timezone: leadRow?.timezone || null,
+          canonicalOutcome: canonicalCode,
+          summary: finalSummary,
+          extractedData: extractedPayload,
+          recordingUrl: call.recording_url || null,
+        });
+      } catch {
+        // Non-blocking notification
       }
 
       // 9. Update campaign enrollment state, retry queue & trigger email automation

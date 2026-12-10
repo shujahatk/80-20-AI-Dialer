@@ -17,6 +17,7 @@ import { CallsRepository, type CallRow } from '@/repositories/calls.repository';
 import { RetellCallService, retellCallService } from '@/services/retell/RetellCallService';
 import { normalizePhone } from '@/lib/telephony/phone';
 import { isWithinCallingWindow } from '@/lib/telephony/schedule';
+import { deriveTimezoneFromPhone } from '@/lib/telephony/timezone';
 import { getRetellCampaignMode, getCanaryAllowlist, getServerEnv, isMockDevMode } from '@/lib/env';
 import { getDevStore } from '@/lib/dev/dev-store';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -88,22 +89,83 @@ export class CampaignRetellDispatcher {
       };
     }
 
-    // 2. Verify Calling Window
-    const windowCheck = isWithinCallingWindow({
-      campaignTimezone: campaign.timezone,
-      callingDays: campaign.calling_days,
-      callingWindowStart: campaign.calling_window_start,
-      callingWindowEnd: campaign.calling_window_end,
-    });
+    // 1b. Load organization working-hours & safety defaults (global enforcement for B7 & B8)
+    let orgCallingStart = '09:00';
+    let orgCallingEnd = '18:00';
+    let orgCallingDays: number[] = [1, 2, 3, 4, 5];
+    let orgUseRecipientTimezone = true;
+    let orgMaxLifetimeAttempts = 5;
+    let orgRetryCooldownMinutes = 120;
+    let orgTelephonyMode: 'live' | 'sandbox' = 'live';
+    let orgDefaultFromNumber: string | null = null;
+    try {
+      const { data: orgCfg } = await this.supabase
+        .from('organization_settings')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+      if (orgCfg) {
+        const cfg = orgCfg as Record<string, any>;
+        if (typeof cfg.calling_hour_start === 'number') {
+          orgCallingStart = `${String(cfg.calling_hour_start).padStart(2, '0')}:00`;
+        }
+        if (typeof cfg.calling_hour_end === 'number') {
+          orgCallingEnd = `${String(cfg.calling_hour_end).padStart(2, '0')}:00`;
+        }
+        if (Array.isArray(cfg.calling_days) && cfg.calling_days.length > 0) {
+          orgCallingDays = cfg.calling_days.map((d: any) => Number(d)).filter((d: number) => d >= 0 && d <= 6);
+        } else if (cfg.block_weekends === true) {
+          orgCallingDays = [1, 2, 3, 4, 5];
+        }
+        if (typeof cfg.use_recipient_timezone === 'boolean') {
+          orgUseRecipientTimezone = cfg.use_recipient_timezone;
+        }
+        if (typeof cfg.max_lifetime_attempts === 'number' && cfg.max_lifetime_attempts > 0) {
+          orgMaxLifetimeAttempts = cfg.max_lifetime_attempts;
+        }
+        if (typeof cfg.retry_cooldown_minutes === 'number' && cfg.retry_cooldown_minutes > 0) {
+          orgRetryCooldownMinutes = cfg.retry_cooldown_minutes;
+        }
+        if (cfg.telephony_mode === 'sandbox') {
+          orgTelephonyMode = 'sandbox';
+        }
+        if (typeof cfg.default_from_number === 'string' && cfg.default_from_number.trim()) {
+          orgDefaultFromNumber = cfg.default_from_number.trim();
+        }
+      }
+    } catch {
+      // Non-blocking fallback to safe defaults
+    }
 
-    if (!windowCheck.isWithinWindow) {
-      return {
-        mode,
-        dispatched: false,
-        simulated: false,
-        candidate: null,
-        reason: windowCheck.reasonBlocked || 'Outside permissible campaign calling hours',
-      };
+    // Use campaign calling hours if configured meaningfully; otherwise enforce org working hours (fixes B8)
+    const isUnrestrictedDefault =
+      (!campaign.calling_window_start || campaign.calling_window_start === '00:00') &&
+      (!campaign.calling_window_end || campaign.calling_window_end === '23:59');
+    const effectiveWindowStart = isUnrestrictedDefault ? orgCallingStart : (campaign.calling_window_start || orgCallingStart);
+    const effectiveWindowEnd = isUnrestrictedDefault ? orgCallingEnd : (campaign.calling_window_end || orgCallingEnd);
+    const effectiveCallingDays =
+      Array.isArray(campaign.calling_days) && campaign.calling_days.length > 0 && !isUnrestrictedDefault
+        ? campaign.calling_days
+        : orgCallingDays;
+
+    // 2. Verify Campaign Calling Window (when not using recipient-local per-lead window)
+    if (!orgUseRecipientTimezone) {
+      const windowCheck = isWithinCallingWindow({
+        campaignTimezone: campaign.timezone || 'Europe/Brussels',
+        callingDays: effectiveCallingDays,
+        callingWindowStart: effectiveWindowStart,
+        callingWindowEnd: effectiveWindowEnd,
+      });
+
+      if (!windowCheck.isWithinWindow) {
+        return {
+          mode,
+          dispatched: false,
+          simulated: false,
+          candidate: null,
+          reason: windowCheck.reasonBlocked || 'Outside permissible campaign calling hours',
+        };
+      }
     }
 
     // 3. Verify Published Agent
@@ -141,7 +203,18 @@ export class CampaignRetellDispatcher {
         };
       }
 
-      // 5. Dynamic DNC Check — Authoritative verification before any call
+      // 5a. Strict Max Attempts Guard (fixes B7: never exceed campaign or org max attempts)
+      const effectiveMaxAttempts = Math.min(
+        Math.max(1, Number((candidate as any).maxAttempts || (campaign as any).max_attempts || (campaign as any).max_retries || 3)),
+        orgMaxLifetimeAttempts
+      );
+      if (Number(candidate.attempts || 0) >= effectiveMaxAttempts) {
+        await this.campaignsRepo.completeLead(candidate.campaignLeadId, 'exhausted');
+        candidate = null;
+        continue;
+      }
+
+      // 5b. Dynamic DNC Check — Authoritative verification before any call
       const isLeadDnc = await this.checkLeadDnc(candidate.leadId, organizationId);
       if (isLeadDnc) {
         await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'dnc', null);
@@ -149,7 +222,7 @@ export class CampaignRetellDispatcher {
         continue; // Try next candidate
       }
 
-      // 5b. Active Call Check — Verify lead has no active call across CRM or other campaigns
+      // 5c. Active Call Check — Verify lead has no active call across CRM or other campaigns
       const activeCall = await this.callsRepo.getActiveCallForLead(candidate.leadId, organizationId);
       if (activeCall) {
         const postponeTime = new Date(Date.now() + 60000 * 5).toISOString(); // +5m
@@ -159,28 +232,28 @@ export class CampaignRetellDispatcher {
         continue;
       }
 
-      // 6. Recipient Local Timezone Check
-      if (candidate.timezone && candidate.timezone !== campaign.timezone) {
-        const leadWindowCheck = isWithinCallingWindow({
-          campaignTimezone: campaign.timezone,
-          leadTimezone: candidate.timezone,
-          callingDays: campaign.calling_days,
-          callingWindowStart: campaign.calling_window_start,
-          callingWindowEnd: campaign.calling_window_end,
-        });
+      // 6. Recipient Local Timezone Check (always enforced for US/EU leads; fixes B8 & B9)
+      const resolvedLeadTimezone =
+        candidate.timezone || deriveTimezoneFromPhone(candidate.phone) || campaign.timezone || 'America/New_York';
+      const leadWindowCheck = isWithinCallingWindow({
+        campaignTimezone: campaign.timezone || 'Europe/Brussels',
+        leadTimezone: orgUseRecipientTimezone ? resolvedLeadTimezone : undefined,
+        callingDays: effectiveCallingDays,
+        callingWindowStart: effectiveWindowStart,
+        callingWindowEnd: effectiveWindowEnd,
+      });
 
-        if (!leadWindowCheck.isWithinWindow) {
-          const postponeTime = new Date(Date.now() + 3600000 * 2).toISOString();
-          await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
-          await this.campaignsRepo.updateAttempt(
-            candidate.campaignLeadId,
-            'outside_local_hours',
-            postponeTime,
-            `Outside recipient local calling hours (${candidate.timezone})`
-          );
-          candidate = null;
-          continue;
-        }
+      if (!leadWindowCheck.isWithinWindow) {
+        const postponeTime = new Date(Date.now() + Math.max(30, orgRetryCooldownMinutes) * 60_000).toISOString();
+        await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
+        await this.campaignsRepo.updateAttempt(
+          candidate.campaignLeadId,
+          'outside_local_hours',
+          postponeTime,
+          `Outside recipient local calling hours (${resolvedLeadTimezone})`
+        );
+        candidate = null;
+        continue;
       }
 
       // Candidate passed all pre-dial checks
@@ -216,10 +289,10 @@ export class CampaignRetellDispatcher {
     }
 
     const destinationE164 = phoneNorm.e164;
-    const fromNumber = env.RETELL_PHONE_NUMBER || env.TWILIO_PHONE_NUMBER || '+13027860788';
+    const fromNumber = orgDefaultFromNumber || env.RETELL_PHONE_NUMBER || env.TWILIO_PHONE_NUMBER || '+13027860788';
 
-    // 8. Handle SHADOW MODE (Evaluation & Assembly without placing actual calls)
-    if (mode === 'shadow') {
+    // 8. Handle SHADOW / SANDBOX MODE (Evaluation & Assembly without placing actual calls)
+    if (mode === 'shadow' || orgTelephonyMode === 'sandbox') {
       const simulatedPayload = {
         fromNumber,
         toNumber: destinationE164,

@@ -83,8 +83,7 @@ export function priorityTone(priority?: string): BadgeTone {
 }
 
 export function callOutcomeLabel(outcome?: string, fallback?: string): string {
-  if (fallback && fallback !== outcome) return fallback;
-  const norm = String(outcome || '').trim().toUpperCase();
+  const norm = String(outcome || fallback || '').trim().toUpperCase();
   switch (norm) {
     case 'QUALIFIED':
     case 'QUALIFIED_FOLLOWUP':
@@ -95,6 +94,7 @@ export function callOutcomeLabel(outcome?: string, fallback?: string): string {
     case 'CALLBACK_REQUESTED':
     case 'CALLBACK_SCHEDULED':
     case 'CALLBACK':
+    case 'DECISION_MAKER_FOLLOW_UP_ACCEPTED':
       return 'Callback Requested';
     case 'FOLLOW_UP_REQUIRED':
     case 'FOLLOW_UP':
@@ -102,20 +102,35 @@ export function callOutcomeLabel(outcome?: string, fallback?: string): string {
       return 'Follow-up Required';
     case 'INTERESTED':
       return 'Interested';
+    case 'WRONG_CONTACT':
+    case 'WRONG_PERSON':
+      return 'Wrong person / referred';
+    case 'HUNG_UP':
+    case 'HUNG_UP_EARLY':
+    case 'ANSWERED_INCOMPLETE':
+    case 'USER_HANGUP':
+      return 'Hung up early';
     case 'NOT_INTERESTED':
       return 'Not Interested';
     case 'NOT_QUALIFIED':
+    case 'UNQUALIFIED':
       return 'Not Qualified';
     case 'REJECTED':
-      return 'Rejected';
+      return 'Not interested / no material';
     case 'NO_ANSWER':
+    case 'DIAL_NO_ANSWER':
       return 'No Answer';
     case 'BUSY':
+    case 'DIAL_BUSY':
       return 'Busy';
     case 'VOICEMAIL':
     case 'VOICEMAIL_DROPPED':
+    case 'VOICEMAIL_REACHED':
       return 'Voicemail';
     case 'FAILED':
+    case 'FAILED_CALL':
+    case 'DIAL_FAILED':
+    case 'INVALID_NUMBER':
       return 'Failed';
     case 'COMPLETED':
       return 'Completed';
@@ -127,8 +142,13 @@ export function callOutcomeLabel(outcome?: string, fallback?: string): string {
       return 'Meeting booked';
     case 'CONNECTED':
       return 'Answered';
-    default:
-      return fallback || outcome || 'Completed';
+    default: {
+      const cleaned = String(fallback || outcome || 'Completed')
+        .replace(/_/g, ' ')
+        .toLowerCase()
+        .replace(/^\w/, (c) => c.toUpperCase());
+      return cleaned || 'Completed';
+    }
   }
 }
 

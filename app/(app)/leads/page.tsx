@@ -86,8 +86,8 @@ function LeadsMainTable({
     initialStatus === 'qualified'
       ? 'qualified'
       : initialStatus === 'callback'
-      ? 'contacted'
-      : 'All'
+        ? 'contacted'
+        : 'All'
   );
   const [campaignFilter, setCampaignFilter] = useState('All');
   const [availableCampaigns, setAvailableCampaigns] = useState<Array<{ id: string; name: string }>>([]);
@@ -111,17 +111,25 @@ function LeadsMainTable({
   const [isAddLeadOpen, setIsAddLeadOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [view, setView] = useState<'table' | 'board'>('table');
+  const [view, setView] = useState<'table' | 'board'>(initialStatus === 'qualified' ? 'board' : 'table');
+  const [quickDncPhone, setQuickDncPhone] = useState('');
+  const [quickDncName, setQuickDncName] = useState('');
+  const [isAddingDnc, setIsAddingDnc] = useState(false);
 
   useEffect(() => {
     setStatus(
       initialStatus === 'qualified'
         ? 'qualified'
         : initialStatus === 'callback'
-        ? 'contacted'
-        : 'All'
+          ? 'contacted'
+          : 'All'
     );
     setDncFilter(initialStatus === 'dnc' ? 'dnc' : 'all');
+    if (initialStatus === 'qualified') {
+      setView('board');
+    } else if (initialStatus === 'dnc') {
+      setView('table');
+    }
     setSearch(initialSearch || '');
     setDebouncedSearch(initialSearch || '');
     setCurrentPage(1);
@@ -159,9 +167,11 @@ function LeadsMainTable({
   };
 
   const fetchLeads = useCallback(async (opts?: { force?: boolean }) => {
+    const effectiveLimit = view === 'board' ? 200 : perPage;
+    const effectivePage = view === 'board' ? 1 : currentPage;
     const params = new URLSearchParams({
-      page: String(currentPage),
-      limit: String(perPage),
+      page: String(effectivePage),
+      limit: String(effectiveLimit),
     });
 
     if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
@@ -236,7 +246,7 @@ function LeadsMainTable({
     } finally {
       setIsLoading(false);
     }
-  }, [currentPage, perPage, debouncedSearch, status, priority, dncFilter, campaignFilter, source, router]);
+  }, [currentPage, perPage, view, debouncedSearch, status, priority, dncFilter, campaignFilter, source, router]);
 
   useEffect(() => {
     fetchLeads();
@@ -343,11 +353,11 @@ function LeadsMainTable({
           selectAllFiltered: allFilteredSelected,
           filters: allFilteredSelected
             ? {
-                search: debouncedSearch.trim() || undefined,
-                status: status !== 'All' ? status.toLowerCase() : undefined,
-                isDnc: dncFilter === 'dnc' ? true : dncFilter === 'callable' ? false : undefined,
-                campaignId: campaignFilter !== 'All' ? campaignFilter : undefined,
-              }
+              search: debouncedSearch.trim() || undefined,
+              status: status !== 'All' ? status.toLowerCase() : undefined,
+              isDnc: dncFilter === 'dnc' ? true : dncFilter === 'callable' ? false : undefined,
+              campaignId: campaignFilter !== 'All' ? campaignFilter : undefined,
+            }
             : undefined,
         }),
       });
@@ -391,33 +401,92 @@ function LeadsMainTable({
   };
 
   const handleBulkDnc = async () => {
-    if (selectedIds.length === 0) return;
+    const count = allFilteredSelected ? totalCount : selectedIds.length;
+    if (count === 0) return;
+    if (!window.confirm(`Mark ${count} selected ${count === 1 ? 'lead' : 'leads'} as Do Not Call? They will never be called or emailed again.`)) {
+      return;
+    }
     try {
       const res = await authenticatedFetch('/api/leads/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'dnc',
-          leadIds: selectedIds,
-          dncReason: 'Bulk Do-Not-Call requested by operator',
+          leadIds: allFilteredSelected ? [] : selectedIds,
+          selectAllFiltered: allFilteredSelected,
+          filters: allFilteredSelected
+            ? {
+              search: debouncedSearch.trim() || undefined,
+              status: status !== 'All' ? status.toLowerCase() : undefined,
+              isDnc: dncFilter === 'dnc' ? true : dncFilter === 'callable' ? false : undefined,
+              campaignId: campaignFilter !== 'All' ? campaignFilter : undefined,
+            }
+            : undefined,
+          dncReason: 'Marked Do Not Call by user',
         }),
       });
 
       const data = await res.json();
       if (data.success) {
-        showToast(`Marked ${selectedIds.length} leads as Do Not Call.`);
+        showToast(`Marked ${count} ${count === 1 ? 'lead' : 'leads'} as Do Not Call.`);
         setSelectedIds([]);
-        fetchLeads();
+        setAllFilteredSelected(false);
+        invalidateCachePrefix('/api/leads');
+        fetchLeads({ force: true });
       } else {
-        showToast(data.error || 'Failed to update DNC status');
+        showToast(data.error || 'Failed to update Do Not Call status');
       }
     } catch {
-      showToast('Failed to perform bulk DNC operation');
+      showToast('Failed to update Do Not Call status');
+    }
+  };
+
+  const handleQuickAddDnc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = quickDncPhone.trim();
+    if (!cleaned) return;
+    setIsAddingDnc(true);
+    try {
+      const res = await authenticatedFetch('/api/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          firstName: quickDncName.trim() || 'Do Not Call',
+          lastName: '',
+          companyName: 'Do Not Call Entry',
+          phone: cleaned,
+          isDnc: true,
+          status: 'dnc',
+          dncReason: 'Added manually to Do Not Call list',
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setQuickDncPhone('');
+        setQuickDncName('');
+        invalidateCachePrefix('/api/leads');
+        showToast(`Added ${cleaned} to Do Not Call list.`);
+        fetchLeads({ force: true });
+      } else {
+        showToast(json.error || 'Could not add number to Do Not Call list.');
+      }
+    } catch {
+      showToast('Could not add number to Do Not Call list.');
+    } finally {
+      setIsAddingDnc(false);
     }
   };
 
   const handleExportCsv = () => {
-    window.location.href = '/api/leads/export';
+    const params = new URLSearchParams();
+    if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
+    if (status && status.toLowerCase() !== 'all') params.set('status', status.toLowerCase());
+    if (dncFilter === 'dnc') params.set('isDnc', 'true');
+    if (dncFilter === 'callable') params.set('isDnc', 'false');
+    if (campaignFilter && campaignFilter !== 'All') params.set('campaignId', campaignFilter);
+    if (selectedIds.length > 0 && !allFilteredSelected) params.set('ids', selectedIds.join(','));
+    const qs = params.toString();
+    window.location.href = qs ? `/api/leads/export?${qs}` : '/api/leads/export';
   };
 
   const handleKanbanStatus = async (leadId: string, apiStatus: string) => {
@@ -440,6 +509,45 @@ function LeadsMainTable({
   return (
     <PageShell wide>
       <div className="relative flex flex-col gap-3.5">
+        {/* Dedicated DNC Quick-Add Strip when viewing Do Not Call list (Section 1) */}
+        {dncFilter === 'dnc' && (
+          <form
+            onSubmit={handleQuickAddDnc}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-error/30 bg-error-surface/40 p-3.5"
+          >
+            <div>
+              <h2 className="text-[13.5px] font-semibold text-on-surface">Do Not Call List</h2>
+              <p className="text-[12px] text-on-surface-variant">
+                Numbers on this list are blocked from all campaigns, manual calls and follow-up emails.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={quickDncPhone}
+                onChange={(e) => setQuickDncPhone(e.target.value)}
+                placeholder="Phone number (e.g. +1415...)"
+                className="h-8 rounded-md border border-border bg-surface px-2.5 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+                required
+              />
+              <input
+                type="text"
+                value={quickDncName}
+                onChange={(e) => setQuickDncName(e.target.value)}
+                placeholder="Name (optional)"
+                className="h-8 rounded-md border border-border bg-surface px-2.5 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={isAddingDnc || !quickDncPhone.trim()}
+                className="h-8 rounded-md bg-error px-3 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {isAddingDnc ? 'Adding...' : 'Add number to DNC'}
+              </button>
+            </div>
+          </form>
+        )}
+
         {/* Header & Compact Summary Row */}
         <LeadsHeaderStrip
           metrics={metrics}
@@ -537,6 +645,7 @@ function LeadsMainTable({
         ) : (
           <LeadsTable
             leads={displayedLeads}
+            searchQuery={debouncedSearch}
             selectedIds={selectedIds}
             onSelectLead={handleSelectLead}
             onSelectAll={handleSelectAll}

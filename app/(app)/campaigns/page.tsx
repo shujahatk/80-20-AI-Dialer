@@ -38,7 +38,7 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkActionMode, setBulkActionMode] = useState<'archive' | 'delete' | null>(null);
   const [bulkCampaigns, setBulkCampaigns] = useState<Campaign[]>([]);
-  const [activeTabFilter, setActiveTabFilter] = useState<string>(initialStatusFilter || 'active');
+  const [activeTabFilter, setActiveTabFilter] = useState<string>(initialStatusFilter || 'all');
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);

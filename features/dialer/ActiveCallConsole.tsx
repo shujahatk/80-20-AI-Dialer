@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { authenticatedFetch } from '@/lib/api/client';
 import { Icon } from '@/lib/ui/icons';
+import { formatBrusselsDateTime } from '@/lib/telephony/timezone';
+import { sanitizeUserError } from '@/lib/telephony/canonical-outcomes';
 
 interface ActiveCallConsoleProps {
   campaignId?: string | null;
@@ -99,8 +101,8 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
             isActiveSession: isActive,
             connectedAt,
             timestamp: c.startedAt || c.started_at || c.createdAt || c.created_at || null,
-            durationSeconds: connectedAt ? dur : 0,
-            lastError: c.failureReason || c.failure_reason || c.disconnection_reason || null,
+            durationSeconds: dur,
+            lastError: sanitizeUserError(c.failureReason || c.failure_reason || null),
             nextRetryAt: null,
             retellCallId: c.retellCallId || c.retell_call_id || null,
           });
@@ -168,10 +170,10 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
           <Icon name="graphic_eq" size={20} className="text-primary" />
           <div>
             <h3 className="text-sm font-bold text-on-surface">
-              Active Call Console {campaignName ? `— ${campaignName}` : ''}
+              Today&apos;s Calls {campaignName ? `— ${campaignName}` : ''}
             </h3>
             <p className="text-xs text-on-surface-variant">
-              Provider-backed call sessions and enrollment telemetry (duration starts on connection).
+              Live calls and recent call attempts (Brussels time, timer starts on pickup).
             </p>
           </div>
         </div>
@@ -193,7 +195,7 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
       <div className="mt-3 overflow-x-auto">
         {rows.length === 0 ? (
           <div className="py-6 text-center text-xs text-on-surface-variant">
-            No active or recent provider-backed call sessions recorded yet.
+            No active or recent calls recorded yet.
           </div>
         ) : (
           <table className="w-full min-w-[780px] text-left text-xs">
@@ -258,13 +260,13 @@ export const ActiveCallConsole: React.FC<ActiveCallConsoleProps> = ({
                       {formatDuration(liveDur)}
                     </td>
                     <td className="py-2 px-3 text-on-surface-variant whitespace-nowrap">
-                      {row.timestamp ? new Date(row.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}
+                      {row.timestamp ? formatBrusselsDateTime(row.timestamp) : '—'}
                     </td>
                     <td className="py-2 px-3 text-on-surface-variant whitespace-nowrap">
-                      {row.nextRetryAt ? new Date(row.nextRetryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                      {row.nextRetryAt ? formatBrusselsDateTime(row.nextRetryAt) : '—'}
                     </td>
                     <td className="py-2 pl-3 max-w-[260px] truncate text-warning" title={row.lastError || ''}>
-                      {row.lastError || '—'}
+                      {sanitizeUserError(row.lastError) || '—'}
                     </td>
                   </tr>
                 );

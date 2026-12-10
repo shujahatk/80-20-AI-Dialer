@@ -12,6 +12,7 @@ import { PhoneCall, MoreHorizontal, Eye, Pencil, Trash2 } from 'lucide-react';
 
 interface LeadsTableProps {
   leads: Lead[];
+  searchQuery?: string;
   selectedIds?: string[];
   onSelectLead?: (leadId: string, selected: boolean) => void;
   onSelectAll?: () => void;
@@ -31,6 +32,7 @@ interface LeadsTableProps {
 
 export const LeadsTable: React.FC<LeadsTableProps> = ({
   leads,
+  searchQuery,
   selectedIds = [],
   onSelectLead,
   onSelectAll,
@@ -101,7 +103,7 @@ export const LeadsTable: React.FC<LeadsTableProps> = ({
   return (
     <div className="flex flex-col gap-3">
       <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-        <Table className="min-w-[1040px]">
+        <Table className="w-full">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-10">
@@ -115,12 +117,12 @@ export const LeadsTable: React.FC<LeadsTableProps> = ({
               </TableHead>
               <TableHead>Lead Name</TableHead>
               <TableHead>Company</TableHead>
-              <TableHead>Contact Information</TableHead>
+              <TableHead>Contact</TableHead>
               <TableHead>Campaign</TableHead>
-              <TableHead>Qualification</TableHead>
+              <TableHead>Stage</TableHead>
               <TableHead>Last Call</TableHead>
-              <TableHead>Email Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead>Email</TableHead>
+              <TableHead className="sticky right-0 bg-surface text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <tbody>
@@ -134,8 +136,12 @@ export const LeadsTable: React.FC<LeadsTableProps> = ({
               <tr>
                 <td colSpan={9}>
                   <EmptyState
-                    title="No leads found"
-                    description="Adjust filters, add a lead, or import a CSV to populate your CRM."
+                    title={searchQuery?.trim() ? `No leads match "${searchQuery.trim()}"` : 'No leads found'}
+                    description={
+                      searchQuery?.trim()
+                        ? 'Try a different name, company, phone number or clear your active filters.'
+                        : 'Adjust filters, add a lead, or import a CSV file to populate your CRM.'
+                    }
                   />
                 </td>
               </tr>
@@ -149,9 +155,8 @@ export const LeadsTable: React.FC<LeadsTableProps> = ({
                 return (
                   <TableRow
                     key={lead.id}
-                    className={`cursor-pointer transition-colors duration-100 ${
-                      isSelected ? 'bg-primary/[0.07]' : 'hover:bg-surface-secondary/50'
-                    }`}
+                    className={`cursor-pointer transition-colors duration-100 ${isSelected ? 'bg-primary/[0.07]' : 'hover:bg-surface-secondary/50'
+                      }`}
                     onClick={(event) => {
                       const target = event.target as HTMLElement;
                       if (!target.closest('button') && !target.closest('input') && !target.closest('[data-lead-menu]')) {
@@ -245,7 +250,7 @@ export const LeadsTable: React.FC<LeadsTableProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if ( onEditLead ) {
+                            if (onEditLead) {
                               onEditLead(lead);
                             } else {
                               onViewLead?.(lead.id);

@@ -377,7 +377,7 @@ export default function EmailWorkspacePage() {
     } catch (err: any) {
       setSendResultNotification({
         type: 'error',
-        message: err.message || 'Error sending emails through Resend.',
+        message: err.message || 'Could not send emails. Please check your email connection in Settings.',
       });
     } finally {
       setIsSending(false);
@@ -441,25 +441,25 @@ export default function EmailWorkspacePage() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-bold tracking-tight text-white">Commercial Email Workspace</h1>
-            <span className="flex items-center gap-1.5 rounded-full bg-[#13241D] px-2.5 py-0.5 text-[11px] font-semibold text-[#5FA788] border border-[#283B32]">
+            <h1 className="text-xl font-bold tracking-tight text-on-surface">Emails</h1>
+            <span className="flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary border border-primary/30">
               <Mail className="h-3 w-3" />
-              Automated Outcome Templates • Resend
+              Automated Outcome Templates
             </span>
           </div>
-          <p className="mt-1 text-[12.5px] text-zinc-400">
-            Configure No Answer, Qualified, and Rejected email templates per campaign, preview dynamic fields, and track Resend delivery status.
+          <p className="mt-1 text-[12.5px] text-on-surface-variant">
+            Manage follow-up email templates, send manual or AI-assisted emails, read supplier replies, and review delivery history.
           </p>
         </div>
 
         {/* Tab Switcher & Quick Actions */}
         <div className="flex max-w-full flex-wrap items-center gap-2">
-          <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-[#0E1412] p-1">
+          <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface p-1">
             <button
               type="button"
               onClick={() => setActiveTab('templates')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
-                activeTab === 'templates' ? 'bg-[#192E25] text-[#5FA788] shadow-xs' : 'text-zinc-400 hover:text-white'
+                activeTab === 'templates' ? 'bg-primary/15 text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Mail className="h-3.5 w-3.5" />
@@ -469,7 +469,7 @@ export default function EmailWorkspacePage() {
               type="button"
               onClick={() => setActiveTab('compose')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
-                activeTab === 'compose' ? 'bg-[#192E25] text-[#5FA788] shadow-xs' : 'text-zinc-400 hover:text-white'
+                activeTab === 'compose' ? 'bg-primary/15 text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Sliders className="h-3.5 w-3.5" />
@@ -479,7 +479,7 @@ export default function EmailWorkspacePage() {
               type="button"
               onClick={() => setActiveTab('replies')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
-                activeTab === 'replies' ? 'bg-[#192E25] text-[#5FA788] shadow-xs' : 'text-zinc-400 hover:text-white'
+                activeTab === 'replies' ? 'bg-primary/15 text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Mail className="h-3.5 w-3.5" />
@@ -489,7 +489,7 @@ export default function EmailWorkspacePage() {
               type="button"
               onClick={() => setActiveTab('history')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
-                activeTab === 'history' ? 'bg-[#192E25] text-[#5FA788] shadow-xs' : 'text-zinc-400 hover:text-white'
+                activeTab === 'history' ? 'bg-primary/15 text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Clock className="h-3.5 w-3.5" />
@@ -500,9 +500,9 @@ export default function EmailWorkspacePage() {
           <button
             type="button"
             onClick={() => setShowTestModal(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-[#0E1412] px-3 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-[#13241D] hover:text-white transition-colors"
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[12px] font-medium text-on-surface hover:bg-primary/10 hover:text-white transition-colors"
           >
-            <Send className="h-3.5 w-3.5 text-[#5FA788]" />
+            <Send className="h-3.5 w-3.5 text-primary" />
             <span>Send Test</span>
           </button>
         </div>
@@ -513,8 +513,8 @@ export default function EmailWorkspacePage() {
         <div
           className={`mt-4 flex items-center justify-between rounded-lg p-3 text-[13px] border ${
             sendResultNotification.type === 'success'
-              ? 'bg-[#13241D] border-[#283B32] text-[#5FA788]'
-              : 'bg-red-950/40 border-red-900/50 text-red-300'
+              ? 'bg-primary/10 border-primary/30 text-primary'
+              : 'bg-error-surface border-error/30 text-error'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -528,7 +528,7 @@ export default function EmailWorkspacePage() {
           <button
             type="button"
             onClick={() => setSendResultNotification(null)}
-            className="text-zinc-400 hover:text-white"
+            className="text-on-surface-variant hover:text-on-surface"
           >
             <X className="h-4 w-4" />
           </button>
@@ -551,8 +551,8 @@ export default function EmailWorkspacePage() {
           {/* LEFT COLUMN: Configuration, Mode, Content (7 Cols) */}
           <div className="flex flex-col gap-6 lg:col-span-7">
             {/* Mode Selector Card */}
-            <div className="rounded-xl border border-border bg-[#0E1412] p-4">
-              <h2 className="text-[13px] font-semibold text-white uppercase tracking-wider mb-3">
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <h2 className="text-[13px] font-semibold text-on-surface uppercase tracking-wider mb-3">
                 1. Select Creation Mode
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -561,21 +561,21 @@ export default function EmailWorkspacePage() {
                   onClick={() => setMode('mode_a_uploaded')}
                   className={`flex flex-col text-left p-3.5 rounded-lg border transition-all ${
                     mode === 'mode_a_uploaded'
-                      ? 'border-[#4E8B72] bg-[#13241D] text-white shadow-sm'
-                      : 'border-border bg-[#0B0F10] text-zinc-400 hover:border-zinc-700'
+                      ? 'border-primary bg-primary/10 text-white shadow-sm'
+                      : 'border-border bg-surface-secondary text-on-surface-variant hover:border-primary/40'
                   }`}
                 >
                   <div className="flex items-center justify-between w-full mb-1">
-                    <span className="font-semibold text-[13px] text-white flex items-center gap-1.5">
-                      <Upload className="h-4 w-4 text-[#5FA788]" />
+                    <span className="font-semibold text-[13px] text-on-surface flex items-center gap-1.5">
+                      <Upload className="h-4 w-4 text-primary" />
                       Mode A — Uploaded Email
                     </span>
                     {mode === 'mode_a_uploaded' && (
                       <span className="h-2 w-2 rounded-full bg-[#5FA788]" />
                     )}
                   </div>
-                  <p className="text-[11.5px] text-zinc-400 leading-relaxed">
-                    Provide existing email text or document. Claude personalizes with verified lead facts while strictly preserving original meaning, intent, and CTA.
+                  <p className="text-[11.5px] text-on-surface-variant leading-relaxed">
+                    Provide your own email draft or document. Personalizes each email with verified lead facts while keeping your exact message and call to action.
                   </p>
                 </button>
 
@@ -584,40 +584,40 @@ export default function EmailWorkspacePage() {
                   onClick={() => setMode('mode_b_generated')}
                   className={`flex flex-col text-left p-3.5 rounded-lg border transition-all ${
                     mode === 'mode_b_generated'
-                      ? 'border-[#4E8B72] bg-[#13241D] text-white shadow-sm'
-                      : 'border-border bg-[#0B0F10] text-zinc-400 hover:border-zinc-700'
+                      ? 'border-primary bg-primary/10 text-white shadow-sm'
+                      : 'border-border bg-surface-secondary text-on-surface-variant hover:border-primary/40'
                   }`}
                 >
                   <div className="flex items-center justify-between w-full mb-1">
-                    <span className="font-semibold text-[13px] text-white flex items-center gap-1.5">
-                      <Sparkles className="h-4 w-4 text-[#5FA788]" />
-                      Mode B — Claude-Generated
+                    <span className="font-semibold text-[13px] text-on-surface flex items-center gap-1.5">
+                      <Sparkles className="h-4 w-4 text-primary" />
+                      Mode B — AI-Written
                     </span>
                     {mode === 'mode_b_generated' && (
                       <span className="h-2 w-2 rounded-full bg-[#5FA788]" />
                     )}
                   </div>
-                  <p className="text-[11.5px] text-zinc-400 leading-relaxed">
-                    Define objective, audience, tone, and CTA. Claude creates distinct B2B emails tailored to each lead. Zero fabrication: never invents companies or prices.
+                  <p className="text-[11.5px] text-on-surface-variant leading-relaxed">
+                    Define objective, audience, tone, and CTA. AI creates distinct B2B emails tailored to each lead. Zero fabrication: never invents companies or prices.
                   </p>
                 </button>
               </div>
             </div>
 
             {/* Campaign & Metadata Card */}
-            <div className="rounded-xl border border-border bg-[#0E1412] p-4">
-              <h2 className="text-[13px] font-semibold text-white uppercase tracking-wider mb-3">
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <h2 className="text-[13px] font-semibold text-on-surface uppercase tracking-wider mb-3">
                 2. Campaign & Commercial Desk Context
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                     Associated Campaign (Optional)
                   </label>
                   <select
                     value={selectedCampaignId}
                     onChange={(e) => setSelectedCampaignId(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                    className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                   >
                     <option value="">No campaign linked (Direct CRM Outreach)</option>
                     {campaigns.map((c) => (
@@ -629,14 +629,14 @@ export default function EmailWorkspacePage() {
                 </div>
 
                 <div>
-                  <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                     Sender Identity
                   </label>
                   <input
                     type="text"
                     value={senderName}
                     onChange={(e) => setSenderName(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                    className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                     placeholder="e.g. Sarah Jenkins — Commercial Trading Desk"
                   />
                 </div>
@@ -644,31 +644,31 @@ export default function EmailWorkspacePage() {
             </div>
 
             {/* Content Form: Mode A vs Mode B */}
-            <div className="rounded-xl border border-border bg-[#0E1412] p-4">
-              <h2 className="text-[13px] font-semibold text-white uppercase tracking-wider mb-3">
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <h2 className="text-[13px] font-semibold text-on-surface uppercase tracking-wider mb-3">
                 3. {mode === 'mode_a_uploaded' ? 'Uploaded Content & Dynamic Tokens' : 'Campaign Objectives & Criteria'}
               </h2>
 
               {mode === 'mode_a_uploaded' ? (
                 <div className="flex flex-col gap-4">
                   <div>
-                    <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                    <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                       Subject Line Template
                     </label>
                     <input
                       type="text"
                       value={modeASubject}
                       onChange={(e) => setModeASubject(e.target.value)}
-                      className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden font-mono"
+                      className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden font-mono"
                     />
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[12px] font-medium text-zinc-300">
+                      <label className="text-[12px] font-medium text-on-surface">
                         Email Body Content
                       </label>
-                      <span className="text-[11px] text-zinc-500">
+                      <span className="text-[11px] text-on-surface-muted">
                         Click tokens below to append
                       </span>
                     </div>
@@ -676,13 +676,13 @@ export default function EmailWorkspacePage() {
                       rows={8}
                       value={modeABody}
                       onChange={(e) => setModeABody(e.target.value)}
-                      className="w-full rounded-lg border border-border bg-[#0B0F10] p-3 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden font-mono leading-relaxed"
+                      className="w-full rounded-lg border border-border bg-surface-secondary p-3 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden font-mono leading-relaxed"
                     />
                   </div>
 
                   {/* Token helper strip */}
                   <div>
-                    <span className="text-[11px] font-medium text-zinc-400 block mb-1.5">
+                    <span className="text-[11px] font-medium text-on-surface-variant block mb-1.5">
                       Verified Facts Tokens:
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -700,7 +700,7 @@ export default function EmailWorkspacePage() {
                           key={token}
                           type="button"
                           onClick={() => setModeABody((prev) => `${prev} ${token}`)}
-                          className="rounded-md border border-[#283B32] bg-[#13241D] px-2 py-0.5 text-[11px] font-mono text-[#5FA788] hover:bg-[#192E25] transition-colors"
+                          className="rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-mono text-primary hover:bg-primary/15 transition-colors"
                         >
                           + {token}
                         </button>
@@ -712,51 +712,51 @@ export default function EmailWorkspacePage() {
                 <div className="flex flex-col gap-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                      <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                         Campaign Objective
                       </label>
                       <input
                         type="text"
                         value={modeBObjective}
                         onChange={(e) => setModeBObjective(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                        className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                      <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                         Target Audience
                       </label>
                       <input
                         type="text"
                         value={modeBAudience}
                         onChange={(e) => setModeBAudience(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                        className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                      <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                         Email Purpose
                       </label>
                       <input
                         type="text"
                         value={modeBPurpose}
                         onChange={(e) => setModeBPurpose(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                        className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                      <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                         Tone & Voice
                       </label>
                       <select
                         value={modeBTone}
                         onChange={(e: any) => setModeBTone(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                        className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                       >
                         <option value="executive">Executive & Authoritative</option>
                         <option value="professional">Professional & Technical</option>
@@ -768,26 +768,26 @@ export default function EmailWorkspacePage() {
                   </div>
 
                   <div>
-                    <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                    <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                       Product / Material Information
                     </label>
                     <input
                       type="text"
                       value={modeBProductInfo}
                       onChange={(e) => setModeBProductInfo(e.target.value)}
-                      className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                      className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                    <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                       Desired Call to Action (CTA)
                     </label>
                     <textarea
                       rows={2}
                       value={modeBCta}
                       onChange={(e) => setModeBCta(e.target.value)}
-                      className="w-full rounded-lg border border-border bg-[#0B0F10] p-3 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                      className="w-full rounded-lg border border-border bg-surface-secondary p-3 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                     />
                   </div>
                 </div>
@@ -796,19 +796,19 @@ export default function EmailWorkspacePage() {
               {/* Attachments & Signature strip */}
               <div className="mt-4 pt-4 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                     Company Signature Block
                   </label>
                   <textarea
                     rows={3}
                     value={companySignature}
                     onChange={(e) => setCompanySignature(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-[#0B0F10] p-2 text-[11.5px] text-zinc-300 font-mono focus:border-[#4E8B72] focus:outline-hidden"
+                    className="w-full rounded-lg border border-border bg-surface-secondary p-2 text-[11.5px] text-on-surface font-mono focus:border-primary focus:outline-hidden"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                     Campaign Attachments
                   </label>
                   <div className="flex gap-2 mb-2">
@@ -817,12 +817,12 @@ export default function EmailWorkspacePage() {
                       placeholder="e.g. RM_Materials_Spec_2027.pdf"
                       value={newAttachmentName}
                       onChange={(e) => setNewAttachmentName(e.target.value)}
-                      className="grow rounded-lg border border-border bg-[#0B0F10] px-2.5 py-1.5 text-[12px] text-white focus:outline-hidden"
+                      className="grow rounded-lg border border-border bg-surface-secondary px-2.5 py-1.5 text-[12px] text-on-surface focus:outline-hidden"
                     />
                     <button
                       type="button"
                       onClick={handleAddAttachment}
-                      className="rounded-lg bg-[#192E25] px-3 py-1.5 text-[12px] font-medium text-[#5FA788] hover:bg-[#283B32] transition-colors"
+                      className="rounded-lg bg-primary/15 px-3 py-1.5 text-[12px] font-medium text-primary hover:bg-[#283B32] transition-colors"
                     >
                       Add
                     </button>
@@ -832,7 +832,7 @@ export default function EmailWorkspacePage() {
                     {attachments.map((att, idx) => (
                       <span
                         key={idx}
-                        className="inline-flex items-center gap-1 rounded-md bg-[#13241D] border border-[#283B32] px-2 py-0.5 text-[11px] text-[#5FA788]"
+                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 border border-primary/30 px-2 py-0.5 text-[11px] text-primary"
                       >
                         <Paperclip className="h-3 w-3" />
                         {att.filename}
@@ -846,7 +846,7 @@ export default function EmailWorkspacePage() {
                       </span>
                     ))}
                     {attachments.length === 0 && (
-                      <span className="text-[11px] text-zinc-500 italic">No attachments attached</span>
+                      <span className="text-[11px] text-on-surface-muted italic">No attachments attached</span>
                     )}
                   </div>
                 </div>
@@ -856,13 +856,13 @@ export default function EmailWorkspacePage() {
 
           {/* RIGHT COLUMN: Lead Selection & Actions (5 Cols) */}
           <div className="flex flex-col gap-6 lg:col-span-5">
-            <div className="rounded-xl border border-border bg-[#0E1412] p-4 flex flex-col h-full">
+            <div className="rounded-xl border border-border bg-surface p-4 flex flex-col h-full">
               <div className="flex items-center justify-between mb-3">
                 <div>
-                  <h2 className="text-[13px] font-semibold text-white uppercase tracking-wider">
+                  <h2 className="text-[13px] font-semibold text-on-surface uppercase tracking-wider">
                     4. Eligible Recipient Selection
                   </h2>
-                  <p className="text-[11.5px] text-zinc-400 mt-0.5">
+                  <p className="text-[11.5px] text-on-surface-variant mt-0.5">
                     {selectedLeadIds.length} leads selected ({filteredLeads.length} visible)
                   </p>
                 </div>
@@ -873,8 +873,8 @@ export default function EmailWorkspacePage() {
                     onClick={() => setLeadFilterStatus('qualified_only')}
                     className={`px-2 py-0.5 rounded text-[11px] font-medium ${
                       leadFilterStatus === 'qualified_only'
-                        ? 'bg-[#192E25] text-[#5FA788]'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-primary/15 text-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
                     }`}
                   >
                     Qualified
@@ -884,8 +884,8 @@ export default function EmailWorkspacePage() {
                     onClick={() => setLeadFilterStatus('has_email')}
                     className={`px-2 py-0.5 rounded text-[11px] font-medium ${
                       leadFilterStatus === 'has_email'
-                        ? 'bg-[#192E25] text-[#5FA788]'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-primary/15 text-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
                     }`}
                   >
                     Has Email
@@ -895,8 +895,8 @@ export default function EmailWorkspacePage() {
                     onClick={() => setLeadFilterStatus('all')}
                     className={`px-2 py-0.5 rounded text-[11px] font-medium ${
                       leadFilterStatus === 'all'
-                        ? 'bg-[#192E25] text-[#5FA788]'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-primary/15 text-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
                     }`}
                   >
                     All
@@ -906,31 +906,31 @@ export default function EmailWorkspacePage() {
 
               {/* Search Strip */}
               <div className="relative mb-3">
-                <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+                <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-on-surface-muted" />
                 <input
                   type="text"
                   placeholder="Search lead by name, company, or email..."
                   value={leadSearch}
                   onChange={(e) => setLeadSearch(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-[#0B0F10] pl-8 pr-3 py-1.5 text-[12px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                  className="w-full rounded-lg border border-border bg-surface-secondary pl-8 pr-3 py-1.5 text-[12px] text-on-surface focus:border-primary focus:outline-hidden"
                 />
               </div>
 
               {/* Leads Table Container */}
-              <div className="grow overflow-y-auto max-h-[380px] rounded-lg border border-border bg-[#0B0F10]">
+              <div className="grow overflow-y-auto max-h-[380px] rounded-lg border border-border bg-surface-secondary">
                 {isLoadingLeads ? (
-                  <div className="flex items-center justify-center p-8 text-zinc-500 text-[12px]">
+                  <div className="flex items-center justify-center p-8 text-on-surface-muted text-[12px]">
                     <RefreshCw className="h-4 w-4 animate-spin mr-2" />
                     Loading CRM leads...
                   </div>
                 ) : filteredLeads.length === 0 ? (
-                  <div className="p-8 text-center text-zinc-500 text-[12px]">
+                  <div className="p-8 text-center text-on-surface-muted text-[12px]">
                     No leads matching criteria.
                   </div>
                 ) : (
                   <div className="divide-y divide-border">
                     {/* Header Row */}
-                    <div className="flex items-center justify-between p-2.5 bg-[#0E1412] text-[11px] font-semibold text-zinc-400">
+                    <div className="flex items-center justify-between p-2.5 bg-surface text-[11px] font-semibold text-on-surface-variant">
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
                           type="checkbox"
@@ -939,7 +939,7 @@ export default function EmailWorkspacePage() {
                             filteredLeads.every((l) => selectedLeadIds.includes(l.id))
                           }
                           onChange={(e) => handleSelectAllLeads(e.target.checked)}
-                          className="rounded border-zinc-700 bg-zinc-900 text-[#4E8B72] focus:ring-0"
+                          className="rounded border-zinc-700 bg-zinc-900 text-primary focus:ring-0"
                         />
                         <span>Select All ({filteredLeads.length})</span>
                       </label>
@@ -954,7 +954,7 @@ export default function EmailWorkspacePage() {
                           key={lead.id}
                           onClick={() => handleToggleLead(lead.id)}
                           className={`flex items-center justify-between p-2.5 text-[12px] cursor-pointer transition-colors ${
-                            isSelected ? 'bg-[#13241D]/50 hover:bg-[#13241D]' : 'hover:bg-[#0E1412]'
+                            isSelected ? 'bg-primary/10/50 hover:bg-primary/10' : 'hover:bg-surface'
                           }`}
                         >
                           <div className="flex items-center gap-2.5 overflow-hidden">
@@ -962,11 +962,11 @@ export default function EmailWorkspacePage() {
                               type="checkbox"
                               checked={isSelected}
                               onChange={() => {}} // handled by parent div
-                              className="rounded border-zinc-700 bg-zinc-900 text-[#4E8B72] focus:ring-0"
+                              className="rounded border-zinc-700 bg-zinc-900 text-primary focus:ring-0"
                             />
                             <div className="truncate">
                               <p className="font-medium text-white truncate">{lead.name}</p>
-                              <p className="text-[11px] text-zinc-400 truncate">
+                              <p className="text-[11px] text-on-surface-variant truncate">
                                 {lead.company} {lead.email ? `· ${lead.email}` : '· (No email)'}
                               </p>
                             </div>
@@ -978,11 +978,11 @@ export default function EmailWorkspacePage() {
                                 DNC
                               </span>
                             ) : lead.status === 'QUALIFIED' || lead.status === 'TECHNICAL_EVALUATION' || lead.status === 'COMMERCIAL_DISCUSSION' ? (
-                              <span className="rounded bg-[#192E25] border border-[#283B32] px-1.5 py-0.5 text-[10px] font-medium text-[#5FA788]">
+                              <span className="rounded bg-primary/15 border border-primary/30 px-1.5 py-0.5 text-[10px] font-medium text-primary">
                                 Qualified
                               </span>
                             ) : (
-                              <span className="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                              <span className="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 text-[10px] text-on-surface-variant">
                                 {lead.status}
                               </span>
                             )}
@@ -1000,12 +1000,12 @@ export default function EmailWorkspacePage() {
                   type="button"
                   onClick={handleGeneratePreviews}
                   disabled={isGenerating || selectedLeadIds.length === 0}
-                  className="flex items-center justify-center gap-2 rounded-lg bg-[#4E8B72] hover:bg-[#5FA788] px-4 py-2.5 text-[13px] font-semibold text-white shadow-sm transition-colors disabled:opacity-50"
+                  className="flex items-center justify-center gap-2 rounded-lg bg-primary hover:bg-primary-hover px-4 py-2.5 text-[13px] font-semibold text-on-surface shadow-sm transition-colors disabled:opacity-50"
                 >
                   <Eye className="h-4 w-4" />
                   <span>
                     {isGenerating
-                      ? 'Personalizing with Claude...'
+                      ? 'Personalizing with AI...'
                       : `Personalize & Preview (${selectedLeadIds.length} Selected)`}
                   </span>
                 </button>
@@ -1015,16 +1015,16 @@ export default function EmailWorkspacePage() {
                     <button
                       type="button"
                       onClick={() => setShowPreviewModal(true)}
-                      className="grow flex items-center justify-center gap-1.5 rounded-lg border border-border bg-[#0E1412] px-3 py-2 text-[12px] font-medium text-white hover:bg-[#13241D] transition-colors"
+                      className="grow flex items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-[12px] font-medium text-white hover:bg-primary/10 transition-colors"
                     >
-                      <Eye className="h-3.5 w-3.5 text-[#5FA788]" />
+                      <Eye className="h-3.5 w-3.5 text-primary" />
                       <span>Inspect Previews ({previews.length})</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setShowConfirmModal(true)}
-                      className="grow flex items-center justify-center gap-1.5 rounded-lg bg-[#192E25] border border-[#283B32] px-3 py-2 text-[12px] font-medium text-[#5FA788] hover:bg-[#283B32] transition-colors"
+                      className="grow flex items-center justify-center gap-1.5 rounded-lg bg-primary/15 border border-primary/30 px-3 py-2 text-[12px] font-medium text-primary hover:bg-[#283B32] transition-colors"
                     >
                       <Send className="h-3.5 w-3.5" />
                       <span>Review & Send</span>
@@ -1033,7 +1033,7 @@ export default function EmailWorkspacePage() {
                 )}
 
                 {generationFeedback && (
-                  <p className="text-[11.5px] text-center text-zinc-400 mt-1">
+                  <p className="text-[11.5px] text-center text-on-surface-variant mt-1">
                     {generationFeedback}
                   </p>
                 )}
@@ -1050,14 +1050,14 @@ export default function EmailWorkspacePage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {[
               { label: 'Total Dispatched', value: historyCounts.total, color: 'text-white' },
-              { label: 'Delivered', value: historyCounts.delivered, color: 'text-[#5FA788]' },
-              { label: 'Sent / Accepted', value: historyCounts.sent, color: 'text-zinc-300' },
+              { label: 'Delivered', value: historyCounts.delivered, color: 'text-primary' },
+              { label: 'Sent / Accepted', value: historyCounts.sent, color: 'text-on-surface' },
               { label: 'Queued', value: historyCounts.queued, color: 'text-amber-400' },
               { label: 'Bounced', value: historyCounts.bounced, color: 'text-red-400' },
               { label: 'Failed', value: historyCounts.failed, color: 'text-red-400' },
             ].map((stat, idx) => (
-              <div key={idx} className="rounded-xl border border-border bg-[#0E1412] p-3 text-center">
-                <span className="block text-[11px] font-medium text-zinc-400 uppercase tracking-wider mb-1">
+              <div key={idx} className="rounded-xl border border-border bg-surface p-3 text-center">
+                <span className="block text-[11px] font-medium text-on-surface-variant uppercase tracking-wider mb-1">
                   {stat.label}
                 </span>
                 <span className={`text-xl font-bold tracking-tight ${stat.color}`}>
@@ -1068,15 +1068,15 @@ export default function EmailWorkspacePage() {
           </div>
 
           {/* History Filter Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-[#0E1412] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3">
             <div className="flex items-center gap-2 grow max-w-md">
-              <Search className="h-4 w-4 text-zinc-500" />
+              <Search className="h-4 w-4 text-on-surface-muted" />
               <input
                 type="text"
                 placeholder="Search delivery history by recipient or subject..."
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
-                className="w-full rounded-md border border-border bg-[#0B0F10] px-3 py-1.5 text-[12px] text-white focus:outline-hidden"
+                className="w-full rounded-md border border-border bg-surface-secondary px-3 py-1.5 text-[12px] text-on-surface focus:outline-hidden"
               />
             </div>
 
@@ -1084,7 +1084,7 @@ export default function EmailWorkspacePage() {
               <select
                 value={historyFilterStatus}
                 onChange={(e) => setHistoryFilterStatus(e.target.value)}
-                className="rounded-md border border-border bg-[#0B0F10] px-3 py-1.5 text-[12px] text-white focus:outline-hidden"
+                className="rounded-md border border-border bg-surface-secondary px-3 py-1.5 text-[12px] text-on-surface focus:outline-hidden"
               >
                 <option value="all">All Delivery States</option>
                 <option value="delivered">Delivered</option>
@@ -1098,7 +1098,7 @@ export default function EmailWorkspacePage() {
                 type="button"
                 onClick={loadHistory}
                 disabled={isLoadingHistory}
-                className="flex items-center gap-1.5 rounded-md border border-border bg-[#0B0F10] px-3 py-1.5 text-[12px] text-zinc-300 hover:text-white"
+                className="flex items-center gap-1.5 rounded-md border border-border bg-surface-secondary px-3 py-1.5 text-[12px] text-on-surface hover:text-primary"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isLoadingHistory ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
@@ -1107,48 +1107,48 @@ export default function EmailWorkspacePage() {
           </div>
 
           {/* History Table */}
-          <div className="rounded-xl border border-border bg-[#0E1412] overflow-hidden">
+          <div className="rounded-xl border border-border bg-surface overflow-hidden">
             {isLoadingHistory ? (
-              <div className="flex items-center justify-center p-12 text-zinc-500 text-[12.5px]">
+              <div className="flex items-center justify-center p-12 text-on-surface-muted text-[12.5px]">
                 <RefreshCw className="h-4 w-4 animate-spin mr-2" />
-                Loading email telemetry records...
+                Loading email history...
               </div>
             ) : historyItems.length === 0 ? (
-              <div className="p-12 text-center text-zinc-500 text-[12.5px]">
+              <div className="p-12 text-center text-on-surface-muted text-[12.5px]">
                 No email delivery records found matching filter.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[12px]">
-                  <thead className="border-b border-border bg-[#0B0F10] text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                  <thead className="border-b border-border bg-surface-secondary text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider">
                     <tr>
                       <th className="p-3">Recipient & Company</th>
                       <th className="p-3">Subject</th>
                       <th className="p-3">Status</th>
-                      <th className="p-3">Resend ID</th>
+                      <th className="p-3">Message ID</th>
                       <th className="p-3">Dispatched At</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {historyItems.map((item) => (
-                      <tr key={item.id} className="hover:bg-[#13241D]/30 transition-colors">
+                      <tr key={item.id} className="hover:bg-primary/10/30 transition-colors">
                         <td className="p-3">
                           <p className="font-medium text-white">{item.toEmail}</p>
-                          <p className="text-[11px] text-zinc-400">
+                          <p className="text-[11px] text-on-surface-variant">
                             {item.lead?.name} {item.lead?.company ? `· ${item.lead.company}` : ''}
                           </p>
                         </td>
-                        <td className="p-3 max-w-[280px] truncate text-zinc-200">
+                        <td className="p-3 max-w-[280px] truncate text-on-surface">
                           {item.subject}
                         </td>
                         <td className="p-3">
                           {item.status === 'delivered' ? (
-                            <span className="inline-flex items-center gap-1 rounded bg-[#192E25] border border-[#283B32] px-2 py-0.5 text-[11px] font-medium text-[#5FA788]">
+                            <span className="inline-flex items-center gap-1 rounded bg-primary/15 border border-primary/30 px-2 py-0.5 text-[11px] font-medium text-primary">
                               <CheckCircle2 className="h-3 w-3" />
                               Delivered
                             </span>
                           ) : item.status === 'accepted' ? (
-                            <span className="inline-flex items-center gap-1 rounded bg-zinc-800 border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300">
+                            <span className="inline-flex items-center gap-1 rounded bg-zinc-800 border border-zinc-700 px-2 py-0.5 text-[11px] text-on-surface">
                               <Send className="h-3 w-3" />
                               Accepted
                             </span>
@@ -1169,10 +1169,10 @@ export default function EmailWorkspacePage() {
                             </span>
                           )}
                         </td>
-                        <td className="p-3 font-mono text-[11px] text-zinc-400">
+                        <td className="p-3 font-mono text-[11px] text-on-surface-variant">
                           {item.resendId ? `${item.resendId.slice(0, 14)}...` : '—'}
                         </td>
-                        <td className="p-3 text-zinc-400 text-[11.5px]">
+                        <td className="p-3 text-on-surface-variant text-[11.5px]">
                           {new Date(item.createdAt).toLocaleString([], {
                             month: 'short',
                             day: 'numeric',
@@ -1193,18 +1193,18 @@ export default function EmailWorkspacePage() {
       {/* PER-LEAD PREVIEW MODAL / DRAWER */}
       {showPreviewModal && currentPreview && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-          <div className="flex flex-col w-full max-w-3xl max-h-[90vh] rounded-2xl border border-border bg-[#0E1412] shadow-2xl overflow-hidden">
+          <div className="flex flex-col w-full max-w-3xl max-h-[90vh] rounded-2xl border border-border bg-surface shadow-2xl overflow-hidden">
             {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-border p-4 bg-[#0B0F10]">
+            <div className="flex items-center justify-between border-b border-border p-4 bg-surface-secondary">
               <div className="flex items-center gap-2">
-                <span className="flex items-center justify-center h-7 w-7 rounded-lg bg-[#192E25] text-[#5FA788]">
+                <span className="flex items-center justify-center h-7 w-7 rounded-lg bg-primary/15 text-primary">
                   <Eye className="h-4 w-4" />
                 </span>
                 <div>
                   <h3 className="text-[14px] font-bold text-white">
                     Lead Personalization Preview ({selectedPreviewIndex + 1} of {previews.length})
                   </h3>
-                  <p className="text-[11.5px] text-zinc-400">
+                  <p className="text-[11.5px] text-on-surface-variant">
                     Inspect tailored subject, body, and verified commercial facts prior to dispatch.
                   </p>
                 </div>
@@ -1213,7 +1213,7 @@ export default function EmailWorkspacePage() {
               <button
                 type="button"
                 onClick={() => setShowPreviewModal(false)}
-                className="text-zinc-400 hover:text-white"
+                className="text-on-surface-variant hover:text-on-surface"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1222,19 +1222,19 @@ export default function EmailWorkspacePage() {
             {/* Modal Body: Two column detail */}
             <div className="grow overflow-y-auto p-4 flex flex-col gap-4">
               {/* Recipient Details Strip */}
-              <div className="rounded-lg border border-border bg-[#0B0F10] p-3 flex flex-wrap items-center justify-between gap-3 text-[12px]">
+              <div className="rounded-lg border border-border bg-surface-secondary p-3 flex flex-wrap items-center justify-between gap-3 text-[12px]">
                 <div>
-                  <span className="text-zinc-400">Recipient:</span>{' '}
-                  <span className="font-semibold text-white">{currentPreview.leadName}</span> (
+                  <span className="text-on-surface-variant">Recipient:</span>{' '}
+                  <span className="font-semibold text-on-surface">{currentPreview.leadName}</span> (
                   {currentPreview.leadCompany})
                 </div>
                 <div>
-                  <span className="text-zinc-400">Email:</span>{' '}
-                  <span className="font-mono text-zinc-200">{currentPreview.leadEmail}</span>
+                  <span className="text-on-surface-variant">Email:</span>{' '}
+                  <span className="font-mono text-on-surface">{currentPreview.leadEmail}</span>
                 </div>
                 <div>
                   {currentPreview.eligible ? (
-                    <span className="inline-flex items-center gap-1 rounded bg-[#192E25] border border-[#283B32] px-2 py-0.5 text-[11px] font-medium text-[#5FA788]">
+                    <span className="inline-flex items-center gap-1 rounded bg-primary/15 border border-primary/30 px-2 py-0.5 text-[11px] font-medium text-primary">
                       <ShieldCheck className="h-3 w-3" />
                       Eligible to Send
                     </span>
@@ -1264,7 +1264,7 @@ export default function EmailWorkspacePage() {
 
               {/* Editable Subject */}
               <div>
-                <label className="block text-[11.5px] font-medium text-zinc-400 mb-1">
+                <label className="block text-[11.5px] font-medium text-on-surface-variant mb-1">
                   Subject Line:
                 </label>
                 <input
@@ -1276,13 +1276,13 @@ export default function EmailWorkspacePage() {
                       prev.map((p, idx) => (idx === selectedPreviewIndex ? { ...p, subject: val } : p))
                     );
                   }}
-                  className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                  className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
                 />
               </div>
 
               {/* Editable Body Preview */}
               <div>
-                <label className="block text-[11.5px] font-medium text-zinc-400 mb-1">
+                <label className="block text-[11.5px] font-medium text-on-surface-variant mb-1">
                   Personalized Body:
                 </label>
                 <textarea
@@ -1296,21 +1296,21 @@ export default function EmailWorkspacePage() {
                       )
                     );
                   }}
-                  className="w-full rounded-lg border border-border bg-[#0B0F10] p-3 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden leading-relaxed font-sans"
+                  className="w-full rounded-lg border border-border bg-surface-secondary p-3 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden leading-relaxed font-sans"
                 />
               </div>
 
               {/* Source Facts Used Pill Strip */}
               {currentPreview.sourceFactsUsed.length > 0 && (
                 <div>
-                  <span className="text-[11px] font-medium text-zinc-400 block mb-1">
+                  <span className="text-[11px] font-medium text-on-surface-variant block mb-1">
                     Verified Source Facts Extracted:
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {currentPreview.sourceFactsUsed.map((fact, idx) => (
                       <span
                         key={idx}
-                        className="rounded bg-[#13241D] border border-[#283B32] px-2 py-0.5 text-[10.5px] text-[#5FA788]"
+                        className="rounded bg-primary/10 border border-primary/30 px-2 py-0.5 text-[10.5px] text-primary"
                       >
                         {fact}
                       </span>
@@ -1321,13 +1321,13 @@ export default function EmailWorkspacePage() {
             </div>
 
             {/* Modal Navigation Footer */}
-            <div className="flex items-center justify-between border-t border-border p-3.5 bg-[#0B0F10]">
+            <div className="flex items-center justify-between border-t border-border p-3.5 bg-surface-secondary">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={selectedPreviewIndex === 0}
                   onClick={() => setSelectedPreviewIndex((prev) => Math.max(0, prev - 1))}
-                  className="rounded-lg border border-border bg-[#0E1412] px-3 py-1.5 text-[12px] text-zinc-300 hover:text-white disabled:opacity-40"
+                  className="rounded-lg border border-border bg-surface px-3 py-1.5 text-[12px] text-on-surface hover:text-primary disabled:opacity-40"
                 >
                   Previous Lead
                 </button>
@@ -1337,7 +1337,7 @@ export default function EmailWorkspacePage() {
                   onClick={() =>
                     setSelectedPreviewIndex((prev) => Math.min(previews.length - 1, prev + 1))
                   }
-                  className="rounded-lg border border-border bg-[#0E1412] px-3 py-1.5 text-[12px] text-zinc-300 hover:text-white disabled:opacity-40"
+                  className="rounded-lg border border-border bg-surface px-3 py-1.5 text-[12px] text-on-surface hover:text-primary disabled:opacity-40"
                 >
                   Next Lead
                 </button>
@@ -1347,7 +1347,7 @@ export default function EmailWorkspacePage() {
                 <button
                   type="button"
                   onClick={() => setShowPreviewModal(false)}
-                  className="rounded-lg border border-border bg-[#0E1412] px-3 py-1.5 text-[12px] text-zinc-300 hover:text-white"
+                  className="rounded-lg border border-border bg-surface px-3 py-1.5 text-[12px] text-on-surface hover:text-primary"
                 >
                   Done Inspecting
                 </button>
@@ -1357,7 +1357,7 @@ export default function EmailWorkspacePage() {
                     setShowPreviewModal(false);
                     setShowConfirmModal(true);
                   }}
-                  className="rounded-lg bg-[#4E8B72] hover:bg-[#5FA788] px-4 py-1.5 text-[12px] font-semibold text-white shadow-xs"
+                  className="rounded-lg bg-primary hover:bg-primary-hover px-4 py-1.5 text-[12px] font-semibold text-on-surface shadow-xs"
                 >
                   Proceed to Send ({previews.filter((p) => p.eligible).length} Eligible)
                 </button>
@@ -1370,43 +1370,43 @@ export default function EmailWorkspacePage() {
       {/* REVIEW & SEND CONFIRMATION MODAL */}
       {showConfirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-          <div className="flex flex-col w-full max-w-md rounded-2xl border border-border bg-[#0E1412] p-5 shadow-2xl">
+          <div className="flex flex-col w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
             <div className="flex items-center gap-3 mb-3">
-              <span className="flex items-center justify-center h-9 w-9 rounded-xl bg-[#192E25] text-[#5FA788]">
+              <span className="flex items-center justify-center h-9 w-9 rounded-xl bg-primary/15 text-primary">
                 <Send className="h-5 w-5" />
               </span>
               <div>
-                <h3 className="text-[15px] font-bold text-white">Confirm Outbound Dispatch</h3>
-                <p className="text-[12px] text-zinc-400">
-                  Authorize Resend email delivery for eligible leads.
+                <h3 className="text-[15px] font-bold text-on-surface">Confirm Outbound Dispatch</h3>
+                <p className="text-[12px] text-on-surface-variant">
+                  Confirm sending emails to the eligible leads below.
                 </p>
               </div>
             </div>
 
-            <div className="rounded-lg bg-[#0B0F10] border border-border p-3.5 my-3 text-[12.5px] flex flex-col gap-2">
+            <div className="rounded-lg bg-surface-secondary border border-border p-3.5 my-3 text-[12.5px] flex flex-col gap-2">
               <div className="flex justify-between">
-                <span className="text-zinc-400">Total Previews:</span>
-                <span className="font-semibold text-white">{previews.length}</span>
+                <span className="text-on-surface-variant">Total Previews:</span>
+                <span className="font-semibold text-on-surface">{previews.length}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400">Eligible Recipients:</span>
-                <span className="font-semibold text-[#5FA788]">
+                <span className="text-on-surface-variant">Eligible Recipients:</span>
+                <span className="font-semibold text-primary">
                   {previews.filter((p) => p.eligible).length}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400">Suppressed / Invalid:</span>
+                <span className="text-on-surface-variant">Suppressed / Invalid:</span>
                 <span className="font-semibold text-amber-400">
                   {previews.filter((p) => !p.eligible).length}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400">Sender Identity:</span>
-                <span className="font-medium text-zinc-300">{senderName}</span>
+                <span className="text-on-surface-variant">Sender Identity:</span>
+                <span className="font-medium text-on-surface">{senderName}</span>
               </div>
             </div>
 
-            <p className="text-[11.5px] text-zinc-400 leading-relaxed mb-4">
+            <p className="text-[11.5px] text-on-surface-variant leading-relaxed mb-4">
               All deliveries are checked against suppression lists, DNC flags, and campaign authorization. Only valid, qualified prospects will receive emails.
             </p>
 
@@ -1414,7 +1414,7 @@ export default function EmailWorkspacePage() {
               <button
                 type="button"
                 onClick={() => setShowConfirmModal(false)}
-                className="rounded-lg border border-border bg-[#0B0F10] px-3.5 py-2 text-[12px] text-zinc-300 hover:text-white"
+                className="rounded-lg border border-border bg-surface-secondary px-3.5 py-2 text-[12px] text-on-surface hover:text-primary"
               >
                 Cancel
               </button>
@@ -1422,7 +1422,7 @@ export default function EmailWorkspacePage() {
                 type="button"
                 onClick={handleDispatchApprovedEmails}
                 disabled={isSending}
-                className="flex items-center gap-2 rounded-lg bg-[#4E8B72] hover:bg-[#5FA788] px-4 py-2 text-[12.5px] font-semibold text-white shadow-sm disabled:opacity-50"
+                className="flex items-center gap-2 rounded-lg bg-primary hover:bg-primary-hover px-4 py-2 text-[12.5px] font-semibold text-on-surface shadow-sm disabled:opacity-50"
               >
                 {isSending ? (
                   <>
@@ -1444,27 +1444,27 @@ export default function EmailWorkspacePage() {
       {/* SEND TEST EMAIL MODAL */}
       {showTestModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-          <div className="flex flex-col w-full max-w-md rounded-2xl border border-border bg-[#0E1412] p-5 shadow-2xl">
+          <div className="flex flex-col w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-[15px] font-bold text-white flex items-center gap-2">
-                <Send className="h-4 w-4 text-[#5FA788]" />
+              <h3 className="text-[15px] font-bold text-on-surface flex items-center gap-2">
+                <Send className="h-4 w-4 text-primary" />
                 Send Safe Test Email
               </h3>
               <button
                 type="button"
                 onClick={() => setShowTestModal(false)}
-                className="text-zinc-400 hover:text-white"
+                className="text-on-surface-variant hover:text-on-surface"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <p className="text-[12px] text-zinc-400 mb-4">
-              Dispatches a single test email preview to verify delivery formatting, headers, and signature through Resend.
+            <p className="text-[12px] text-on-surface-variant mb-4">
+              Sends a single test preview to your email address so you can check formatting and signature.
             </p>
 
             <div className="mb-4">
-              <label className="block text-[12px] font-medium text-zinc-300 mb-1.5">
+              <label className="block text-[12px] font-medium text-on-surface mb-1.5">
                 Test Recipient Email:
               </label>
               <input
@@ -1472,7 +1472,7 @@ export default function EmailWorkspacePage() {
                 placeholder="your.email@example.com"
                 value={testEmailAddress}
                 onChange={(e) => setTestEmailAddress(e.target.value)}
-                className="w-full rounded-lg border border-border bg-[#0B0F10] px-3 py-2 text-[12.5px] text-white focus:border-[#4E8B72] focus:outline-hidden"
+                className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-[12.5px] text-on-surface focus:border-primary focus:outline-hidden"
               />
             </div>
 
@@ -1480,7 +1480,7 @@ export default function EmailWorkspacePage() {
               <button
                 type="button"
                 onClick={() => setShowTestModal(false)}
-                className="rounded-lg border border-border bg-[#0B0F10] px-3.5 py-2 text-[12px] text-zinc-300 hover:text-white"
+                className="rounded-lg border border-border bg-surface-secondary px-3.5 py-2 text-[12px] text-on-surface hover:text-primary"
               >
                 Cancel
               </button>
@@ -1488,7 +1488,7 @@ export default function EmailWorkspacePage() {
                 type="button"
                 onClick={handleSendTestEmail}
                 disabled={isSendingTest || !testEmailAddress}
-                className="flex items-center gap-1.5 rounded-lg bg-[#4E8B72] hover:bg-[#5FA788] px-4 py-2 text-[12.5px] font-semibold text-white disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-lg bg-primary hover:bg-primary-hover px-4 py-2 text-[12.5px] font-semibold text-on-surface disabled:opacity-50"
               >
                 {isSendingTest ? 'Sending...' : 'Send Test Now'}
               </button>

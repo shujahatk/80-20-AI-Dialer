@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, LeadStatusDb, LeadPriorityDb } from '@/lib/supabase/types';
 import { toDomainLeadStatus, toDbLeadStatuses, toDbLeadStatus } from '@/lib/lead-status';
+import { deriveTimezoneFromPhone } from '@/lib/telephony/timezone';
 import { AppError } from '@/lib/errors';
 import { isValidUuid, isSafeUuidQueryValue, isSyntheticManualId } from '@/lib/validation/uuid';
 
@@ -26,6 +27,11 @@ export interface LeadFilterOptions {
   country?: string;
   region?: string;
   tag?: string;
+  hasEmail?: boolean;
+  neverCalled?: boolean;
+  importBatchId?: string;
+  material?: string;
+  qualification?: string;
   limit?: number;
   offset?: number;
   sortBy?: 'created_at' | 'name' | 'company' | 'status' | 'updated_at';
@@ -33,7 +39,7 @@ export interface LeadFilterOptions {
 }
 
 const LEAD_LIST_COLUMNS =
-  'id, organization_id, assigned_to, created_by, name, first_name, last_name, company, title, email, phone, website, city, state, country, material_categories, polymer_types, source, status, temperature, score, deal_value, product, next_action, notes, deleted_at, created_at, updated_at, do_not_call';
+  'id, organization_id, assigned_to, created_by, name, first_name, last_name, company, title, email, phone, website, city, state, country, timezone, material_categories, polymer_types, source, status, qualification, pipeline_stage, attempts_count, last_call_at, last_outcome, next_retry_at, email_sent_at, captured_data, import_batch_id, unsubscribed, priority, tags, temperature, score, deal_value, product, next_action, notes, deleted_at, created_at, updated_at, do_not_call';
 
 /**
  * Projects an input payload to only columns physically existing on the remote 'leads' table:
@@ -99,6 +105,23 @@ export function sanitizeRemoteLeadPayload(input: Record<string, any>, isUpdate: 
       : [];
   }
   if (input.source !== undefined) clean.source = input.source ? String(input.source).trim() : 'manual_entry';
+  if (input.timezone !== undefined) clean.timezone = input.timezone ? String(input.timezone).trim() : null;
+  if (input.qualification !== undefined) clean.qualification = input.qualification ? String(input.qualification).trim() : null;
+  if (input.pipeline_stage !== undefined || input.pipelineStage !== undefined) {
+    clean.pipeline_stage = String(input.pipeline_stage ?? input.pipelineStage ?? '').trim() || null;
+  }
+  if (input.attempts_count !== undefined) clean.attempts_count = Number(input.attempts_count) || 0;
+  if (input.last_call_at !== undefined) clean.last_call_at = input.last_call_at;
+  if (input.last_outcome !== undefined) clean.last_outcome = input.last_outcome;
+  if (input.next_retry_at !== undefined) clean.next_retry_at = input.next_retry_at;
+  if (input.email_sent_at !== undefined) clean.email_sent_at = input.email_sent_at;
+  if (input.captured_data !== undefined) clean.captured_data = input.captured_data;
+  if (input.import_batch_id !== undefined) clean.import_batch_id = input.import_batch_id;
+  if (input.unsubscribed !== undefined) clean.unsubscribed = Boolean(input.unsubscribed);
+  if (input.priority !== undefined) clean.priority = String(input.priority || 'medium');
+  if (input.tags !== undefined && Array.isArray(input.tags)) {
+    clean.tags = input.tags.map((t: unknown) => String(t).trim()).filter(Boolean);
+  }
   if (input.assigned_to !== undefined) clean.assigned_to = input.assigned_to;
   if (input.created_by !== undefined) clean.created_by = input.created_by;
   if (input.notes !== undefined) clean.notes = input.notes;
@@ -149,9 +172,20 @@ export class LeadsRepository {
       website: row.website || '',
       material_categories: Array.isArray(row.material_categories) ? row.material_categories : [],
       polymer_types: Array.isArray(row.polymer_types) ? row.polymer_types : [],
-      timezone: row.timezone || 'America/Chicago',
+      timezone: row.timezone || deriveTimezoneFromPhone(row.phone || row.phone_e164, row.state || row.region || row.country),
       source: row.source || 'manual_entry',
       priority: row.priority || 'medium',
+      qualification: row.qualification || null,
+      pipeline_stage: row.pipeline_stage || null,
+      attempts_count: Number(row.attempts_count ?? 0),
+      last_call_at: row.last_call_at || null,
+      last_outcome: row.last_outcome || null,
+      next_retry_at: row.next_retry_at || null,
+      email_sent_at: row.email_sent_at || null,
+      captured_data: row.captured_data || {},
+      import_batch_id: row.import_batch_id || null,
+      unsubscribed: Boolean(row.unsubscribed),
+      tags: Array.isArray(row.tags) ? row.tags : [],
       custom_fields: row.custom_fields || {},
     } as LeadRow;
   }
@@ -220,6 +254,28 @@ export class LeadsRepository {
       } else {
         query = query.or('do_not_call.eq.false,do_not_call.is.null');
       }
+    }
+
+    if (options.hasEmail === true) {
+      query = query.not('email', 'is', null).neq('email', '');
+    } else if (options.hasEmail === false) {
+      query = query.or('email.is.null,email.eq.');
+    }
+
+    if (options.neverCalled === true) {
+      query = query.or('attempts_count.eq.0,attempts_count.is.null');
+    }
+
+    if (options.importBatchId && options.importBatchId !== 'all') {
+      query = (query as any).eq('import_batch_id', options.importBatchId);
+    }
+
+    if (options.priority && options.priority.toLowerCase() !== 'all') {
+      query = (query as any).eq('priority', options.priority.toLowerCase());
+    }
+
+    if (options.source && options.source.toLowerCase() !== 'all') {
+      query = query.eq('source', options.source);
     }
 
     return { query };

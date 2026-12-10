@@ -4,7 +4,7 @@ export const RM_GROUP_FOLLOWUP_TEMPLATE_VERSION = 'rm-group-sourcing-v1';
 export const RM_GROUP_FOLLOWUP_SUBJECT = 'Material Sourcing Inquiry — RM Group';
 
 export const RM_GROUP_FOLLOWUP_BODY = [
-  'Dear {{lead_first_name}},',
+  'Dear {{first_name}},',
   '',
   'Greetings from RM Group (Raw Materials Recycling BVBA), Belgium.',
   '',
@@ -88,15 +88,18 @@ export const DEFAULT_OUTCOME_EMAIL_TEMPLATES: OutcomeEmailTemplates = {
   },
   qualified: {
     enabled: false,
-    subject: 'Following up on our call — {{company_name}}',
+    subject: 'Following up on our call — {{company}}',
     body: [
       'Hi {{first_name}},',
       '',
-      'Thank you for speaking with us today about {{company_name}}.',
+      'Thank you for speaking with us today about {{company}}.',
       '',
       'As discussed, we have noted your requirements ({{material_interest}}) and are preparing the next steps: {{next_steps}}.',
       '',
       'Please reply if you have any additional details or preferred timing.',
+      '',
+      'Kind regards,',
+      '{{sender_name}}',
     ].join('\n'),
     signature: '',
     attachments: [],
@@ -104,13 +107,16 @@ export const DEFAULT_OUTCOME_EMAIL_TEMPLATES: OutcomeEmailTemplates = {
   },
   rejected: {
     enabled: false,
-    subject: 'Thank you for your time — {{company_name}}',
+    subject: 'Thank you for your time — {{company}}',
     body: [
       'Hi {{first_name}},',
       '',
-      'Thank you for taking a moment to speak with us today. We completely understand that now is not the right time for {{company_name}}.',
+      'Thank you for taking a moment to speak with us today. We completely understand that now is not the right time for {{company}}.',
       '',
       'We appreciate your time and wish you and your team continued success. Feel free to reach out if your priorities change in the future.',
+      '',
+      'Kind regards,',
+      '{{sender_name}}',
     ].join('\n'),
     signature: '',
     attachments: [],
@@ -157,8 +163,10 @@ export function resolveOutcomeTemplateKey(disposition?: string | null): OutcomeT
   const norm = (disposition || '').trim().toUpperCase();
   if (
     norm === 'NO_ANSWER' ||
+    norm === 'BUSY' ||
     norm === 'ANSWERED_INCOMPLETE' ||
     norm === 'HUNG_UP_EARLY' ||
+    norm === 'HUNG_UP' ||
     norm === 'VOICEMAIL' ||
     norm === 'INVALID_NUMBER'
   ) {
@@ -166,6 +174,7 @@ export function resolveOutcomeTemplateKey(disposition?: string | null): OutcomeT
   }
   if (
     norm === 'QUALIFIED' ||
+    norm === 'INTERESTED' ||
     norm === 'TECHNICAL_EVALUATION' ||
     norm === 'COMMERCIAL_DISCUSSION' ||
     norm === 'MEETING_BOOKED' ||
@@ -205,18 +214,67 @@ const INVALID_FIRST_NAMES = new Set([
   'null',
   'contact',
   'lead',
+  'mr',
+  'mr.',
+  'mrs',
+  'mrs.',
+  'ms',
+  'ms.',
+  'miss',
+  'dr',
+  'dr.',
+  'prof',
+  'prof.',
+  'sir',
+  'madam',
+  'info',
+  'sales',
+  'admin',
+  'office',
+  'support',
+  'hello',
+  'team',
+  'purchasing',
+  'procurement',
 ]);
 
 export function resolveLeadFirstName(lead: TemplateLeadContext): string | null {
+  const isUsable = (val: string) => {
+    const clean = val.trim();
+    const lower = clean.toLowerCase().replace(/\.$/, '');
+    return clean.length > 1 && !INVALID_FIRST_NAMES.has(clean.toLowerCase()) && !INVALID_FIRST_NAMES.has(lower);
+  };
   const explicit = (lead.firstName || '').trim();
-  if (explicit && !INVALID_FIRST_NAMES.has(explicit.toLowerCase())) {
+  if (explicit && isUsable(explicit)) {
     return explicit;
   }
   const fromFull = (lead.fullName || '').trim().split(/\s+/)[0] || '';
-  if (fromFull && !INVALID_FIRST_NAMES.has(fromFull.toLowerCase()) && !fromFull.toLowerCase().startsWith('direct')) {
+  if (fromFull && isUsable(fromFull) && !fromFull.toLowerCase().startsWith('direct')) {
     return fromFull;
   }
   return null;
+}
+
+/**
+ * Returns true if any unrendered merge placeholder (e.g. {{first_name}} or {{...}}) remains (B36).
+ */
+export function hasUnrenderedMergeTags(text?: string | null): boolean {
+  if (!text) return false;
+  return /\{\{[^}]*\}\}/.test(text);
+}
+
+export function validateRenderedEmail(subject: string, textBody: string): { valid: boolean; reason?: string } {
+  if (!subject.trim()) return { valid: false, reason: 'Email subject is empty.' };
+  if (hasUnrenderedMergeTags(subject)) {
+    return { valid: false, reason: 'Email subject contains an unrendered merge field.' };
+  }
+  if (hasUnrenderedMergeTags(textBody)) {
+    return { valid: false, reason: 'Email body contains an unrendered merge field.' };
+  }
+  if (/material_type,\s*volume/i.test(subject)) {
+    return { valid: false, reason: 'Email subject contains placeholder variable names.' };
+  }
+  return { valid: true };
 }
 
 function escapeHtml(text: string): string {
@@ -247,7 +305,8 @@ export function renderOutcomeEmailTemplate(
   const contactName = resolvedFirstName
     ? `${resolvedFirstName}${lastName ? ` ${lastName}` : ''}`.trim()
     : 'Sir or Madam';
-  const companyName = (lead.companyName || '').trim() || 'your team';
+  const companyName = (lead.companyName || '').trim() || 'your company';
+  const senderName = (fallbackSignature || 'RM Group').trim() || 'RM Group';
   const city = (lead.city || '').trim();
   const state = (lead.state || '').trim();
   const location = [city, state].filter(Boolean).join(', ') || 'your area';
@@ -257,7 +316,7 @@ export function renderOutcomeEmailTemplate(
 
   const replaceVars = (input: string) => {
     let out = input;
-    // If first name is missing, ensure "Dear {{lead_first_name}}," becomes neutral "Dear Sir or Madam,"
+    // If first name is missing or a title (Mr./Mrs./Info), ensure neutral greeting (B37)
     if (!resolvedFirstName) {
       out = out
         .replace(/Dear\s+\{\{\s*(?:lead_first_name|first_name)\s*\}\}\s*,/gi, 'Dear Sir or Madam,')
@@ -273,6 +332,7 @@ export function renderOutcomeEmailTemplate(
       .replace(/\{\{\s*job_title\s*\}\}/gi, (lead.title || '').trim())
       .replace(/\{\{\s*company_name\s*\}\}/gi, companyName)
       .replace(/\{\{\s*company\s*\}\}/gi, companyName)
+      .replace(/\{\{\s*sender_name\s*\}\}/gi, senderName)
       .replace(/\{\{\s*website\s*\}\}/gi, (lead.website || '').trim())
       .replace(/\{\{\s*city\s*\}\}/gi, city)
       .replace(/\{\{\s*state\s*\}\}/gi, state)

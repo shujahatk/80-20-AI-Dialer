@@ -177,8 +177,8 @@ export const BulkCampaignActionModal: React.FC<BulkCampaignActionModalProps> = (
             </div>
             <ul className="list-disc list-inside space-y-1 text-[#9BA7A1] text-[11.5px] leading-relaxed">
               <li>Shared customer leads are never deleted.</li>
-              <li>Call records, Retell recordings, transcripts, and audit logs remain intact.</li>
-              <li>Emails already accepted/delivered by Resend remain unchanged.</li>
+              <li>Call records, call recordings, transcripts, and audit logs remain intact.</li>
+              <li>Emails already already sent or delivered remain unchanged.</li>
             </ul>
           </div>
 

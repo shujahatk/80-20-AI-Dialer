@@ -53,12 +53,8 @@ interface ImportResultData {
   matchedExistingLeads?: MatchedExistingLead[];
 }
 
-const SAMPLE_CSV = `Full Name,Work Phone,Organisation,Role,Direct Email,City,Country
-Marcus Brody,+1 415 890 2104,PrimeFreight Inc.,VP Operations,m.brody@primefreight.io,San Francisco,US
-Elena Rostova,+1 312 402 9981,Titan Supply Corp,Logistics Director,elena.rostova@titansupply.com,Chicago,US
-David Vance,+1 206 555 0199,Apex Carrier Ltd,Dispatch Lead,d.vance@apexcarrier.com,Seattle,US
-Rachel Adams,+1 214 555 0144,LoneStar Hauling,Fleet Manager,rachel@lonestarhaul.com,Dallas,US
-Thomas Wright,+1 404 555 0188,Atlanta Express,VP Procurement,t.wright@atlantaexp.com,Atlanta,US`;
+const CSV_TEMPLATE_HEADERS =
+  'First Name,Last Name,Company,Job Title,Phone,Email,Website,City,State,Country,Materials,Notes\n';
 
 export const CsvImportStudio: React.FC = () => {
   const router = useRouter();
@@ -131,14 +127,8 @@ export const CsvImportStudio: React.FC = () => {
     reader.readAsText(file);
   };
 
-  const handleLoadSample = () => {
-    setCsvContent(SAMPLE_CSV);
-    setFilename('sample_logistics_leads.csv');
-    setFileSize('1.2 KB');
-    const parsed = parseCsv(SAMPLE_CSV);
-    setMappings(autoDetectMappings(parsed.headers, parsed.rows));
-    setParsedRowsCount(parsed.totalRows);
-    setStep(2);
+  const handleDownloadTemplate = () => {
+    handleDownloadCsv(`\uFEFF${CSV_TEMPLATE_HEADERS}`, 'rm_leads_template');
   };
 
   const handleFieldChange = (csvHeader: string, newField: RmSystemField) => {
@@ -251,18 +241,18 @@ export const CsvImportStudio: React.FC = () => {
               <span>CSV Lead Import Studio</span>
             </h1>
             <p className="text-sm text-on-surface-variant">
-              Upload, map schema fields, validate E.164 phone compliance, and scrub against internal DNC registries.
+              Upload a CSV file, map columns, validate phone numbers, and skip duplicates and Do Not Call contacts.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <button
-              onClick={handleLoadSample}
+              onClick={handleDownloadTemplate}
               type="button"
               className="px-3 py-1.5 rounded-md bg-surface-elevated hover:bg-surface-secondary text-on-surface text-xs font-semibold border border-border transition-colors flex items-center gap-1.5"
             >
               <Icon name="description" size={14} />
-              <span>Load Sample Data</span>
+              <span>Download CSV template</span>
             </button>
           </div>
         </div>

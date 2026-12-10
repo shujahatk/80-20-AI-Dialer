@@ -39,6 +39,10 @@ export async function GET(req: NextRequest) {
     const rawCampaignId = searchParams.get('campaignId')?.trim();
     const campaignId = rawCampaignId && rawCampaignId.toLowerCase() !== 'all' ? rawCampaignId : undefined;
     const isArchived = searchParams.get('isArchived') === 'true' ? true : undefined;
+    const hasEmailParam = searchParams.get('hasEmail');
+    const hasEmail = hasEmailParam === 'true' ? true : hasEmailParam === 'false' ? false : undefined;
+    const neverCalled = searchParams.get('neverCalled') === 'true' ? true : undefined;
+    const importBatchId = searchParams.get('importBatchId')?.trim() || undefined;
     const rawSortBy = searchParams.get('sortBy')?.trim();
     const sortBy = ['created_at', 'name', 'company', 'status', 'updated_at'].includes(rawSortBy || '')
       ? (rawSortBy as any)
@@ -58,6 +62,9 @@ export async function GET(req: NextRequest) {
       country,
       region,
       source,
+      hasEmail,
+      neverCalled,
+      importBatchId,
       sortBy,
       sortOrder,
       limit,

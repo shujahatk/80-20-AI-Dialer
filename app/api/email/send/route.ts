@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getServerEnv } from '@/lib/env';
 import { createResendSender } from '@/services/email/resend';
 import { createUnsubscribeToken } from '@/services/email/unsubscribe-token';
+import { validateRenderedEmail } from '@/services/email/outcome-templates';
 
 export async function POST(request: NextRequest) {
   const auth = await authenticateRequest(request, {
@@ -118,6 +119,14 @@ export async function POST(request: NextRequest) {
     for (const item of emails) {
       const lead = leadMap.get(item.leadId);
       const recipient = (item.toEmail || lead?.email || '').trim().toLowerCase();
+
+      // Strict B36 guard: never send an email with unrendered {{...}} merge tags
+      const mergeCheck = validateRenderedEmail(item.subject || '', item.textBody || item.htmlBody || '');
+      if (!mergeCheck.valid) {
+        suppressedCount++;
+        errors.push(`${recipient || 'Recipient'}: ${mergeCheck.reason || 'Unrendered merge tag detected.'}`);
+        continue;
+      }
 
       // Guard: Qualification, Suppression and DNC
       const isQualified = String(lead?.status || '').toUpperCase() === 'QUALIFIED';

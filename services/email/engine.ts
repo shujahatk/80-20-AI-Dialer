@@ -6,6 +6,7 @@ import {
   renderOutcomeEmailTemplate,
   resolveOutcomeTemplateKey,
   shouldTriggerRmGroupFollowUp,
+  validateRenderedEmail,
   RM_GROUP_FOLLOWUP_TEMPLATE_VERSION,
 } from './outcome-templates';
 import { type ClaudeJsonClient } from './qualification';
@@ -358,6 +359,19 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
     },
     call.campaign.companySignature
   );
+
+  // Strict B36 guard: never send any email containing unrendered {{...}} merge tags
+  const mergeCheck = validateRenderedEmail(renderedTemplate.subject, renderedTemplate.textBody);
+  if (!mergeCheck.valid) {
+    return suppress(
+      store,
+      job.id,
+      call,
+      [{ code: 'unrendered_merge_tag', message: mergeCheck.reason || 'Email blocked because a merge field was not filled in.' }],
+      now,
+      qualification
+    );
+  }
 
   const campaignEvidence =
     qualification.evidence.length > 0 && qualification.evidence[0].quote.length >= 8

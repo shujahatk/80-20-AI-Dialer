@@ -1,18 +1,25 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { Sun, Moon, Menu, PhoneCall, ChevronDown, Settings, LogOut } from 'lucide-react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useTheme, useThemeMounted } from '@/lib/theme/theme-context';
-import { mockCurrentUser } from '@/lib/mock';
 import { GlobalSearch } from './GlobalSearch';
 import { NotificationsMenu } from './NotificationsMenu';
 
 interface TopbarProps {
   onOpenMobile: () => void;
+}
+
+function getInitials(name?: string | null, email?: string | null): string {
+  const source = (name || email || 'RM').trim();
+  const parts = source.split(/[\s@._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
 }
 
 export const Topbar: React.FC<TopbarProps> = ({ onOpenMobile }) => {
@@ -21,47 +28,67 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobile }) => {
   const { resolvedTheme, toggleTheme } = useTheme();
   const themeReady = useThemeMounted();
   const dark = themeReady && resolvedTheme === 'dark';
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'none' | 'notifications' | 'user'>('none');
+  const controlsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenMenu('none');
+      }
+    };
+    const onClickOutside = (event: MouseEvent) => {
+      if (controlsRef.current && !controlsRef.current.contains(event.target as Node)) {
+        setOpenMenu('none');
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onClickOutside);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onClickOutside);
+    };
+  }, []);
 
   const getPageInfo = () => {
     if (pathname.includes('/workstation') || pathname.includes('/dialer')) {
-      return { title: 'Workstation', subtitle: 'AI calling console' };
+      return { title: 'Workstation', subtitle: 'Live calls and callbacks' };
     }
     if (pathname.includes('/leads')) {
-      return { title: 'Leads', subtitle: 'Pipeline and contact registry' };
+      return { title: 'Leads', subtitle: 'Contacts and pipeline' };
     }
     if (pathname.includes('/campaigns')) {
-      return { title: 'Campaigns', subtitle: 'Outbound programs' };
+      return { title: 'Campaigns', subtitle: 'Automated calling lists' };
     }
     if (pathname.includes('/calls')) {
-      return { title: 'Calls & recordings', subtitle: 'Transcripts and outcomes' };
-    }
-    if (pathname.includes('/agents')) {
-      return { title: 'AI Agents Studio', subtitle: 'Voice, prompts and publishing' };
+      return { title: 'Call History', subtitle: 'Recordings, transcripts and outcomes' };
     }
     if (pathname.includes('/analytics')) {
-      return { title: 'Analytics', subtitle: 'Telephony intelligence' };
+      return { title: 'Analytics', subtitle: 'Calling performance' };
     }
     if (pathname.includes('/emails') || pathname.includes('/email')) {
-      return { title: 'Email Workspace', subtitle: 'Automated outcome templates and delivery' };
+      return { title: 'Emails', subtitle: 'Templates, sends and supplier replies' };
     }
     if (pathname.includes('/settings')) {
-      return { title: 'Settings & gateways', subtitle: 'Providers, appearance and security' };
+      return { title: 'Settings', subtitle: 'Calling hours, notifications and connections' };
     }
-    return { title: 'Dashboard', subtitle: 'Workspace overview' };
+    return { title: 'Dashboard', subtitle: 'Overview and live status' };
   };
 
   const handleLogout = async () => {
-    setUserMenuOpen(false);
+    setOpenMenu('none');
     await logout();
     window.location.href = '/login';
   };
 
-  const currentUser = user ?? mockCurrentUser;
+  const displayName = user?.name || user?.email?.split('@')[0] || 'Admin';
+  const displayEmail = user?.email || '';
+  const displayRole = user?.role || 'admin';
+  const initials = getInitials(displayName, displayEmail);
   const pageInfo = getPageInfo();
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-card/90 px-4 backdrop-blur-md sm:px-5">
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur-md sm:px-5">
       <div className="flex min-w-0 items-center gap-3">
         <button
           onClick={onOpenMobile}
@@ -73,20 +100,21 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobile }) => {
         </button>
 
         <div className="hidden items-center gap-2 text-[13px] font-medium leading-5 sm:flex">
-          <span className="text-muted-foreground">Workspace</span>
+          <span className="text-muted-foreground">RM Group</span>
           <span className="text-muted-foreground/50">/</span>
           <span className="truncate text-foreground" title={pageInfo.subtitle}>{pageInfo.title}</span>
         </div>
-        <span className="text-sm font-semibold text-foreground sm:hidden">RM AI Dialer</span>
+        <span className="text-sm font-semibold text-foreground sm:hidden">RM Dialer</span>
       </div>
 
       <div className="mx-4 hidden min-w-0 max-w-md flex-1 items-center md:flex">
         <GlobalSearch />
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div ref={controlsRef} className="flex shrink-0 items-center gap-2">
         <Link
-          href="/workstation"
+          href="/workstation?action=dial"
+          onClick={() => setOpenMenu('none')}
           className="hidden h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-[13px] font-medium leading-5 text-on-primary transition-colors hover:bg-primary-hover sm:inline-flex"
         >
           <PhoneCall className="h-3.5 w-3.5" />
@@ -98,7 +126,7 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobile }) => {
           className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card text-on-surface-variant transition-colors hover:bg-muted hover:text-on-surface"
           type="button"
           title={`Switch to ${dark ? 'light' : 'dark'} mode`}
-          aria-label="Toggle theme"
+          aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
         >
           {dark ? (
             <Sun className="h-4 w-4 text-primary" />
@@ -107,61 +135,60 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobile }) => {
           )}
         </button>
 
-        <NotificationsMenu />
+        <NotificationsMenu
+          isOpen={openMenu === 'notifications'}
+          onToggle={() => setOpenMenu((prev) => (prev === 'notifications' ? 'none' : 'notifications'))}
+          onClose={() => setOpenMenu('none')}
+        />
 
         <div className="relative">
           <button
-            onClick={() => setUserMenuOpen(!userMenuOpen)}
-            className="flex h-8 items-center gap-2 rounded-lg px-1 transition-colors duration-fast hover:bg-muted focus:outline-none"
+            onClick={() => setOpenMenu((prev) => (prev === 'user' ? 'none' : 'user'))}
+            className="flex h-8 items-center gap-2 rounded-lg px-1.5 transition-colors duration-fast hover:bg-muted focus:outline-none"
             type="button"
-            aria-expanded={userMenuOpen}
+            aria-expanded={openMenu === 'user'}
             aria-label="User account menu"
           >
             <div
-              className="relative flex-shrink-0 overflow-hidden rounded-full border border-border bg-surface-high"
-              style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, maxWidth: 28, maxHeight: 28 }}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary/30 bg-primary/15 text-[11px] font-semibold text-primary"
+              aria-hidden="true"
             >
-              <Image
-                alt={currentUser.name}
-                src={currentUser.avatarUrl}
-                width={28}
-                height={28}
-                className="h-full w-full rounded-full object-cover"
-                priority
-              />
+              {initials}
             </div>
             <div className="hidden flex-col text-left xl:flex">
               <span className="max-w-[120px] truncate text-[13px] font-medium leading-5 text-on-surface">
-                {currentUser.name}
+                {displayName}
               </span>
-              <span className="text-[11px] capitalize leading-4 text-on-surface-muted">{currentUser.role}</span>
+              <span className="text-[11px] capitalize leading-4 text-on-surface-muted">{displayRole}</span>
             </div>
             <ChevronDown className="hidden h-4 w-4 text-on-surface-variant xl:inline" />
           </button>
 
-          {userMenuOpen && (
-            <div className="absolute right-0 z-50 mt-2 w-56 rounded-lg border border-border bg-surface p-1 shadow-lg rm-panel">
+          {openMenu === 'user' && (
+            <div className="absolute right-0 z-50 mt-2 w-56 rounded-lg border border-border bg-surface p-1 shadow-xl rm-panel">
               <div className="flex flex-col border-b border-border p-3">
-                <span className="truncate text-[14px] font-semibold text-on-surface">{currentUser.name}</span>
-                <span className="truncate text-[12px] text-on-surface-variant">{currentUser.email}</span>
+                <span className="truncate text-[14px] font-semibold text-on-surface">{displayName}</span>
+                {displayEmail && (
+                  <span className="truncate text-[12px] text-on-surface-variant">{displayEmail}</span>
+                )}
               </div>
 
               <div className="flex flex-col py-1">
                 <Link
                   href="/settings"
-                  onClick={() => setUserMenuOpen(false)}
+                  onClick={() => setOpenMenu('none')}
                   className="flex items-center gap-2.5 rounded px-3 py-2 text-[14px] text-on-surface transition-colors hover:bg-surface-high"
                 >
                   <Settings className="h-4 w-4 text-on-surface-variant" />
                   <span>Settings</span>
                 </Link>
                 <Link
-                  href="/workstation"
-                  onClick={() => setUserMenuOpen(false)}
+                  href="/workstation?action=dial"
+                  onClick={() => setOpenMenu('none')}
                   className="flex items-center gap-2.5 rounded px-3 py-2 text-[14px] text-on-surface transition-colors hover:bg-surface-high"
                 >
                   <PhoneCall className="h-4 w-4 text-primary" />
-                  <span>Workstation</span>
+                  <span>Manual Dialpad</span>
                 </Link>
               </div>
 

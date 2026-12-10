@@ -73,6 +73,15 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
     return () => clearInterval(timer);
   }, [isOpen, campaignId, campaign?.status]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !campaignId) return null;
 
   const handleAction = async (action: 'start' | 'pause' | 'resume' | 'complete' | 'cancel' | 'archive' | 'restore') => {
@@ -152,8 +161,14 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
   const isTerminal = campaign?.status === 'completed' || campaign?.status === 'cancelled';
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-surface-container-lowest/80 backdrop-blur-sm animate-in fade-in">
-      <div className="w-full max-w-2xl bg-surface-container-low h-full shadow-2xl border-l border-outline-variant/20 flex flex-col overflow-hidden animate-in slide-in-from-right duration-200">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[1px] animate-in fade-in"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl bg-surface h-full shadow-2xl border-l border-border flex flex-col overflow-hidden animate-in slide-in-from-right duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Drawer Header */}
         <div className="p-4 border-b border-outline-variant/10 flex items-center justify-between bg-surface-container-low">
           <div className="flex items-center gap-3">
@@ -497,17 +512,16 @@ export const CampaignDrawer: React.FC<CampaignDrawerProps> = ({
                                 <td className="p-2.5 text-on-surface-variant">{leadCompany}</td>
                                 <td className="p-2.5">
                                   <span
-                                    className={`px-2 py-0.5 rounded text-[0.625rem] font-semibold capitalize whitespace-nowrap ${
-                                      ['dialing', 'ringing', 'connected', 'dispatching', 'calling'].includes(rawStatus)
-                                        ? 'bg-tertiary-container/30 text-tertiary animate-pulse'
-                                        : rawStatus === 'qualified' || rawStatus === 'completed' || m.state === 'completed'
-                                          ? 'bg-primary/15 text-primary'
-                                          : rawStatus === 'blocked' || rawStatus === 'retry_pending'
-                                            ? 'bg-warning-surface text-warning border border-warning/25'
-                                            : rawStatus === 'failed' || m.state === 'abandoned'
-                                              ? 'bg-error-container/30 text-error'
-                                              : 'bg-surface-container text-on-surface-variant'
-                                    }`}
+                                    className={`px-2 py-0.5 rounded text-[0.625rem] font-semibold capitalize whitespace-nowrap ${['dialing', 'ringing', 'connected', 'dispatching', 'calling'].includes(rawStatus)
+                                      ? 'bg-tertiary-container/30 text-tertiary animate-pulse'
+                                      : rawStatus === 'qualified' || rawStatus === 'completed' || m.state === 'completed'
+                                        ? 'bg-primary/15 text-primary'
+                                        : rawStatus === 'blocked' || rawStatus === 'retry_pending'
+                                          ? 'bg-warning-surface text-warning border border-warning/25'
+                                          : rawStatus === 'failed' || m.state === 'abandoned'
+                                            ? 'bg-error-container/30 text-error'
+                                            : 'bg-surface-container text-on-surface-variant'
+                                      }`}
                                   >
                                     {displayStatus}
                                   </span>

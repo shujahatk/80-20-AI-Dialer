@@ -42,12 +42,8 @@ interface ImportResultData {
   matchedExistingLeads?: MatchedExistingLead[];
 }
 
-const SAMPLE_CSV = `Full Name,Work Phone,Organisation,Role,Direct Email,City,Country
-Marcus Brody,+1 415 890 2104,PrimeFreight Inc.,VP Operations,m.brody@primefreight.io,San Francisco,US
-Elena Rostova,+1 312 402 9981,Titan Supply Corp,Logistics Director,elena.rostova@titansupply.com,Chicago,US
-David Vance,+1 206 555 0199,Apex Carrier Ltd,Dispatch Lead,d.vance@apexcarrier.com,Seattle,US
-Rachel Adams,+1 214 555 0144,LoneStar Hauling,Fleet Manager,rachel@lonestarhaul.com,Dallas,US
-Thomas Wright,+1 404 555 0188,Atlanta Express,VP Procurement,t.wright@atlantaexp.com,Atlanta,US`;
+const CSV_TEMPLATE_HEADERS =
+  'First Name,Last Name,Company,Job Title,Phone,Email,Website,City,State,Country,Materials,Notes\n';
 
 export const CsvImportModal: React.FC<CsvImportModalProps> = ({
   isOpen,
@@ -94,14 +90,14 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
     reader.readAsText(file);
   };
 
-  const handleLoadSample = () => {
-    setCsvContent(SAMPLE_CSV);
-    setFilename('sample_logistics_leads.csv');
-    setFileSize('1.2 KB');
-    const parsed = parseCsv(SAMPLE_CSV);
-    setMappings(autoDetectMappings(parsed.headers, parsed.rows));
-    setParsedRowsCount(parsed.totalRows);
-    setStep(2);
+  const handleDownloadTemplate = () => {
+    const blob = new Blob([`\uFEFF${CSV_TEMPLATE_HEADERS}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'rm-leads-template.csv';
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleFieldChange = (csvHeader: string, newField: RmSystemField) => {
@@ -378,13 +374,13 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
               </div>
 
               <div className="flex items-center justify-between p-3 rounded-lg bg-surface-elevated border border-border text-[13px] text-on-surface-variant">
-                <span>Want to test with sample data?</span>
+                <span>Need a blank CSV file with the right column headings?</span>
                 <button
                   type="button"
-                  onClick={handleLoadSample}
+                  onClick={handleDownloadTemplate}
                   className="text-primary font-semibold hover:underline"
                 >
-                  Load Sample Leads
+                  Download CSV template
                 </button>
               </div>
             </div>

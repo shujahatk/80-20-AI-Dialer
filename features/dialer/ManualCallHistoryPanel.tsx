@@ -28,20 +28,17 @@ const STATUS_OPTIONS = [
 ];
 
 const OUTCOME_OPTIONS = [
-  'all',
-  'QUALIFIED',
-  'TECHNICAL_EVALUATION',
-  'COMMERCIAL_DISCUSSION',
-  'CALLBACK_REQUESTED',
-  'ANSWERED_INCOMPLETE',
-  'NO_ANSWER',
-  'BUSY',
-  'VOICEMAIL',
-  'HUNG_UP_EARLY',
-  'REJECTED',
-  'INVALID_NUMBER',
-  'FAILED_CALL',
-  'UNKNOWN',
+  { value: 'all', label: 'All Outcomes' },
+  { value: 'interested', label: 'Interested' },
+  { value: 'callback', label: 'Callback requested' },
+  { value: 'not_interested', label: 'Not interested' },
+  { value: 'wrong_contact', label: 'Wrong contact' },
+  { value: 'hung_up', label: 'Hung up early' },
+  { value: 'no_answer', label: 'No answer' },
+  { value: 'voicemail', label: 'Voicemail' },
+  { value: 'busy', label: 'Busy' },
+  { value: 'failed', label: 'Call failed' },
+  { value: 'do_not_call', label: 'Do Not Call' },
 ];
 
 function formatSec(sec: number | null | undefined): string {
@@ -63,15 +60,15 @@ function statusBadgeTone(status: string): 'success' | 'warning' | 'error' | 'inf
 
 function statusDisplayLabel(status: string): string {
   const s = String(status || '').toLowerCase();
-  if (s === 'registered' || s === 'queued') return 'INITIATING';
-  if (s === 'ringing') return 'RINGING';
-  if (s === 'in_progress' || s === 'connected') return 'CONNECTED';
-  if (s === 'completed') return 'COMPLETED';
-  if (s === 'no_answer') return 'NO_ANSWER';
-  if (s === 'busy') return 'BUSY';
-  if (s === 'failed') return 'FAILED';
-  if (s === 'cancelled') return 'CANCELLED';
-  return s.toUpperCase() || 'UNKNOWN';
+  if (s === 'registered' || s === 'queued') return 'Calling';
+  if (s === 'ringing') return 'Ringing';
+  if (s === 'in_progress' || s === 'connected') return 'On call';
+  if (s === 'completed') return 'Completed';
+  if (s === 'no_answer') return 'No answer';
+  if (s === 'busy') return 'Busy';
+  if (s === 'failed') return 'Failed';
+  if (s === 'cancelled') return 'Cancelled';
+  return s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : 'Unknown';
 }
 
 export const ManualCallHistoryPanel: React.FC<ManualCallHistoryPanelProps> = ({
@@ -269,13 +266,13 @@ export const ManualCallHistoryPanel: React.FC<ManualCallHistoryPanelProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <Icon name="history" size={18} className="text-primary" />
-            <h2 className="text-base font-semibold text-on-surface">Permanent Manual Call History</h2>
+            <h2 className="text-base font-semibold text-on-surface">Your manual calls</h2>
             <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-primary/10 text-primary border border-primary/20">
-              {totalCount} Manual Calls
+              {totalCount} Calls
             </span>
           </div>
           <p className="text-xs text-on-surface-variant mt-0.5">
-            Every manual outbound call is permanently saved in Supabase separately from campaign analytics.
+            Every manual call is saved automatically with its outcome, duration, recording, and transcript.
           </p>
         </div>
 
@@ -334,8 +331,8 @@ export const ManualCallHistoryPanel: React.FC<ManualCallHistoryPanelProps> = ({
           className="px-2.5 py-1.5 rounded-lg bg-surface border border-border text-xs text-on-surface"
         >
           {OUTCOME_OPTIONS.map((o) => (
-            <option key={o} value={o}>
-              {o === 'all' ? 'All Outcomes' : o.replace(/_/g, ' ')}
+            <option key={o.value} value={o.value}>
+              {o.label}
             </option>
           ))}
         </select>
@@ -717,7 +714,7 @@ export const ManualCallHistoryPanel: React.FC<ManualCallHistoryPanelProps> = ({
                 <div className="font-mono text-[11px] text-on-surface-variant mt-0.5 break-all">{selectedCall.id}</div>
               </div>
               <div className="col-span-2">
-                <div className="text-[11px] text-on-surface-variant">Provider Call ID (Retell)</div>
+                <div className="text-[11px] text-on-surface-variant">Call Reference ID</div>
                 <div className="font-mono text-[11px] text-on-surface-variant mt-0.5 break-all">
                   {selectedCall.retell_call_id || 'Pending / Failed before dispatch'}
                 </div>

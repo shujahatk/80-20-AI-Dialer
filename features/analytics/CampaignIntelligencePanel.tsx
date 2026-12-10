@@ -54,7 +54,7 @@ export const CampaignIntelligencePanel: React.FC = () => {
           <div>
             <h2 className="text-sm font-semibold text-on-surface">Campaign &amp; Material Intelligence</h2>
             <p className="text-xs text-on-surface-variant">
-              Computed strictly from persisted CRM calls, unique leads, delivered Resend emails, supplier replies, and opportunity scores.
+              Computed from your saved calls, leads, delivered emails, supplier replies, and opportunity scores.
             </p>
           </div>
           <button

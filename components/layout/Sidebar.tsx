@@ -70,13 +70,13 @@ const leadRoles: UserRole[] = ['admin', 'manager', 'operator', 'sdr', 'executive
 const campaignRoles: UserRole[] = ['admin', 'manager', 'operator', 'sdr', 'executive'];
 
 /**
- * Simplified 9-Module Sidebar Navigation
+ * 10-Module Sidebar Navigation (Section 1 — includes Call History)
  */
 export const mainNavItems: SidebarNavItem[] = [
   {
     id: 'dashboard',
     name: 'Dashboard',
-    subtitle: 'Operational overview',
+    subtitle: 'Overview and live status',
     href: '/dashboard',
     icon: LayoutDashboard,
     allowedRoles: allStandardRoles,
@@ -84,7 +84,7 @@ export const mainNavItems: SidebarNavItem[] = [
   {
     id: 'leads',
     name: 'Leads',
-    subtitle: 'Contacts and CSV import',
+    subtitle: 'All contacts and CSV import',
     href: '/leads',
     icon: Users,
     allowedRoles: leadRoles,
@@ -92,7 +92,7 @@ export const mainNavItems: SidebarNavItem[] = [
   {
     id: 'campaigns',
     name: 'Campaigns',
-    subtitle: 'Outbound calling programs',
+    subtitle: 'Automated calling lists',
     href: '/campaigns',
     icon: Megaphone,
     allowedRoles: campaignRoles,
@@ -100,15 +100,23 @@ export const mainNavItems: SidebarNavItem[] = [
   {
     id: 'workstation',
     name: 'Workstation',
-    subtitle: 'Active calls, history & callbacks',
+    subtitle: 'Live calls and callbacks',
     href: '/workstation',
     icon: PhoneCall,
     allowedRoles: workstationRoles,
   },
   {
+    id: 'calls',
+    name: 'Call History',
+    subtitle: 'Recordings, transcripts and outcomes',
+    href: '/calls',
+    icon: History,
+    allowedRoles: leadRoles,
+  },
+  {
     id: 'qualified-pipeline',
     name: 'Qualified Pipeline',
-    subtitle: 'Qualified contacts',
+    subtitle: 'Interested suppliers board',
     href: '/leads?status=qualified',
     icon: BadgeCheck,
     allowedRoles: leadRoles,
@@ -116,7 +124,7 @@ export const mainNavItems: SidebarNavItem[] = [
   {
     id: 'emails',
     name: 'Email Workspace',
-    subtitle: 'Outcome-based templates',
+    subtitle: 'Templates, sends and replies',
     href: '/emails',
     icon: Mail,
     allowedRoles: campaignRoles,
@@ -124,7 +132,7 @@ export const mainNavItems: SidebarNavItem[] = [
   {
     id: 'dnc-search',
     name: 'DNC Search List',
-    subtitle: 'Do not call records',
+    subtitle: 'Do not call numbers',
     href: '/leads?status=dnc',
     icon: PhoneOff,
     allowedRoles: leadRoles,
@@ -132,15 +140,15 @@ export const mainNavItems: SidebarNavItem[] = [
   {
     id: 'manual-dialpad',
     name: 'Manual Dialpad',
-    subtitle: 'Place a manual call',
+    subtitle: 'Call any lead or number',
     href: '/workstation?action=dial',
     icon: Grid3x3,
     allowedRoles: workstationRoles,
   },
   {
     id: 'settings',
-    name: 'Settings & Gateways',
-    subtitle: 'Telephony, security and rules',
+    name: 'Settings',
+    subtitle: 'Calling hours, notifications and setup',
     href: '/settings',
     icon: SlidersHorizontal,
     allowedRoles: ['admin'],
@@ -386,7 +394,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       className="flex items-center gap-2 rounded px-2.5 py-1.5 text-on-surface-variant hover:bg-surface-secondary hover:text-on-surface"
                     >
                       <SettingsIcon className="h-3.5 w-3.5" />
-                      <span>Settings &amp; Gateways</span>
+                      <span>Settings</span>
                     </Link>
                   )}
                   <button

@@ -141,7 +141,7 @@ export const AddLeadStudio: React.FC = () => {
               <span>Add Individual Lead</span>
             </h1>
             <p className="text-sm text-on-surface-variant">
-              Register a single contact directly in Supabase with E.164 phone normalization and duplicate email detection.
+              Add a new contact with phone number validation and automatic duplicate detection.
             </p>
           </div>
         </div>
@@ -343,11 +343,10 @@ export const AddLeadStudio: React.FC = () => {
                     key={mat}
                     type="button"
                     onClick={() => toggleMaterial(mat)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
-                      active
-                        ? 'bg-primary/15 text-primary border-primary/40'
-                        : 'bg-surface-elevated text-on-surface-variant border-border hover:text-on-surface'
-                    }`}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${active
+                      ? 'bg-primary/15 text-primary border-primary/40'
+                      : 'bg-surface-elevated text-on-surface-variant border-border hover:text-on-surface'
+                      }`}
                   >
                     {mat}
                   </button>

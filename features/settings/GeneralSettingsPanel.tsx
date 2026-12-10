@@ -1,148 +1,196 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Icon } from '@/lib/ui/icons';
+import { authenticatedFetch } from '@/lib/api/client';
 
 export function GeneralSettingsPanel() {
-  const [orgName, setOrgName] = useState('RM Global Materials & Logistics');
-  const [workspaceSlug, setWorkspaceSlug] = useState('rm-materials-eu');
-  const [primaryTimezone, setPrimaryTimezone] = useState('Europe/Brussels (CET - UTC+1)');
-  const [environment, setEnvironment] = useState<'production' | 'sandbox'>('production');
-  const [supportEmail, setSupportEmail] = useState('ops-alerts@rm-materials.com');
+  const [orgName, setOrgName] = useState('RM Group – Raw Materials Recycling BVBA');
+  const [primaryTimezone, setPrimaryTimezone] = useState('Europe/Brussels');
+  const [environment, setEnvironment] = useState<'live' | 'sandbox'>('live');
+  const [escalationEmail, setEscalationEmail] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  useEffect(() => {
+    authenticatedFetch('/api/settings')
+      .then((res) => res.json())
+      .then((json) => {
+        const org = json?.data?.organization;
+        const s = json?.data?.settings;
+        if (org?.name || s?.org_display_name) {
+          setOrgName(s?.org_display_name || org?.name || 'RM Group – Raw Materials Recycling BVBA');
+        }
+        if (s?.timezone) setPrimaryTimezone(s.timezone);
+        if (s?.escalation_email) setEscalationEmail(s.escalation_email);
+        if (s?.telephony_mode === 'sandbox') setEnvironment('sandbox');
+        else setEnvironment('live');
+      })
+      .finally(() => setIsLoading(false));
+  }, []);
+
+  const handleSave = async () => {
+    setIsSaving(true);
+    setNotice(null);
+    try {
+      const res = await authenticatedFetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          org_display_name: orgName.trim(),
+          timezone: primaryTimezone,
+          escalation_email: escalationEmail.trim() || null,
+          telephony_mode: environment,
+        }),
+      });
+      const json = await res.json();
+      if (!json.success) {
+        setNotice({ type: 'error', message: json.error || 'Could not save settings.' });
+      } else {
+        setNotice({ type: 'success', message: 'General settings saved.' });
+      }
+    } catch {
+      setNotice({ type: 'error', message: 'Could not save settings.' });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  if (isLoading) {
+    return <div className="rounded-xl border border-border bg-surface p-8 text-sm text-on-surface-variant">Loading organization settings...</div>;
+  }
 
   return (
     <div className="flex flex-col gap-6">
       {/* Workspace Identity */}
-      <div className="bg-surface p-6 rounded-xl border border-border shadow-sm flex flex-col gap-5">
-        <div className="flex items-center justify-between pb-3 border-b border-border">
+      <div className="flex flex-col gap-5 rounded-xl border border-border bg-surface p-6 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Icon name="business" size={20} />
             </div>
             <div>
-              <h2 className="text-base font-bold text-on-surface">Organization & Workspace Identity</h2>
+              <h2 className="text-base font-bold text-on-surface">Organization &amp; Workspace</h2>
               <p className="text-xs text-on-surface-variant">
-                Core identity settings for your multi-tenant calling instance.
+                Your organization name, display timezone, and alert email address.
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-full bg-success/10 text-success text-xs font-semibold border border-success/20">
-            Enterprise Verified
-          </span>
+
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={isSaving}
+            className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
+          >
+            {isSaving ? 'Saving...' : 'Save changes'}
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {notice && (
+          <div
+            className={`rounded-lg border p-3 text-xs font-medium ${notice.type === 'success'
+              ? 'border-success/30 bg-success-surface text-success'
+              : 'border-error/30 bg-error-surface text-error'
+              }`}
+          >
+            {notice.message}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-on-surface">Organization Legal Name</label>
+            <label className="text-xs font-semibold text-on-surface">Organization Name</label>
             <input
               type="text"
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
-              className="px-3.5 py-2.5 rounded-lg bg-surface-elevated border border-border text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+              className="rounded-lg border border-border bg-surface-elevated px-3.5 py-2.5 text-sm text-on-surface focus:border-primary focus:outline-none"
             />
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-on-surface">Workspace Slug</label>
-            <div className="flex items-center rounded-lg bg-surface-elevated border border-border px-3.5 py-2.5 text-sm">
-              <span className="text-on-surface-variant font-mono text-xs select-none">app.rmdialer.com/</span>
-              <input
-                type="text"
-                value={workspaceSlug}
-                onChange={(e) => setWorkspaceSlug(e.target.value)}
-                className="bg-transparent border-none text-on-surface font-mono text-xs focus:outline-none flex-1 ml-1"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-on-surface">Primary Operations Timezone</label>
+            <label className="text-xs font-semibold text-on-surface">Primary Timezone (Display &amp; Daily Reports)</label>
             <select
               value={primaryTimezone}
               onChange={(e) => setPrimaryTimezone(e.target.value)}
-              className="px-3.5 py-2.5 rounded-lg bg-surface-elevated border border-border text-sm text-on-surface focus:outline-none focus:border-primary"
+              className="rounded-lg border border-border bg-surface-elevated px-3.5 py-2.5 text-sm text-on-surface focus:border-primary focus:outline-none"
             >
-              <option value="Europe/Brussels (CET - UTC+1)">Europe/Brussels (CET - UTC+1)</option>
-              <option value="America/New_York (EST - UTC-5)">America/New_York (EST - UTC-5)</option>
-              <option value="America/Chicago (CST - UTC-6)">America/Chicago (CST - UTC-6)</option>
-              <option value="America/Los_Angeles (PST - UTC-8)">America/Los_Angeles (PST - UTC-8)</option>
-              <option value="Europe/London (GMT - UTC+0)">Europe/London (GMT - UTC+0)</option>
-              <option value="Asia/Singapore (SGT - UTC+8)">Asia/Singapore (SGT - UTC+8)</option>
+              <option value="Europe/Brussels">Europe/Brussels (CET / CEST)</option>
+              <option value="Europe/London">Europe/London (GMT / BST)</option>
+              <option value="America/New_York">America/New_York (Eastern)</option>
+              <option value="America/Chicago">America/Chicago (Central)</option>
+              <option value="America/Los_Angeles">America/Los_Angeles (Pacific)</option>
             </select>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-on-surface">Operations Escalation Alert Email</label>
+          <div className="flex flex-col gap-1.5 md:col-span-2">
+            <label className="text-xs font-semibold text-on-surface">Escalation &amp; System Alert Email</label>
             <input
               type="email"
-              value={supportEmail}
-              onChange={(e) => setSupportEmail(e.target.value)}
-              className="px-3.5 py-2.5 rounded-lg bg-surface-elevated border border-border text-sm text-on-surface focus:outline-none focus:border-primary"
+              value={escalationEmail}
+              onChange={(e) => setEscalationEmail(e.target.value)}
+              placeholder="Enter an email address for urgent alerts"
+              className="rounded-lg border border-border bg-surface-elevated px-3.5 py-2.5 text-sm text-on-surface focus:border-primary focus:outline-none"
             />
           </div>
         </div>
       </div>
 
-      {/* Deployment Mode & Environment */}
-      <div className="bg-surface p-6 rounded-xl border border-border shadow-sm flex flex-col gap-5">
-        <div className="flex items-center justify-between pb-3 border-b border-border">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-              <Icon name="dns" size={20} />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-on-surface">Telephony Deployment Environment</h2>
-              <p className="text-xs text-on-surface-variant">
-                Select between live SIP production routing and safe test sandbox.
-              </p>
-            </div>
-          </div>
+      {/* Calling Mode: Live vs Test Sandbox */}
+      <div className="flex flex-col gap-5 rounded-xl border border-border bg-surface p-6 shadow-xs">
+        <div className="border-b border-border pb-3">
+          <h2 className="text-base font-bold text-on-surface">Calling Mode</h2>
+          <p className="text-xs text-on-surface-variant">
+            Switch between live outbound calling and safe test mode (test mode shows a banner across the app and suppresses real calls).
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div
-            onClick={() => setEnvironment('production')}
-            className={`p-4 rounded-xl border-2 cursor-pointer transition-all flex flex-col gap-2 ${
-              environment === 'production'
-                ? 'border-primary bg-surface-elevated shadow-sm'
-                : 'border-border bg-surface hover:border-border-strong'
-            }`}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setEnvironment('live')}
+            className={`flex flex-col gap-2 rounded-xl border-2 p-4 text-left transition-all ${environment === 'live'
+              ? 'border-primary bg-primary/5 shadow-xs'
+              : 'border-border bg-surface hover:border-primary/40'
+              }`}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-success animate-pulse" />
-                <span className="text-sm font-bold text-on-surface">Live Production Mode</span>
+                <span className="h-2.5 w-2.5 rounded-full bg-success" />
+                <span className="text-sm font-bold text-on-surface">Live Calling Mode</span>
               </div>
-              <span className="font-mono text-xs font-bold text-success px-2 py-0.5 rounded bg-success/15">
-                ACTIVE
-              </span>
+              {environment === 'live' && (
+                <span className="rounded bg-success/15 px-2 py-0.5 text-[11px] font-bold text-success">ACTIVE</span>
+              )}
             </div>
             <p className="text-xs text-on-surface-variant">
-              Live Twilio voice trunks with Retell AI real-time audio bridge and real PSTN dialing.
+              Places real outbound calls to eligible leads within configured working hours.
             </p>
-          </div>
+          </button>
 
-          <div
+          <button
+            type="button"
             onClick={() => setEnvironment('sandbox')}
-            className={`p-4 rounded-xl border-2 cursor-pointer transition-all flex flex-col gap-2 ${
-              environment === 'sandbox'
-                ? 'border-primary bg-surface-elevated shadow-sm'
-                : 'border-border bg-surface hover:border-border-strong'
-            }`}
+            className={`flex flex-col gap-2 rounded-xl border-2 p-4 text-left transition-all ${environment === 'sandbox'
+              ? 'border-warning bg-warning-surface/40 shadow-xs'
+              : 'border-border bg-surface hover:border-warning/40'
+              }`}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-warning" />
-                <span className="text-sm font-bold text-on-surface">Enterprise Sandbox Simulator</span>
+                <span className="h-2.5 w-2.5 rounded-full bg-warning" />
+                <span className="text-sm font-bold text-on-surface">Test Mode (Sandbox)</span>
               </div>
-              <span className="font-mono text-xs font-bold text-warning px-2 py-0.5 rounded bg-warning/15">
-                SAFE
-              </span>
+              {environment === 'sandbox' && (
+                <span className="rounded bg-warning/15 px-2 py-0.5 text-[11px] font-bold text-warning">ACTIVE</span>
+              )}
             </div>
             <p className="text-xs text-on-surface-variant">
-              Zero-cost simulated call loops with mock prospects for agent training and QA.
+              Simulates campaign dispatch safely without placing real phone calls.
             </p>
-          </div>
+          </button>
         </div>
       </div>
     </div>

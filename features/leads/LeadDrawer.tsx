@@ -457,9 +457,23 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!leadId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [leadId, onClose]);
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <button type="button" aria-label="Close lead drawer" className="absolute inset-0 rm-overlay rm-fade" onClick={onClose} />
+      <button
+        type="button"
+        aria-label="Close lead drawer"
+        className="absolute inset-0 bg-black/60 backdrop-blur-[1px] transition-opacity"
+        onClick={onClose}
+      />
       <div
         className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-border bg-surface shadow-lg rm-drawer-in"
         onClick={(e) => e.stopPropagation()}
@@ -1177,7 +1191,7 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                   <div className="flex flex-col gap-space-xs p-space-md rounded-xl border border-border bg-surface-elevated">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
-                        Lead Analysis &amp; Claude Post-Call Intelligence
+                        Lead analysis
                       </span>
                       <div className="flex items-center gap-1.5">
                         <Badge tone={leadStatusTone(lead.status)}>{leadStatusLabel(lead.status)}</Badge>
@@ -1319,11 +1333,10 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
 
                               {/* Extracted Email */}
                               <div
-                                className={`p-2 rounded border ${
-                                  emailDiffers
-                                    ? 'bg-warning/5 border-warning/40'
-                                    : 'bg-surface-container-low border-outline-variant/10'
-                                }`}
+                                className={`p-2 rounded border ${emailDiffers
+                                  ? 'bg-warning/5 border-warning/40'
+                                  : 'bg-surface-container-low border-outline-variant/10'
+                                  }`}
                               >
                                 <div className="flex items-center justify-between gap-1">
                                   <span className="text-[10px] text-on-surface-variant">Extracted Email</span>
@@ -1353,11 +1366,10 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
 
                               {/* Extracted Phone */}
                               <div
-                                className={`p-2 rounded border ${
-                                  phoneDiffers
-                                    ? 'bg-warning/5 border-warning/40'
-                                    : 'bg-surface-container-low border-outline-variant/10'
-                                }`}
+                                className={`p-2 rounded border ${phoneDiffers
+                                  ? 'bg-warning/5 border-warning/40'
+                                  : 'bg-surface-container-low border-outline-variant/10'
+                                  }`}
                               >
                                 <div className="flex items-center justify-between gap-1">
                                   <span className="text-[10px] text-on-surface-variant">Extracted Phone</span>
@@ -1401,7 +1413,7 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                                 </span>
                                 <div className="text-on-surface font-medium">{aiDept || '—'}</div>
                                 <div className="text-[10px] text-on-surface-variant mt-0.5">
-                                  Source: <span className="text-on-surface">{extracted.source || 'Claude Call Analysis'}</span>
+                                  Source: <span className="text-on-surface">{extracted.source || 'Call analysis'}</span>
                                 </div>
                               </div>
                             </div>
@@ -1615,7 +1627,7 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
 
                   {emailsLoaded && leadEmails.length === 0 && leadEmailJobs.length === 0 && (
                     <div className="p-4 text-center rounded-xl bg-surface-container-low border border-outline-variant/10 text-xs text-on-surface-variant">
-                      No follow-up emails sent or queued for this lead yet. Automatic emails are triggered exclusively for qualified campaign leads.
+                      No follow-up emails sent or queued for this lead yet.
                     </div>
                   )}
 
@@ -1637,8 +1649,8 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                             msg.status === 'delivered' || msg.status === 'accepted'
                               ? 'success'
                               : msg.status === 'bounced' || msg.status === 'failed'
-                              ? 'error'
-                              : 'info'
+                                ? 'error'
+                                : 'info'
                           }
                         >
                           {msg.status}
@@ -1658,13 +1670,13 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                       )}
 
                       <div className="flex items-center justify-between pt-1 border-t border-outline-variant/10 text-[10px] font-mono text-on-surface-variant">
-                        <span>Resend ID: {msg.resendId || 'Pending'}</span>
+                        <span>Message ID: {msg.resendId || 'Pending'}</span>
                         <span>
                           {msg.deliveredAt
                             ? `Delivered ${new Date(msg.deliveredAt).toLocaleTimeString()}`
                             : msg.acceptedAt
-                            ? `Accepted ${new Date(msg.acceptedAt).toLocaleTimeString()}`
-                            : 'Queued'}
+                              ? `Accepted ${new Date(msg.acceptedAt).toLocaleTimeString()}`
+                              : 'Queued'}
                         </span>
                       </div>
                     </div>
@@ -1788,7 +1800,7 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                           </button>
 
                           {call.retell_call_id && (
-                            <span className="font-mono text-[10px] text-on-surface-variant/80" title="Retell Call ID">
+                            <span className="font-mono text-[10px] text-on-surface-variant/80" title="Call Reference ID">
                               ID: {call.retell_call_id.slice(0, 16)}...
                             </span>
                           )}
@@ -1935,8 +1947,8 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
 
                             {/* Provider Reference */}
                             <div className="text-[10px] text-on-surface-variant font-mono flex items-center justify-between">
-                              <span>Retell Call: {call.retell_call_id || 'N/A'}</span>
-                              <span>Session: {call.id.slice(0, 8)}</span>
+                              <span>Call ID: {call.id.slice(0, 8)}</span>
+                              <span>Recorded</span>
                             </div>
                           </div>
                         )}

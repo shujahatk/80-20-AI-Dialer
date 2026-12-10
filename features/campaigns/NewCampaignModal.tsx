@@ -108,9 +108,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [launchMode, setLaunchMode] = useState<'now' | 'schedule'>('now');
   const [scheduledDateTime, setScheduledDateTime] = useState('');
   const [callingDays, setCallingDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]); // Immediate / All days
-  const [callingWindowStart, setCallingWindowStart] = useState('00:00');
-  const [callingWindowEnd, setCallingWindowEnd] = useState('23:59');
-  const [timezone, setTimezone] = useState('UTC');
+  const [callingWindowStart, setCallingWindowStart] = useState('09:00');
+  const [callingWindowEnd, setCallingWindowEnd] = useState('18:00');
+  const [timezone, setTimezone] = useState('recipient_local');
 
   // Load leads and agents when modal opens
   useEffect(() => {
@@ -119,7 +119,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       setErrorMessage(null);
       setIsLoadingLeads(true);
       Promise.all([
-        authenticatedFetch('/api/leads?limit=100').then((res) => res.json()).catch(() => ({})),
+        authenticatedFetch('/api/leads?limit=500').then((res) => res.json()).catch(() => ({})),
         authenticatedFetch('/api/agents').then((res) => res.json()).catch(() => ({})),
       ])
         .then(([data, agentsJson]) => {
@@ -134,8 +134,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
               campaignId: l.campaignId || null,
             }));
             setAvailableLeads(list);
-            // Default select callable leads up to 100
-            setSelectedLeadIds(list.filter((l) => !l.isDnc && l.phone && l.phone.length >= 7).slice(0, 100).map((l) => l.id));
+            // Default to none selected so users intentionally pick leads (fixes B30)
+            setSelectedLeadIds([]);
           }
           const rawAgents = Array.isArray(agentsJson.data)
             ? agentsJson.data
@@ -168,7 +168,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     const selected = availableLeads.filter((l) => selectedLeadIds.includes(l.id));
     const dncCount = selected.filter((l) => l.isDnc).length;
     const callableCount = selected.filter((l) => !l.isDnc && l.phone && l.phone.length >= 7).length;
-    const capacityLimit = 100;
+    const capacityLimit = 10000;
 
     return {
       totalSelected: selected.length,
@@ -203,7 +203,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   if (!isOpen) return null;
 
   const handleSelectAllCallable = () => {
-    const callable = availableLeads.filter((l) => !l.isDnc && l.phone && l.phone.length >= 7).slice(0, 100);
+    const callable = availableLeads.filter((l) => !l.isDnc && l.phone && l.phone.length >= 7);
     setSelectedLeadIds(callable.map((l) => l.id));
   };
 
@@ -364,7 +364,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 New Outbound Campaign
               </h2>
               <p className="text-[12px] text-on-surface-variant">
-                Autonomous Retell AI voice calling with Claude qualification &amp; Resend follow-ups
+                Automated AI voice calling with qualification &amp; follow-up emails
               </p>
             </div>
             <button
@@ -435,7 +435,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
               <div>
                 <h3 className="text-[14.5px] font-semibold text-on-surface">1. Campaign Strategy &amp; Voice Intelligence</h3>
                 <p className="text-[12.5px] text-on-surface-variant">
-                  Define your campaign name, assign the Retell voice agent, and establish Claude qualification criteria.
+                  Define your campaign name, choose your AI voice agent, and set qualification criteria.
                 </p>
               </div>
 
@@ -472,7 +472,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
               {/* Voice Agent Selector */}
               <div className="flex flex-col gap-2">
                 <label className="text-[12.5px] font-medium text-on-surface">
-                  Assigned Retell Voice Agent
+                  Assigned Voice Agent
                 </label>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {availableAgents.map((ag) => {

@@ -1,119 +1,116 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/lib/ui/icons';
+import { authenticatedFetch } from '@/lib/api/client';
+import { formatBrusselsDateTime } from '@/lib/telephony/timezone';
+import { Badge } from '@/components/ui/badge';
 
-const mockHandoffRequests = [
-  {
-    id: 'ho_101',
-    leadName: 'David Vance',
-    company: 'Apex Carrier Ltd',
-    phone: '+1 (206) 555-0199',
-    reason: 'Explicit quote request for 40+ trailer drop & hook placement',
-    aiSummary: 'Prospect qualified on volume (>500 tons/mo). Requested human specialist to negotiate rebate tiers.',
-    waitingTime: '00:42',
-    agentName: 'Rachel (AI Outbound)',
-    sentiment: 'Positive (Receptive)',
-  },
-  {
-    id: 'ho_102',
-    leadName: 'Elena Rostova',
-    company: 'Titan Supply Corp',
-    phone: '+1 (312) 402-9981',
-    reason: 'Technical compliance review on hazardous scrap certification',
-    aiSummary: 'Gatekeeper passed. Decision maker wants compliance documents before signing contract.',
-    waitingTime: '01:15',
-    agentName: 'Rachel (AI Outbound)',
-    sentiment: 'Neutral (Analytical)',
-  },
-  {
-    id: 'ho_103',
-    leadName: 'Thomas Wright',
-    company: 'Atlanta Express Hauling',
-    phone: '+1 (404) 555-0188',
-    reason: 'Direct live transfer requested during AI introduction',
-    aiSummary: 'Prospect answered and asked to speak directly with regional account manager.',
-    waitingTime: '02:08',
-    agentName: 'Rachel (AI Outbound)',
-    sentiment: 'Urgent',
-  },
-];
+interface HandoffItem {
+  id: string;
+  title: string;
+  body: string;
+  lead_id: string | null;
+  call_id: string | null;
+  is_hot: boolean;
+  created_at: string;
+}
 
 export const HandoffQueueStudio: React.FC = () => {
+  const [items, setItems] = useState<HandoffItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    authenticatedFetch('/api/notifications?limit=30')
+      .then((res) => res.json())
+      .then((json) => {
+        if (!active) return;
+        const rows: HandoffItem[] = Array.isArray(json?.data?.items) ? json.data.items : [];
+        setItems(rows.filter((n) => n.is_hot));
+      })
+      .catch(() => {
+        if (active) setItems([]);
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
-    <div className="flex flex-col w-full bg-background min-h-[calc(100vh-4rem)] p-6">
-      <div className="max-w-[1400px] w-full mx-auto flex flex-col gap-6">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-border">
+    <div className="flex w-full flex-col bg-background p-6">
+      <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5">
+        <div className="flex items-center justify-between border-b border-border pb-4">
           <div className="flex flex-col gap-1">
             <Link
               href="/workstation"
-              className="inline-flex items-center gap-1 text-sm text-primary hover:underline font-medium"
+              className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
             >
               <Icon name="arrow_back" size={16} />
-              <span>Back to Active Workstation</span>
+              <span>Back to Workstation</span>
             </Link>
-            <h1 className="text-2xl font-bold tracking-tight text-on-surface flex items-center gap-2.5">
-              <Icon name="forum" size={26} className="text-primary" />
-              <span>Human Handoffs Queue</span>
-              <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/30">
-                {mockHandoffRequests.length} Active Requests
-              </span>
+            <h1 className="flex items-center gap-2.5 text-xl font-bold tracking-tight text-on-surface">
+              <Icon name="forum" size={22} className="text-primary" />
+              <span>Hot Supplier Handoffs</span>
+              <Badge tone="primary">{items.length} ready for follow-up</Badge>
             </h1>
             <p className="text-sm text-on-surface-variant">
-              Live transfer escalations from AI voice calls requiring human sales engineer intervention.
+              Interested suppliers and callback requests ready for commercial follow-up by your team.
             </p>
           </div>
         </div>
 
-        {/* Handoff Requests */}
-        <div className="flex flex-col gap-4">
-          {mockHandoffRequests.map((ho) => (
-            <div
-              key={ho.id}
-              className="p-5 rounded-xl bg-surface border border-border flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm hover:border-primary/50 transition-colors"
-            >
-              <div className="flex flex-col gap-2 max-w-2xl">
-                <div className="flex items-center gap-3">
-                  <span className="w-2.5 h-2.5 rounded-full bg-primary animate-ping" />
-                  <h3 className="text-lg font-bold text-on-surface">{ho.leadName}</h3>
-                  <span className="text-xs text-on-surface-variant font-medium">({ho.company})</span>
-                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-surface-elevated text-on-surface border border-border">
-                    {ho.phone}
-                  </span>
+        {isLoading ? (
+          <div className="h-32 animate-pulse rounded-xl border border-border bg-surface" />
+        ) : items.length === 0 ? (
+          <div className="rounded-xl border border-border bg-surface p-10 text-center">
+            <p className="text-sm font-semibold text-on-surface">No hot handoffs waiting</p>
+            <p className="mt-1 text-xs text-on-surface-variant">
+              When a supplier expresses interest in selling material or asks to speak with your team, they will appear here immediately.
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-col justify-between gap-4 rounded-xl border border-border bg-surface p-5 md:flex-row md:items-center"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <Badge tone="success">Interested / Callback</Badge>
+                    <span className="text-xs text-on-surface-muted">{formatBrusselsDateTime(item.created_at)}</span>
+                  </div>
+                  <h3 className="mt-1.5 text-base font-bold text-on-surface">{item.title}</h3>
+                  <p className="mt-1 text-xs text-on-surface-variant">{item.body}</p>
                 </div>
 
-                <div className="flex flex-col gap-1 text-xs">
-                  <div className="text-on-surface font-semibold flex items-center gap-1.5">
-                    <span className="text-primary font-mono uppercase">Escalation Trigger:</span>
-                    <span>{ho.reason}</span>
-                  </div>
-                  <div className="text-on-surface-variant bg-surface-elevated p-2.5 rounded-md border border-border/60">
-                    <span className="font-semibold text-on-surface">AI Summary: </span>
-                    {ho.aiSummary}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 text-xs font-mono text-on-surface-variant pt-1">
-                  <span>Sentiment: <strong className="text-on-surface">{ho.sentiment}</strong></span>
-                  <span>Origin: <strong className="text-on-surface">{ho.agentName}</strong></span>
-                  <span className="text-warning font-semibold">Waiting: {ho.waitingTime}</span>
+                <div className="flex shrink-0 items-center gap-2">
+                  {item.call_id && (
+                    <Link
+                      href={`/calls?callId=${encodeURIComponent(item.call_id)}`}
+                      className="rounded-lg border border-border bg-surface-secondary px-3 py-2 text-xs font-semibold text-on-surface hover:border-primary/40"
+                    >
+                      View Call
+                    </Link>
+                  )}
+                  {item.lead_id && (
+                    <Link
+                      href={`/leads?leadId=${encodeURIComponent(item.lead_id)}`}
+                      className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-hover"
+                    >
+                      Open Lead
+                    </Link>
+                  )}
                 </div>
               </div>
-
-              <div className="flex md:flex-col items-center justify-end gap-2 shrink-0">
-                <Link
-                  href="/workstation"
-                  className="px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-bold hover:bg-primary-hover flex items-center gap-2 shadow-md"
-                >
-                  <Icon name="phone" size={16} />
-                  <span>Accept Live Transfer</span>
-                </Link>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

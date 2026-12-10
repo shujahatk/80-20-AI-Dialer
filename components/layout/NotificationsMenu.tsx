@@ -1,56 +1,118 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import { Bell } from 'lucide-react';
-import { buildActivityItems, type ActivityItem } from '@/lib/ui/activity-items';
-import type { Campaign, Lead } from '@/types';
-import type { OperationsCall } from '@/lib/ui/operations-summary';
+import { Bell, CheckCheck, Flame, PhoneCall, AlertTriangle, CalendarClock } from 'lucide-react';
+import { authenticatedFetch } from '@/lib/api/client';
+import { formatBrusselsDateTime } from '@/lib/telephony/timezone';
 
-function mapCall(raw: Record<string, unknown>): OperationsCall {
-  const lead = (raw.lead as Record<string, unknown> | undefined) || {};
-  return {
-    id: String(raw.id),
-    leadName: String(lead.full_name || raw.lead_name || 'Unknown lead'),
-    company: String(lead.company_name || raw.company || '—'),
-    phone: String(lead.phone_e164 || lead.phone || raw.phone || '—'),
-    agentName: String(raw.agent_name || 'RM AI Agent'),
-    outcome: String(raw.outcome || raw.status || 'completed'),
-    outcomeLabel: String(raw.outcome || raw.status || 'Completed'),
-    status: String(raw.status || 'completed'),
-    durationSeconds: Number(raw.duration_seconds) || 0,
-    startedAt: raw.started_at ? String(raw.started_at) : undefined,
-  };
+interface AppNotification {
+  id: string;
+  type: 'pickup_live' | 'pickup_completed' | 'hot_lead' | 'callback_due' | 'system_alert';
+  title: string;
+  body: string;
+  lead_id: string | null;
+  call_id: string | null;
+  campaign_id: string | null;
+  is_hot: boolean;
+  read_at: string | null;
+  created_at: string;
 }
 
-export function NotificationsMenu() {
-  const [open, setOpen] = useState(false);
-  const [items, setItems] = useState<ActivityItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
+interface NotificationsMenuProps {
+  isOpen?: boolean;
+  onToggle?: () => void;
+  onClose?: () => void;
+}
 
-  const load = async () => {
-    setOpen((prev) => !prev);
-    if (loaded) return;
-    try {
-      const [callsRes, campaignsRes, leadsRes] = await Promise.all([
-        fetch('/api/calls?limit=5'),
-        fetch('/api/campaigns?limit=5'),
-        fetch('/api/leads?limit=10'),
-      ]);
-      const [callsJson, campaignsJson, leadsJson] = await Promise.all([
-        callsRes.json(),
-        campaignsRes.json(),
-        leadsRes.json(),
-      ]);
-      const calls = Array.isArray(callsJson.data) ? callsJson.data.map(mapCall) : [];
-      const campaigns: Campaign[] = Array.isArray(campaignsJson.data) ? campaignsJson.data : [];
-      const leads: Lead[] = Array.isArray(leadsJson.data) ? leadsJson.data : [];
-      setItems(buildActivityItems({ calls, campaigns, leads, limit: 6 }));
-      setLoaded(true);
-    } catch {
-      setItems([]);
-      setLoaded(true);
+export function NotificationsMenu({ isOpen, onToggle, onClose }: NotificationsMenuProps) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = isOpen !== undefined ? isOpen : internalOpen;
+  const setOpen = (next: boolean) => {
+    if (onToggle && next !== open) {
+      onToggle();
+    } else if (onClose && !next) {
+      onClose();
+    } else {
+      setInternalOpen(next);
     }
+  };
+
+  const [items, setItems] = useState<AppNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [loading, setLoading] = useState(false);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const res = await authenticatedFetch('/api/notifications?limit=20');
+      const json = await res.json();
+      if (json.success && json.data) {
+        setItems(Array.isArray(json.data.items) ? json.data.items : []);
+        setUnreadCount(Number(json.data.unreadCount || 0));
+      }
+    } catch {
+      // Non-blocking poll
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadNotifications();
+    const interval = window.setInterval(loadNotifications, 30_000);
+    return () => window.clearInterval(interval);
+  }, [loadNotifications]);
+
+  const handleToggle = () => {
+    const next = !open;
+    if (next) {
+      setLoading(true);
+      void loadNotifications();
+    }
+    setOpen(next);
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await authenticatedFetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ markAll: true }),
+      });
+      setUnreadCount(0);
+      setItems((prev) => prev.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleMarkRead = async (id: string) => {
+    setOpen(false);
+    try {
+      await authenticatedFetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: [id] }),
+      });
+      setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n)));
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch {
+      // ignore
+    }
+  };
+
+  const getHref = (n: AppNotification) => {
+    if (n.type === 'system_alert') return '/settings?tab=providers';
+    if (n.call_id) return `/calls?callId=${encodeURIComponent(n.call_id)}`;
+    if (n.lead_id) return `/leads?leadId=${encodeURIComponent(n.lead_id)}`;
+    return '/dashboard';
+  };
+
+  const renderIcon = (n: AppNotification) => {
+    if (n.is_hot || n.type === 'hot_lead') return <Flame className="h-3.5 w-3.5 shrink-0 text-warning" />;
+    if (n.type === 'system_alert') return <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-error" />;
+    if (n.type === 'callback_due') return <CalendarClock className="h-3.5 w-3.5 shrink-0 text-primary" />;
+    return <PhoneCall className="h-3.5 w-3.5 shrink-0 text-success" />;
   };
 
   return (
@@ -58,34 +120,90 @@ export function NotificationsMenu() {
       <button
         className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card text-on-surface-variant transition-colors duration-fast hover:bg-muted hover:text-on-surface"
         type="button"
-        aria-label="View notifications"
+        aria-label="Notifications"
         aria-expanded={open}
-        onClick={load}
+        onClick={handleToggle}
       >
         <Bell className="h-4 w-4" />
-        {loaded && items.length > 0 && (
-          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-success" />
+        {unreadCount > 0 && (
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-error px-1 text-[10px] font-semibold text-white">
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
         )}
       </button>
+
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-lg border border-border bg-surface shadow-lg rm-panel">
-          <div className="border-b border-border px-3 py-2 text-[12px] font-semibold text-on-surface">Operational events</div>
-          {items.length === 0 ? (
-            <div className="px-3 py-6 text-center text-[12px] text-on-surface-variant">No new operational events.</div>
-          ) : (
-            items.map((item) => (
-              <Link
-                key={item.id}
-                href={item.href || '/dashboard'}
-                className="block border-b border-border px-3 py-2.5 last:border-b-0 hover:bg-surface-elevated"
-                onClick={() => setOpen(false)}
+        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-lg border border-border bg-surface shadow-xl rm-panel sm:w-96">
+          <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-semibold text-on-surface">Notifications</span>
+              {unreadCount > 0 && (
+                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                  {unreadCount} new
+                </span>
+              )}
+            </div>
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={handleMarkAllRead}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
               >
-                <div className="text-[13px] font-medium text-on-surface">{item.title}</div>
-                <div className="truncate text-[12px] text-on-surface-variant">{item.detail}</div>
-                <div className="mt-0.5 font-mono text-[11px] text-on-surface-muted">{item.time}</div>
-              </Link>
-            ))
-          )}
+                <CheckCheck className="h-3.5 w-3.5" />
+                <span>Mark all read</span>
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-[380px] overflow-y-auto">
+            {loading && items.length === 0 ? (
+              <div className="px-3 py-6 text-center text-[12px] text-on-surface-variant">
+                Loading notifications...
+              </div>
+            ) : items.length === 0 ? (
+              <div className="px-4 py-8 text-center">
+                <p className="text-[13px] font-medium text-on-surface">No notifications yet</p>
+                <p className="mt-1 text-[12px] text-on-surface-variant">
+                  You&apos;ll be notified here immediately whenever someone picks up a call or asks for a callback.
+                </p>
+              </div>
+            ) : (
+              items.map((item) => (
+                <Link
+                  key={item.id}
+                  href={getHref(item)}
+                  className={`block border-b border-border px-3 py-2.5 last:border-b-0 hover:bg-surface-elevated ${
+                    !item.read_at ? 'bg-primary/5' : ''
+                  }`}
+                  onClick={() => handleMarkRead(item.id)}
+                >
+                  <div className="flex items-start gap-2">
+                    <div className="mt-0.5">{renderIcon(item)}</div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[13px] font-medium text-on-surface">{item.title}</span>
+                        {!item.read_at && <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />}
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 text-[12px] text-on-surface-variant">{item.body}</p>
+                      <div className="mt-1 text-[11px] text-on-surface-muted">
+                        {formatBrusselsDateTime(item.created_at)}
+                      </div>
+                    </div>
+                  </div>
+                </Link>
+              ))
+            )}
+          </div>
+
+          <div className="border-t border-border px-3 py-2 text-center">
+            <Link
+              href="/settings?tab=notifications"
+              onClick={() => setOpen(false)}
+              className="text-[11px] font-medium text-primary hover:underline"
+            >
+              Notification preferences
+            </Link>
+          </div>
         </div>
       )}
     </div>

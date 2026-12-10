@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, WebhookStatusDb, CallStatusDb, Json } from '@/lib/supabase/types';
 import { mapDisconnectionToCallStatus } from '@/services/retell/retell-events';
+import { toCanonicalOutcome, getCanonicalOutcomeMeta, type CanonicalOutcomeCode } from '@/lib/telephony/canonical-outcomes';
 
 export type CallRow = Database['public']['Tables']['call_sessions']['Row'];
 export type CallInsert = Database['public']['Tables']['call_sessions']['Insert'];
@@ -47,6 +48,12 @@ export interface HydratedCallDetail {
   created_at: string;
   updated_at: string | null;
   outcome: string;
+  canonical_outcome: CanonicalOutcomeCode;
+  canonical_outcome_label: string;
+  answered_by_human: boolean;
+  needs_review: boolean;
+  summary: string | null;
+  agent_name: string | null;
   outcome_notes: string | null;
   outcome_recorded_at: string | null;
   transcript: string | null;
@@ -880,6 +887,16 @@ export class CallsRepository {
         analysisMetadata?.qualification?.outcome ||
         (c.status === 'completed' ? 'COMPLETED' : c.status.toUpperCase());
 
+      const canonicalOutcome: CanonicalOutcomeCode =
+        ((c as any).canonical_outcome as CanonicalOutcomeCode) ||
+        toCanonicalOutcome({
+          outcome: outcomeRecord?.disposition || (c as any).qualification_status,
+          status: c.status,
+          disconnectionReason: c.disconnection_reason || undefined,
+          durationSeconds: c.duration_seconds ?? undefined,
+        });
+      const canonicalMeta = getCanonicalOutcomeMeta(canonicalOutcome);
+
       return {
         id: c.id,
         organization_id: c.organization_id,
@@ -890,7 +907,7 @@ export class CallsRepository {
         call_type: ((c as any).call_type || (c.campaign_id ? 'campaign' : 'manual_outbound')) as HydratedCallDetail['call_type'],
         status: c.status,
         direction: c.direction,
-        started_at: c.started_at,
+        started_at: c.started_at || c.created_at,
         ringing_started_at: (c as any).ringing_started_at || null,
         connected_at: c.connected_at || null,
         ended_at: c.ended_at,
@@ -909,6 +926,15 @@ export class CallsRepository {
         created_at: c.created_at,
         updated_at: (c as any).updated_at || null,
         outcome,
+        canonical_outcome: canonicalOutcome,
+        canonical_outcome_label: canonicalMeta.label,
+        answered_by_human:
+          typeof (c as any).answered_by_human === 'boolean'
+            ? (c as any).answered_by_human
+            : canonicalMeta.answeredByHuman,
+        needs_review: Boolean((c as any).needs_review),
+        summary: (c as any).summary || outcomeRecord?.notes || analysisMetadata?.summary || null,
+        agent_name: c.retell_call_id || c.campaign_id ? 'AI Agent (Rachel)' : null,
         outcome_notes: outcomeRecord?.notes || analysisMetadata?.summary || null,
         outcome_recorded_at: outcomeRecord?.created_at || null,
         transcript: joinedTranscript || null,
@@ -986,8 +1012,9 @@ export class CallsRepository {
     const leadIds = Array.from(new Set(calls.map((c) => c.lead_id).filter(Boolean)));
     const userIds = Array.from(new Set(calls.map((c) => c.created_by).filter(Boolean)));
     const campaignIds = Array.from(new Set(calls.map((c) => c.campaign_id).filter(Boolean)));
+    const agentIds = Array.from(new Set(calls.map((c) => c.agent_id).filter(Boolean)));
 
-    const [leadsRes, profilesRes, campaignsRes, outcomesRes, transcriptsRes, recordingsRes, auditLogsRes] = await Promise.all([
+    const [leadsRes, profilesRes, campaignsRes, agentsRes, outcomesRes, transcriptsRes, recordingsRes, auditLogsRes] = await Promise.all([
       leadIds.length > 0
         ? this.supabase
           .from('leads')
@@ -1007,6 +1034,13 @@ export class CallsRepository {
           .select('id, name')
           .eq('organization_id', orgId)
           .in('id', campaignIds)
+        : Promise.resolve({ data: [] }),
+      agentIds.length > 0
+        ? this.supabase
+          .from('ai_agents')
+          .select('id, name')
+          .eq('organization_id', orgId)
+          .in('id', agentIds)
         : Promise.resolve({ data: [] }),
       this.supabase
         .from('call_outcomes')
@@ -1047,6 +1081,14 @@ export class CallsRepository {
     const campaignMap = new Map<string, string>();
     for (const cmp of (campaignsRes.data as any[]) ?? []) campaignMap.set(cmp.id, cmp.name);
 
+    const agentMap = new Map<string, string>();
+    for (const ag of (agentsRes.data as any[]) ?? []) {
+      if (ag?.id && ag?.name) {
+        const shortName = String(ag.name).split(/\s+[—–-]\s+/)[0]?.trim() || String(ag.name);
+        agentMap.set(ag.id, shortName);
+      }
+    }
+
     const outcomeMap = new Map<string, any>();
     for (const o of (outcomesRes.data as any[]) ?? []) {
       if (!outcomeMap.has(o.call_session_id)) outcomeMap.set(o.call_session_id, o);
@@ -1086,6 +1128,23 @@ export class CallsRepository {
         analysisMetadata?.qualification?.outcome ||
         (c.status === 'completed' ? 'COMPLETED' : String(c.status || 'unknown').toUpperCase());
 
+      const canonicalOutcome: CanonicalOutcomeCode =
+        (c.canonical_outcome as CanonicalOutcomeCode) ||
+        toCanonicalOutcome({
+          outcome: outcomeRecord?.disposition || c.qualification_status,
+          status: c.status,
+          disconnectionReason: c.disconnection_reason || undefined,
+          durationSeconds: c.duration_seconds ?? undefined,
+        });
+      const canonicalMeta = getCanonicalOutcomeMeta(canonicalOutcome);
+      const answeredByHuman =
+        typeof c.answered_by_human === 'boolean'
+          ? c.answered_by_human
+          : canonicalMeta.answeredByHuman;
+      const resolvedAgentName =
+        (c.agent_id && agentMap.get(c.agent_id)) ||
+        (c.retell_call_id || c.campaign_id ? 'AI Agent (Rachel)' : null);
+
       return {
         id: c.id,
         organization_id: c.organization_id,
@@ -1096,7 +1155,7 @@ export class CallsRepository {
         call_type: derivedCallType,
         status: c.status,
         direction: c.direction,
-        started_at: c.started_at || null,
+        started_at: c.started_at || c.created_at || null,
         ringing_started_at: c.ringing_started_at || null,
         connected_at: c.connected_at || null,
         ended_at: c.ended_at || null,
@@ -1120,6 +1179,12 @@ export class CallsRepository {
         created_at: c.created_at,
         updated_at: c.updated_at || null,
         outcome,
+        canonical_outcome: canonicalOutcome,
+        canonical_outcome_label: canonicalMeta.label,
+        answered_by_human: answeredByHuman,
+        needs_review: Boolean(c.needs_review),
+        summary: c.summary || outcomeRecord?.notes || analysisMetadata?.summary || null,
+        agent_name: resolvedAgentName,
         outcome_notes: outcomeRecord?.notes || analysisMetadata?.summary || null,
         outcome_recorded_at: outcomeRecord?.created_at || null,
         transcript: joinedTranscript || null,
@@ -1168,14 +1233,48 @@ export class CallsRepository {
     }
 
     if (filters.outcome && filters.outcome !== 'all') {
-      const wanted = filters.outcome.trim().toUpperCase();
+      const wantedRaw = filters.outcome.trim();
+      const wantedLower = wantedRaw.toLowerCase();
+      const wantedUpper = wantedRaw.toUpperCase();
+
       hydrated = hydrated.filter((item) => {
+        // Strict canonical outcome matching (fixes B14: Qualified never matches Not Qualified; B15: No answer works)
+        if (wantedLower === 'picked_up' || wantedLower === 'answered') {
+          return item.answered_by_human === true;
+        }
+        if (wantedLower === 'needs_review') {
+          return item.needs_review === true || String(item.outcome || '').toUpperCase() === 'NEEDS_REVIEW';
+        }
+        if (wantedLower === 'qualified' || wantedLower === 'interested') {
+          return item.canonical_outcome === 'interested' || item.canonical_outcome === 'callback';
+        }
+        if (wantedLower === 'not_qualified' || wantedLower === 'unqualified' || wantedLower === 'not_interested') {
+          return item.canonical_outcome === 'not_interested' || item.canonical_outcome === 'wrong_contact';
+        }
+        if (
+          wantedLower === 'callback' ||
+          wantedLower === 'wrong_contact' ||
+          wantedLower === 'hung_up' ||
+          wantedLower === 'no_answer' ||
+          wantedLower === 'voicemail' ||
+          wantedLower === 'busy' ||
+          wantedLower === 'failed' ||
+          wantedLower === 'do_not_call'
+        ) {
+          return item.canonical_outcome === wantedLower;
+        }
         const out = String(item.outcome || '').toUpperCase();
         const qual = String(item.qualification_status || '').toUpperCase();
-        if (wanted === 'FAILED_CALL' || wanted === 'FAILED') {
-          return out === 'FAILED' || out === 'FAILED_CALL' || qual === 'FAILED' || qual === 'FAILED_CALL';
+        if (wantedUpper === 'FAILED_CALL' || wantedUpper === 'FAILED') {
+          return item.canonical_outcome === 'failed' || out === 'FAILED' || out === 'FAILED_CALL';
         }
-        return out === wanted || qual === wanted;
+        if (wantedUpper === 'NO_ANSWER') {
+          return item.canonical_outcome === 'no_answer';
+        }
+        if (wantedUpper === 'DO_NOT_CALL' || wantedUpper === 'DNC') {
+          return item.canonical_outcome === 'do_not_call';
+        }
+        return out === wantedUpper || qual === wantedUpper;
       });
     }
 
@@ -1221,6 +1320,16 @@ export class CallsRepository {
       ((analysisMetadata?.qualification as any)?.outcome as string) ||
       (call.status === 'completed' ? 'COMPLETED' : call.status.toUpperCase());
 
+    const canonicalOutcome: CanonicalOutcomeCode =
+      ((call as any).canonical_outcome as CanonicalOutcomeCode) ||
+      toCanonicalOutcome({
+        outcome: outcome?.disposition || (call as any).qualification_status,
+        status: call.status,
+        disconnectionReason: call.disconnection_reason || undefined,
+        durationSeconds: call.duration_seconds ?? undefined,
+      });
+    const canonicalMeta = getCanonicalOutcomeMeta(canonicalOutcome);
+
     return {
       id: call.id,
       organization_id: call.organization_id,
@@ -1231,7 +1340,7 @@ export class CallsRepository {
       call_type: ((call as any).call_type || (call.campaign_id ? 'campaign' : 'manual_outbound')) as HydratedCallDetail['call_type'],
       status: call.status,
       direction: call.direction,
-      started_at: call.started_at,
+      started_at: call.started_at || call.created_at,
       ringing_started_at: (call as any).ringing_started_at || null,
       connected_at: call.connected_at || null,
       ended_at: call.ended_at,
@@ -1255,6 +1364,15 @@ export class CallsRepository {
       created_at: call.created_at,
       updated_at: (call as any).updated_at || null,
       outcome: outcomeDisposition,
+      canonical_outcome: canonicalOutcome,
+      canonical_outcome_label: canonicalMeta.label,
+      answered_by_human:
+        typeof (call as any).answered_by_human === 'boolean'
+          ? (call as any).answered_by_human
+          : canonicalMeta.answeredByHuman,
+      needs_review: Boolean((call as any).needs_review),
+      summary: (call as any).summary || outcome?.notes || (analysisMetadata?.summary as string) || null,
+      agent_name: call.retell_call_id || call.campaign_id ? 'AI Agent (Rachel)' : null,
       outcome_notes: outcome?.notes || (analysisMetadata?.summary as string) || null,
       outcome_recorded_at: outcome?.created_at || null,
       transcript: joinedTranscript || null,

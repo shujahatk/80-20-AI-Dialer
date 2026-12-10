@@ -1,8 +1,11 @@
 'use client';
 
 import React, { Suspense, useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import { AlertTriangle } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
+import { authenticatedFetch } from '@/lib/api/client';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -11,6 +14,7 @@ interface AppShellProps {
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isSandboxMode, setIsSandboxMode] = useState(false);
 
   useEffect(() => {
     try {
@@ -20,6 +24,23 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     } catch {
       /* ignore */
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    authenticatedFetch('/api/settings')
+      .then((res) => res.json())
+      .then((json) => {
+        if (active && json?.success && json?.data?.settings?.telephony_mode === 'sandbox') {
+          setIsSandboxMode(true);
+        }
+      })
+      .catch(() => {
+        /* non-blocking */
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleCollapsed = useCallback(() => {
@@ -67,6 +88,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         />
       </Suspense>
       <div className="flex min-w-0 flex-1 flex-col">
+        {isSandboxMode && (
+          <div className="flex items-center justify-center gap-2 border-b border-warning/30 bg-warning-surface px-4 py-1.5 text-[12px] font-medium text-warning">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>TEST MODE – no real calls will be placed.</span>
+            <Link href="/settings?tab=general" className="underline hover:opacity-80">
+              Switch to Live in Settings
+            </Link>
+          </div>
+        )}
         <Topbar onOpenMobile={() => setMobileOpen(true)} />
         <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
           <div className="page-enter">{children}</div>

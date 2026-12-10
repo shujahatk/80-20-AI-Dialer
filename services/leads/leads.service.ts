@@ -24,6 +24,7 @@ import {
 import { getClientEnv, isMockDevMode } from '@/lib/env';
 import { AppError } from '@/lib/errors';
 import { normalizePhone, formatDisplayPhone } from '@/lib/telephony/phone';
+import { deriveTimezoneFromPhone } from '@/lib/telephony/timezone';
 import { parseCsv } from '@/lib/csv/parser';
 import {
   normalizeCsvRows,
@@ -520,6 +521,12 @@ export class LeadsService {
       }
     }
 
+    const derivedTimezone = deriveTimezoneFromPhone(phoneE164, {
+      state: validated.state || validated.region,
+      country: validated.country,
+      explicitTimezone: validated.timezone && validated.timezone !== 'America/New_York' ? validated.timezone : null,
+    });
+
     const leadInsert: LeadInsert & Record<string, unknown> = {
       organization_id: orgId,
       created_by: actorId || null,
@@ -539,7 +546,7 @@ export class LeadsService {
       polymer_types: polymerTypes,
       product: productSummary || undefined,
       notes: noteText || '',
-      timezone: validated.timezone,
+      timezone: derivedTimezone,
       source: validated.source || 'manual_entry',
       status: validated.status,
       priority: validated.priority,
@@ -686,9 +693,29 @@ export class LeadsService {
     if (validated.timezone) updatePayload.timezone = validated.timezone;
     if (validated.status) updatePayload.status = validated.status;
     if (validated.priority) updatePayload.priority = validated.priority;
-    if (validated.isDnc !== undefined) {
-      updatePayload.is_dnc = validated.isDnc;
-      if (validated.isDnc) updatePayload.status = 'dnc';
+    const effectiveIsDnc =
+      validated.isDnc !== undefined
+        ? validated.isDnc
+        : (validated as any).is_dnc !== undefined
+          ? Boolean((validated as any).is_dnc)
+          : (validated as any).do_not_call !== undefined
+            ? Boolean((validated as any).do_not_call)
+            : undefined;
+    if (effectiveIsDnc !== undefined) {
+      updatePayload.is_dnc = effectiveIsDnc;
+      (updatePayload as any).do_not_call = effectiveIsDnc;
+      if (effectiveIsDnc) {
+        updatePayload.status = 'dnc';
+      }
+    }
+    if ((validated as any).pipelineStage !== undefined) {
+      (updatePayload as any).pipeline_stage = (validated as any).pipelineStage;
+    }
+    if ((validated as any).qualification !== undefined) {
+      (updatePayload as any).qualification = (validated as any).qualification;
+    }
+    if ((validated as any).unsubscribed !== undefined) {
+      (updatePayload as any).unsubscribed = Boolean((validated as any).unsubscribed);
     }
     if (validated.dncReason !== undefined) updatePayload.dnc_reason = validated.dncReason;
 

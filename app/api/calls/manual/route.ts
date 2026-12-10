@@ -4,6 +4,7 @@ import { CallsService } from '@/services/calls/calls.service';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { checkRateLimit, rateLimitExceededResponse } from '@/lib/security/rate-limit';
 import { AppError } from '@/lib/errors';
+import { sanitizeUserError } from '@/lib/telephony/canonical-outcomes';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -86,6 +87,7 @@ export async function POST(request: NextRequest) {
       aiAgentId,
       recordCall,
       country,
+      autoLinkLead,
     } = body;
 
     const supabase = await createServerClient(request);
@@ -99,6 +101,7 @@ export async function POST(request: NextRequest) {
       aiAgentId,
       recordCall: recordCall !== false,
       country,
+      autoLinkLead: autoLinkLead !== false,
       operatorId: auth.user.id,
       organizationId: auth.organizationId,
     });
@@ -106,7 +109,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, data: result }, { status: 201 });
   } catch (err: unknown) {
     const correlationId = `corr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const message = err instanceof Error ? err.message : 'Failed to initiate manual call';
+    const rawMessage = err instanceof Error ? err.message : 'Failed to initiate manual call';
+    const message = sanitizeUserError(rawMessage) || 'Could not place the call right now.';
     const match = message.match(/Call ID:\s*([0-9a-f-]{36})/i);
     const activeCallId = match ? match[1] : undefined;
 

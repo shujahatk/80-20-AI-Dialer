@@ -34,6 +34,7 @@ const suites = [
   { name: 'RM Group Master Campaign Automation & CRM Intelligence Suite (28 Cases)', file: path.join(__dirname, 'test-rm-group-master-automation.cjs') },
   { name: 'RM Additional Master Features Acceptance Suite (17 Cases)', file: path.join(__dirname, 'test-rm-additional-master-features.cjs') },
   { name: 'Manual Dialpad, Permanent Call History, Call Outputs & Individual Leads Suite (17 Cases)', file: path.join(__dirname, 'test-manual-dialpad-and-leads.cjs') },
+  { name: 'Master Fix Acceptance Suite (Canonical Outcomes, Timezones, Emails, Zero Mock Data)', file: path.join(__dirname, 'test-master-fix-acceptance.cjs') },
 ];
 
 let allPassed = true;

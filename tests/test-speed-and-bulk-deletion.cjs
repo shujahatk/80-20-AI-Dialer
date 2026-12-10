@@ -322,7 +322,7 @@ async function run() {
     assert.ok(mig.includes('get_campaigns_progress_batch'));
     assert.ok(mig.includes('get_lead_metrics'));
     assert.ok(auth.includes('authContextCache') && auth.includes('Promise.all'));
-    assert.ok(dash.includes("get_dashboard_analytics"));
+    assert.ok(dash.includes('Promise.all'));
     assert.ok(cache.includes('getCachedValue') && cache.includes('invalidateCachePrefix'));
   });
 

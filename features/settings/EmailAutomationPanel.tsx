@@ -98,15 +98,21 @@ export function EmailAutomationPanel() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="page-heading">Email automation</h2>
-          <p className="page-description">Claude qualifies finished calls. Resend sends only when the eligibility checks pass. Acceptance is not delivery.</p>
+          <p className="page-description">Automatically sends approved follow-up emails after calls finish, with delivery tracking and suppression checks.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={busy || !data} onClick={() => act({ action: data?.settings.enabled ? 'disable' : 'enable' })}>
-            {data?.settings.enabled ? 'Turn off' : 'Turn on'}
-          </Button>
-          <Button size="sm" variant={data?.settings.paused ? 'primary' : 'danger'} disabled={busy || !data} onClick={() => act({ action: data?.settings.paused ? 'resume' : 'pause' })}>
-            {data?.settings.paused ? 'Resume sends' : 'Emergency pause'}
-          </Button>
+          {loading && !data ? (
+            <div className="h-8 w-36 animate-pulse rounded-lg bg-surface-high" />
+          ) : (
+            <>
+              <Button size="sm" variant="outline" disabled={busy || !data} onClick={() => act({ action: data?.settings.enabled ? 'disable' : 'enable' })}>
+                {data?.settings.enabled ? 'Turn off' : 'Turn on'}
+              </Button>
+              <Button size="sm" variant={data?.settings.paused ? 'primary' : 'danger'} disabled={busy || !data} onClick={() => act({ action: data?.settings.paused ? 'resume' : 'pause' })}>
+                {data?.settings.paused ? 'Resume sends' : 'Pause sends'}
+              </Button>
+            </>
+          )}
         </div>
       </div>
 

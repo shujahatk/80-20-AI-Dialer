@@ -119,7 +119,7 @@ export const SupplierRepliesInbox: React.FC<SupplierRepliesInboxProps> = ({
       if (json.success) {
         setReplyBody('');
         setSelectedReplyId(null);
-        setFeedback(`Manual reply sent via Resend (ID: ${json.data?.resendId || 'accepted'}).`);
+        setFeedback('Reply sent.');
         await loadReplies();
       } else {
         setFeedback(json.error || 'Reply could not be sent.');
@@ -177,10 +177,10 @@ export const SupplierRepliesInbox: React.FC<SupplierRepliesInboxProps> = ({
       {loading ? (
         <div className="py-5 text-center text-on-surface-variant">Loading supplier email conversations...</div>
       ) : replies.length === 0 ? (
-        <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/10 text-center text-on-surface-variant">
+        <div className="p-6 rounded-xl bg-surface border border-border text-center text-on-surface-variant">
           {viewFilter === 'unmatched'
-            ? 'No unmatched supplier replies awaiting manual assignment.'
-            : 'No inbound supplier email replies recorded yet. Configure Resend Inbound Receiving webhook (`email.received` → `/api/webhooks/resend`) to capture live replies.'}
+            ? 'No unmatched supplier replies waiting for review.'
+            : 'No supplier email replies yet. When suppliers reply to your emails, their conversations will appear here.'}
         </div>
       ) : (
         <div className="flex flex-col gap-2.5">
@@ -229,7 +229,7 @@ export const SupplierRepliesInbox: React.FC<SupplierRepliesInboxProps> = ({
                 {reply.ai_summary && (
                   <div className="p-2 rounded bg-primary/5 border border-primary/20 text-on-surface">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-primary block">
-                      Claude Reply Summary
+                      Reply Summary
                     </span>
                     {reply.ai_summary}
                   </div>
@@ -349,7 +349,7 @@ export const SupplierRepliesInbox: React.FC<SupplierRepliesInboxProps> = ({
                             disabled={busy}
                             className="px-3 py-1 rounded bg-primary text-on-primary text-xs font-semibold"
                           >
-                            {busy ? 'Sending...' : 'Send Manual Reply via Resend'}
+                            {busy ? 'Sending...' : 'Send Reply'}
                           </button>
                         </div>
                       </form>

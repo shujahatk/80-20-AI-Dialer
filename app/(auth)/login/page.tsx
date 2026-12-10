@@ -4,42 +4,33 @@ import { LoginForm } from '@/features/auth/LoginForm';
 import { BrandLogo } from '@/components/layout/BrandLogo';
 
 export const metadata: Metadata = {
-  title: 'Sign In — RM AI Dialer',
-  description: 'Corporate dialer portal for RM Group operations and logistics.',
+  title: 'Sign In — RM Group Dialer',
+  description: 'RM Group Dialer — Supplier sourcing and calling workspace.',
 };
 
 export default function LoginPage() {
   return (
-    <main className="min-h-screen bg-background text-on-surface flex flex-col justify-center items-center p-6 relative">
-      <div className="w-full max-w-md mx-auto flex flex-col items-center">
-        {/* Brand Header */}
-        <div className="flex flex-col items-center text-center mb-8">
+    <main className="relative flex min-h-screen flex-col items-center justify-center bg-background p-6 text-on-surface">
+      <div className="mx-auto flex w-full max-w-md flex-col items-center">
+        <div className="mb-8 flex flex-col items-center text-center">
           <div className="mb-4">
             <BrandLogo size={48} />
           </div>
 
-          <h1 className="text-[22px] font-bold text-on-surface tracking-tight mb-1.5">
-            RM AI Dialer
+          <h1 className="mb-1.5 text-[22px] font-bold tracking-tight text-on-surface">
+            RM Group Dialer
           </h1>
-          <p className="text-[14px] text-on-surface-variant max-w-xs">
-            Operational outbound calling system for RM Group
+          <p className="max-w-xs text-[14px] text-on-surface-variant">
+            Sign in to your RM Group workspace
           </p>
         </div>
 
-        {/* Login Card */}
-        <React.Suspense
-          fallback={
-            <div className="w-full h-72 rounded-xl bg-surface border border-border flex items-center justify-center text-on-surface-variant text-[14px]">
-              Loading sign in...
-            </div>
-          }
-        >
+        <React.Suspense fallback={<div className="h-72 w-full rounded-xl border border-border bg-surface" />}>
           <LoginForm />
         </React.Suspense>
 
-        {/* Footer info */}
         <div className="mt-8 text-center text-[13px] text-on-surface-muted">
-          RM Group • Recycling & Raw Materials Management
+          RM Group • Raw Materials Recycling BVBA
         </div>
       </div>
     </main>

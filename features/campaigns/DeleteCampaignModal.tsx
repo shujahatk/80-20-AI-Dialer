@@ -112,8 +112,8 @@ export const DeleteCampaignModal: React.FC<DeleteCampaignModalProps> = ({
             </div>
             <ul className="list-disc list-inside space-y-1 text-[#9BA7A1] text-[11.5px] leading-relaxed">
               <li><strong className="text-[#F2F5F3]">Customer Leads:</strong> Shared leads are never deleted.</li>
-              <li><strong className="text-[#F2F5F3]">Transcripts & Recordings:</strong> All Retell audio recordings, durations, and commercial facts are safely preserved.</li>
-              <li><strong className="text-[#F2F5F3]">Accepted Emails:</strong> Any emails already accepted by Resend remain permanently on record.</li>
+              <li><strong className="text-[#F2F5F3]">Transcripts & Recordings:</strong> All call audio recordings, durations, and commercial facts are safely preserved.</li>
+              <li><strong className="text-[#F2F5F3]">Accepted Emails:</strong> Any emails already already sent remain permanently on record.</li>
               <li><strong className="text-[#F2F5F3]">Active Call Safeguard:</strong> Deletion will be strictly blocked if a live call is currently in progress.</li>
             </ul>
           </div>

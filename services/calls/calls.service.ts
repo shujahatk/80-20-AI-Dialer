@@ -21,6 +21,8 @@ import {
 import { normalizePhone } from '@/lib/telephony/phone';
 import { resolveAuthorizedCallerId } from '@/lib/telephony/caller-ids';
 import { isWithinCallingWindow } from '@/lib/telephony/schedule';
+import { deriveTimezoneFromPhone } from '@/lib/telephony/timezone';
+import { sanitizeUserError } from '@/lib/telephony/canonical-outcomes';
 import { getClientEnv, getServerEnv, getCanaryAllowlist } from '@/lib/env';
 import { isSafeUuidQueryValue, isSyntheticManualId } from '@/lib/validation/uuid';
 import { AppError } from '@/lib/errors';
@@ -168,7 +170,7 @@ export class CallsService {
         if (camp?.created_by) {
           effectiveOperatorId = camp.created_by;
         }
-      } catch {}
+      } catch { }
     }
 
     if (!effectiveOperatorId) {
@@ -376,6 +378,7 @@ export class CallsService {
     callingDays?: number[];
     timezone?: string;
     referenceTime?: Date;
+    autoLinkLead?: boolean;
   }) {
     const orgId = params.organizationId ?? this.defaultOrgId;
     const operatorId = params.operatorId?.trim();
@@ -446,6 +449,30 @@ export class CallsService {
           `Number '${phoneNorm.e164}' is on the Do Not Call (DNC) list (matched lead: ${dncMatch.full_name || dncMatch.name}).`,
           400
         );
+      }
+
+      // 4b. When autoLinkLead is enabled (UI Manual Dialpad), match existing lead by phone or create "Unknown – <phone>" (fixes B6)
+      if (params.autoLinkLead) {
+        try {
+          const existingMatches = await this.leadsRepo.findDuplicates([phoneNorm.e164], [], orgId);
+          if (existingMatches.length > 0) {
+            lead = existingMatches[0];
+          } else {
+            lead = await this.leadsRepo.create({
+              organization_id: orgId,
+              name: `Unknown – ${phoneNorm.e164}`,
+              company: '',
+              phone: phoneNorm.e164,
+              email: '',
+              timezone: deriveTimezoneFromPhone(phoneNorm.e164),
+              source: 'manual_dial',
+              status: 'NEW',
+              do_not_call: false,
+            } as any);
+          }
+        } catch (linkErr) {
+          console.warn('[CallsService.initiateManualCall] Non-blocking auto-link failed:', linkErr);
+        }
       }
     }
 
@@ -663,10 +690,11 @@ export class CallsService {
         };
       }
 
-      const failMsg = dispatchResult.error || 'Retell provider rejected outbound call request.';
+      const failMsg = dispatchResult.error || 'The calling service could not connect this call.';
       const endedAt = new Date().toISOString();
       await this.repo.update(callRecord.id, orgId, {
         status: 'failed',
+        canonical_outcome: 'failed',
         failure_reason: failMsg,
         disconnection_reason: failMsg,
         ended_at: endedAt,
@@ -698,10 +726,11 @@ export class CallsService {
       if (dispatchErr instanceof AppError) {
         throw dispatchErr;
       }
-      const errMessage = dispatchErr instanceof Error ? dispatchErr.message : 'Unknown Retell dispatch failure';
+      const errMessage = dispatchErr instanceof Error ? dispatchErr.message : 'Unknown calling failure';
       const endedAt = new Date().toISOString();
       await this.repo.update(callRecord.id, orgId, {
         status: 'failed',
+        canonical_outcome: 'failed',
         failure_reason: errMessage,
         disconnection_reason: errMessage,
         ended_at: endedAt,
