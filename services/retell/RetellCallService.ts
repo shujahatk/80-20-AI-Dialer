@@ -41,19 +41,21 @@ export class RetellCallService {
       throw new Error('[RetellCallService] Originating phone number (fromNumber) is required.');
     }
 
-    if (!metadata.organizationId || !metadata.leadId) {
-      throw new Error('[RetellCallService] Metadata must include organizationId and leadId for correlation.');
+    if (!metadata.organizationId || (!metadata.leadId && !metadata.rmCallId)) {
+      throw new Error('[RetellCallService] Metadata must include organizationId and leadId (or rmCallId for unlinked manual calls) for correlation.');
     }
 
     // Prepare safe correlation metadata (never include sensitive tokens)
     const sanitizedMetadata: RetellMetadata = {
       organizationId: metadata.organizationId,
-      leadId: metadata.leadId,
+      leadId: metadata.leadId || null,
       campaignId: metadata.campaignId || null,
       campaignLeadId: metadata.campaignLeadId || null,
       agentId: metadata.agentId || null,
       agentVersionId: metadata.agentVersionId || null,
       rmCallId: metadata.rmCallId || null,
+      operatorId: metadata.operatorId || null,
+      callType: metadata.callType || null,
     };
 
     return this.provider.startOutboundCall({

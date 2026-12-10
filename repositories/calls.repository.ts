@@ -1108,7 +1108,12 @@ export class CallsRepository {
         provider_call_id: c.retell_call_id || null,
         failure_reason: c.failure_reason || null,
         disconnection_reason: c.disconnection_reason || null,
-        ai_analysis_status: c.ai_analysis_status || (analysisMetadata ? 'completed' : 'pending'),
+        ai_analysis_status:
+          c.ai_analysis_status && c.ai_analysis_status !== 'pending'
+            ? c.ai_analysis_status
+            : analysisMetadata || outcomeRecord
+              ? 'completed'
+              : 'pending',
         ai_analysis_error: c.ai_analysis_error || null,
         extracted_data: (c.extracted_data as Record<string, unknown>) || (analysisMetadata?.extracted_contact as Record<string, unknown>) || null,
         qualification_status: c.qualification_status || outcome,
@@ -1238,7 +1243,12 @@ export class CallsRepository {
       provider_call_id: call.retell_call_id,
       failure_reason: call.failure_reason || null,
       disconnection_reason: call.disconnection_reason,
-      ai_analysis_status: (call as any).ai_analysis_status || (analysisMetadata ? 'completed' : 'pending'),
+      ai_analysis_status:
+        (call as any).ai_analysis_status && (call as any).ai_analysis_status !== 'pending'
+          ? (call as any).ai_analysis_status
+          : analysisMetadata || outcome
+            ? 'completed'
+            : 'pending',
       ai_analysis_error: (call as any).ai_analysis_error || null,
       extracted_data: ((call as any).extracted_data as Record<string, unknown>) || (analysisMetadata?.extracted_contact as Record<string, unknown>) || null,
       qualification_status: (call as any).qualification_status || outcomeDisposition,

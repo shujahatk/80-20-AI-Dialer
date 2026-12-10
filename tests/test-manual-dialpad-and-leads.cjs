@@ -947,7 +947,46 @@ async function runTests() {
     assert.ok(remainingCalls.length >= 2, 'Call history MUST be preserved after lead deletion/archiving');
   });
 
-  await test('17. UI & API route wiring integrity checks (Manual Dialpad, Call History, Create Lead from Call, Timeline, Lead Call button)', async () => {
+  await test('17. RetellCallService accepts unlinked manual call metadata (organizationId + rmCallId, leadId: null) and rejects missing both', async () => {
+    const { RetellCallService } = require('@/services/retell/RetellCallService');
+    let capturedPayload = null;
+    const mockProvider = {
+      startOutboundCall: async (req) => {
+        capturedPayload = req;
+        return { success: true, provider: 'retell', providerCallId: 'retell_unlinked_ok', status: 'queued' };
+      },
+    };
+    const svc = new RetellCallService(mockProvider);
+
+    const okRes = await svc.startOutboundCall({
+      fromNumber: '+13027860788',
+      toNumber: '+923419229384',
+      agentId: 'agent_test',
+      metadata: {
+        organizationId: ORG_A,
+        leadId: null,
+        rmCallId: uuid(),
+        operatorId: USER_1,
+        callType: 'manual_outbound',
+      },
+    });
+    assert.strictEqual(okRes.success, true);
+    assert.strictEqual(capturedPayload.metadata.leadId, null);
+    assert.strictEqual(capturedPayload.metadata.callType, 'manual_outbound');
+    assert.ok(capturedPayload.metadata.rmCallId);
+
+    await assert.rejects(
+      () =>
+        svc.startOutboundCall({
+          fromNumber: '+13027860788',
+          toNumber: '+923419229384',
+          metadata: { organizationId: ORG_A },
+        }),
+      /Metadata must include organizationId and leadId/i
+    );
+  });
+
+  await test('18. UI & API route wiring integrity checks (Manual Dialpad, Call History, Create Lead from Call, Timeline, Lead Call button)', async () => {
     const dialpadSrc = fs.readFileSync(path.join(projectRoot, 'features/dialer/ManualDialpadStudio.tsx'), 'utf8');
     assert.ok(!dialpadSrc.includes('+1 (415) 890-0000'), 'Must NOT contain hardcoded fake caller IDs');
     assert.ok(dialpadSrc.includes('/api/calls/caller-ids'), 'Must load authorized caller IDs from server');

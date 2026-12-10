@@ -9,13 +9,14 @@
 
 export interface RetellMetadata {
   organizationId: string;
-  leadId: string;
+  leadId?: string | null;
   campaignId?: string | null;
   campaignLeadId?: string | null;
   agentId?: string | null;
   agentVersionId?: string | null;
   rmCallId?: string | null;
   operatorId?: string | null;
+  callType?: string | null;
   [key: string]: unknown;
 }
 
