@@ -285,6 +285,15 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!leadId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [leadId, onClose]);
+
   if (!leadId) return null;
 
   const handleToggleDnc = async () => {
@@ -456,15 +465,6 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
       setTimeout(() => setFeedback(null), 2500);
     }
   };
-
-  useEffect(() => {
-    if (!leadId) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [leadId, onClose]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">

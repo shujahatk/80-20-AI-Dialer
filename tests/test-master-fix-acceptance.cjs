@@ -261,6 +261,17 @@ async function main() {
     assert.ok(dispSrc.includes("orgTelephonyMode === 'sandbox'"), 'Must honor Settings sandbox mode');
   });
 
+  // 14. React Hooks safety: LeadDrawer & CampaignDrawer never declare hooks after early return null
+  await runCase('14. LeadDrawer and CampaignDrawer declare all React hooks before early return null', () => {
+    for (const rel of ['features/leads/LeadDrawer.tsx', 'features/campaigns/CampaignDrawer.tsx']) {
+      const src = fs.readFileSync(path.join(projectRoot, rel), 'utf8');
+      const earlyReturnIdx = src.search(/^\s*if\s*\([^)]*\)\s*return\s+null;/m);
+      assert.ok(earlyReturnIdx > 0, `${rel} should have an early return null guard`);
+      const afterReturn = src.slice(earlyReturnIdx);
+      assert.strictEqual(/\buse(Effect|State|Memo|Callback|Ref)\s*\(/.test(afterReturn), false, `${rel} has a React hook after early return null!`);
+    }
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exit(1);
 }
