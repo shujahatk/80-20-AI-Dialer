@@ -276,11 +276,10 @@ export default function DashboardPage() {
                   if (r.id === 'custom') setShowCustomPicker(true);
                   else setShowCustomPicker(false);
                 }}
-                className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                  range === r.id
-                    ? 'bg-primary text-on-primary shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
+                className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${range === r.id
+                  ? 'bg-primary text-on-primary shadow-xs'
+                  : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
               >
                 {r.label}
               </button>

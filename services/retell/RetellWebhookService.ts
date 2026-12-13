@@ -17,6 +17,7 @@ import { CampaignsService } from '@/services/campaigns/campaigns.service';
 import { evaluateCampaignPostCallQualification } from '@/services/campaigns/campaign-qualification.service';
 import { claudeCrmIntelligenceService } from '@/services/ai/claude-crm-intelligence.service';
 import { scheduleFollowUp } from '@/services/email/run-follow-up';
+import { executeCombinedPostCallAutomation } from '@/services/email/combined-automation.service';
 import { MaterialOpportunityScoringService } from '@/services/intelligence/opportunity-scoring.service';
 import { NotificationsService } from '@/services/notifications/notifications.service';
 import { toCanonicalOutcome, CANONICAL_OUTCOMES } from '@/lib/telephony/canonical-outcomes';
@@ -521,7 +522,18 @@ export class RetellWebhookService {
                 if (isNoAnswer || isBusy) {
                   try {
                     const camp = await this.campaignsRepo.getById(effectiveCampaignIdForEnded, organizationId);
-                    if (camp?.email_followup_enabled || (camp as any)?.emailFollowupEnabled) {
+                    let handledByCombined = false;
+                    if (effectiveLeadIdForEnded && camp && ((camp as any).campaign_type === 'combined' || ((camp as any).automation_rules && Object.keys((camp as any).automation_rules).length > 0))) {
+                      const combinedRes = await executeCombinedPostCallAutomation(this.supabase, {
+                        organizationId,
+                        campaignId: effectiveCampaignIdForEnded,
+                        leadId: effectiveLeadIdForEnded,
+                        callId,
+                        rawOutcome: isBusy ? 'BUSY' : 'NO_ANSWER',
+                      });
+                      handledByCombined = combinedRes.handled;
+                    }
+                    if (!handledByCombined && (camp?.email_followup_enabled || (camp as any)?.emailFollowupEnabled)) {
                       await scheduleFollowUp(callId, 'analyzed');
                     }
                   } catch (e) {
@@ -539,7 +551,18 @@ export class RetellWebhookService {
                 });
                 try {
                   const camp = await this.campaignsRepo.getById(effectiveCampaignIdForEnded, organizationId);
-                  if (camp?.email_followup_enabled || (camp as any)?.emailFollowupEnabled) {
+                  let handledByCombined = false;
+                  if (effectiveLeadIdForEnded && camp && ((camp as any).campaign_type === 'combined' || ((camp as any).automation_rules && Object.keys((camp as any).automation_rules).length > 0))) {
+                    const combinedRes = await executeCombinedPostCallAutomation(this.supabase, {
+                      organizationId,
+                      campaignId: effectiveCampaignIdForEnded,
+                      leadId: effectiveLeadIdForEnded,
+                      callId,
+                      rawOutcome: 'VOICEMAIL',
+                    });
+                    handledByCombined = combinedRes.handled;
+                  }
+                  if (!handledByCombined && (camp?.email_followup_enabled || (camp as any)?.emailFollowupEnabled)) {
                     await scheduleFollowUp(callId, 'analyzed');
                   }
                 } catch (e) {
@@ -1404,10 +1427,27 @@ export class RetellWebhookService {
           console.warn('[RetellWebhookService] Chained dispatch non-blocking notice:', chainErr);
         }
 
-        // 10. Trigger RM Group automated follow-up email pipeline ONLY for eligible outcomes
-        // Trigger ONLY for: NO_ANSWER, ANSWERED_INCOMPLETE, HUNG_UP_EARLY (and optionally VOICEMAIL if configured).
-        // DO NOT SEND generic RM Group intro email for: QUALIFIED, TECHNICAL_EVALUATION,
-        // COMMERCIAL_DISCUSSION, REJECTED, NOT_INTERESTED, DO_NOT_CALL, CALLBACK_REQUESTED, BUSY.
+        // 10. Trigger Combined Campaign outcome automation rules if configured; otherwise fall back to legacy RM Group follow-up
+        let handledByCombined = false;
+        const hasCombinedAutomation = Boolean(
+          (campaignRow as any)?.campaign_type === 'combined' ||
+          ((campaignRow as any)?.automation_rules && Object.keys((campaignRow as any).automation_rules).length > 0)
+        );
+        if (hasCombinedAutomation) {
+          try {
+            const combinedRes = await executeCombinedPostCallAutomation(this.supabase, {
+              organizationId,
+              campaignId: effectiveCampaignId,
+              leadId: effectiveLeadId,
+              callId,
+              rawOutcome: qualificationEval.outcome,
+            });
+            handledByCombined = combinedRes.handled;
+          } catch (combinedErr) {
+            console.error('[RetellWebhookService] Combined post-call email automation failed:', combinedErr);
+          }
+        }
+
         const isCampaignEmailEnabled = Boolean(
           campaignRow?.email_followup_enabled || (campaignRow as any)?.emailFollowupEnabled
         );
@@ -1417,7 +1457,7 @@ export class RetellWebhookService {
           normOutcome === 'ANSWERED_INCOMPLETE' ||
           normOutcome === 'HUNG_UP_EARLY' ||
           normOutcome === 'VOICEMAIL';
-        if (isCampaignEmailEnabled && isRmFollowUpOutcome) {
+        if (!handledByCombined && isCampaignEmailEnabled && isRmFollowUpOutcome) {
           try {
             await scheduleFollowUp(callId, 'analyzed');
           } catch (followUpErr) {

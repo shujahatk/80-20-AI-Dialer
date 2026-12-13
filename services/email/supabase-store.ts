@@ -84,10 +84,10 @@ function mapJob(row: Record<string, unknown>): EmailJob {
 function mapMessage(row: Record<string, unknown>): EmailMessage {
   return {
     id: String(row.id),
-    jobId: String(row.job_id),
+    jobId: row.job_id ? String(row.job_id) : '',
     organizationId: String(row.organization_id),
-    leadId: String(row.lead_id),
-    campaignId: String(row.campaign_id),
+    leadId: row.lead_id ? String(row.lead_id) : '',
+    campaignId: row.campaign_id ? String(row.campaign_id) : '',
     callId: String(row.call_session_id ?? row.call_id ?? ''),
     toEmail: String(row.to_email),
     fromEmail: String(row.from_email),
@@ -102,6 +102,11 @@ function mapMessage(row: Record<string, unknown>): EmailMessage {
     lastError: row.last_error ? String(row.last_error) : null,
     acceptedAt: row.accepted_at ? String(row.accepted_at) : null,
     deliveredAt: row.delivered_at ? String(row.delivered_at) : null,
+    openedAt: row.opened_at ? String(row.opened_at) : null,
+    clickedAt: row.clicked_at ? String(row.clicked_at) : null,
+    complainedAt: row.complained_at ? String(row.complained_at) : null,
+    senderName: row.sender_name ? String(row.sender_name) : null,
+    templateName: row.template_name ? String(row.template_name) : null,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -334,10 +339,60 @@ export class SupabaseEmailStore {
     if ('lastError' in patch) column.last_error = patch.lastError;
     if ('acceptedAt' in patch) column.accepted_at = patch.acceptedAt;
     if ('deliveredAt' in patch) column.delivered_at = patch.deliveredAt;
+    if ('openedAt' in patch) column.opened_at = patch.openedAt;
+    if ('clickedAt' in patch) column.clicked_at = patch.clickedAt;
+    if ('complainedAt' in patch) column.complained_at = patch.complainedAt;
     const result = await db().from('email_messages').update(column).eq('id', messageId).select('*').maybeSingle();
     const row = one<Record<string, unknown>>(result, 'Update email message');
     if (!row) throw new Error('Email message not found.');
     return mapMessage(row);
+  }
+
+  async syncEnrollmentByResendId(
+    resendId: string,
+    eventType: string,
+    occurredAt: string,
+    errorMessage?: string | null
+  ): Promise<void> {
+    const patch: Record<string, unknown> = { updated_at: occurredAt };
+    if (eventType === 'email.sent') {
+      patch.email_status = 'sent';
+      patch.email_sent_at = occurredAt;
+    } else if (eventType === 'email.delivered') {
+      patch.email_status = 'delivered';
+      patch.email_delivered_at = occurredAt;
+      patch.email_last_error = null;
+    } else if (eventType === 'email.opened') {
+      patch.email_status = 'opened';
+      patch.email_opened_at = occurredAt;
+    } else if (eventType === 'email.clicked') {
+      patch.email_status = 'clicked';
+      patch.email_clicked_at = occurredAt;
+    } else if (eventType === 'email.bounced') {
+      patch.email_status = 'bounced';
+      patch.email_bounced_at = occurredAt;
+      patch.email_last_error = errorMessage || 'Email bounced by recipient server';
+    } else if (eventType === 'email.complained') {
+      patch.email_status = 'complained';
+      patch.email_complained_at = occurredAt;
+      patch.email_last_error = errorMessage || 'Recipient marked email as spam/complaint';
+    } else if (eventType === 'email.failed') {
+      patch.email_status = 'failed';
+      patch.email_last_error = errorMessage || 'Resend delivery failed';
+    } else if (eventType === 'email.delivery_delayed') {
+      patch.email_last_error = errorMessage || 'Delivery delayed by recipient mail server';
+    } else {
+      return;
+    }
+
+    try {
+      await db()
+        .from('campaign_enrollments')
+        .update(patch)
+        .eq('email_resend_id', resendId);
+    } catch {
+      // Best-effort sync; do not fail webhook delivery acknowledgment
+    }
   }
 
   async findMessageByResendId(resendId: string): Promise<EmailMessage | null> {

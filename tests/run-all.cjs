@@ -35,6 +35,7 @@ const suites = [
   { name: 'RM Additional Master Features Acceptance Suite (17 Cases)', file: path.join(__dirname, 'test-rm-additional-master-features.cjs') },
   { name: 'Manual Dialpad, Permanent Call History, Call Outputs & Individual Leads Suite (17 Cases)', file: path.join(__dirname, 'test-manual-dialpad-and-leads.cjs') },
   { name: 'Master Fix Acceptance Suite (Canonical Outcomes, Timezones, Emails, Zero Mock Data)', file: path.join(__dirname, 'test-master-fix-acceptance.cjs') },
+  { name: 'Master Retell AI, Email Campaigns & Combined Automation Suite', file: path.join(__dirname, 'test-retell-email-campaigns-master.cjs') },
 ];
 
 let allPassed = true;

@@ -38,9 +38,14 @@ export interface CampaignProgressMetrics {
   lastDispatchedAt?: string | null;
   lastError?: string | null;
   nextEligibleLead?: { name: string; phone: string; nextAttemptAt?: string | null } | null;
+  emailsQueued?: number;
   emailsSent?: number;
   emailsDelivered?: number;
+  emailsOpened?: number;
+  emailsClicked?: number;
   emailsBounced?: number;
+  emailsFailed?: number;
+  emailsSuppressed?: number;
   emailBounceRate?: number;
 }
 
@@ -83,6 +88,16 @@ export interface CampaignLeadMembership {
   nextAttemptAt?: string | null;
   lastAttemptAt?: string | null;
   lastError?: string | null;
+  emailStatus?: string | null;
+  emailSubject?: string | null;
+  emailSentAt?: string | null;
+  emailDeliveredAt?: string | null;
+  emailOpenedAt?: string | null;
+  emailClickedAt?: string | null;
+  emailBouncedAt?: string | null;
+  emailLastError?: string | null;
+  emailAttempts?: number;
+  emailResendId?: string | null;
   lead: {
     id: string;
     fullName: string;
@@ -259,12 +274,26 @@ export class CampaignsRepository {
 
   async list(
     orgId: string,
-    options: { status?: string; search?: string; limit?: number; offset?: number } = {}
+    options: {
+      status?: string;
+      campaignType?: string;
+      search?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      sortBy?: 'created_at' | 'name' | 'status';
+      sortOrder?: 'asc' | 'desc';
+      limit?: number;
+      offset?: number;
+    } = {}
   ): Promise<{ campaigns: CampaignRow[]; totalCount: number }> {
     let query = this.supabase
       .from('campaigns')
       .select('*', { count: 'exact' })
       .eq('organization_id', orgId);
+
+    if (options.campaignType && options.campaignType !== 'all') {
+      query = (query as any).eq('campaign_type', options.campaignType);
+    }
 
     if (options.status && options.status !== 'all') {
       if (options.status === 'active') {
@@ -289,7 +318,16 @@ export class CampaignsRepository {
       query = query.ilike('name', `%${options.search.trim()}%`);
     }
 
-    query = query.order('created_at', { ascending: false });
+    if (options.dateFrom) {
+      query = query.gte('created_at', options.dateFrom);
+    }
+    if (options.dateTo) {
+      query = query.lte('created_at', options.dateTo);
+    }
+
+    const sortColumn = options.sortBy === 'name' || options.sortBy === 'status' ? options.sortBy : 'created_at';
+    const ascending = options.sortOrder === 'asc';
+    query = query.order(sortColumn, { ascending });
 
     const limit = options.limit ?? 25;
     const offset = options.offset ?? 0;
@@ -347,7 +385,13 @@ export class CampaignsRepository {
       organization_id: input.organization_id ?? (input as any).organizationId ?? (input as any).orgId,
       name: input.name,
       status: input.status ?? 'draft',
+      campaign_type: (input as any).campaign_type ?? (input as any).campaignType ?? 'calling',
       agent_id: input.agent_id ?? (input as any).ai_agent_id ?? null,
+      email_template_id: (input as any).email_template_id ?? (input as any).emailTemplateId ?? null,
+      email_sender_name: (input as any).email_sender_name ?? (input as any).emailSenderName ?? null,
+      email_sender_address: (input as any).email_sender_address ?? (input as any).emailSenderAddress ?? null,
+      email_reply_to: (input as any).email_reply_to ?? (input as any).emailReplyTo ?? null,
+      automation_rules: (input as any).automation_rules ?? (input as any).automationRules ?? {},
       created_by: input.created_by ?? null,
       schedule_window: JSON.stringify(scheduleWindowData),
       retry_policy:
@@ -375,6 +419,27 @@ export class CampaignsRepository {
     };
     if (input.name !== undefined) payload.name = input.name;
     if (input.status !== undefined) payload.status = input.status;
+    if ((input as any).campaign_type !== undefined || (input as any).campaignType !== undefined) {
+      payload.campaign_type = (input as any).campaign_type ?? (input as any).campaignType;
+    }
+    if ((input as any).email_template_id !== undefined || (input as any).emailTemplateId !== undefined) {
+      payload.email_template_id = (input as any).email_template_id ?? (input as any).emailTemplateId ?? null;
+    }
+    if ((input as any).email_sender_name !== undefined || (input as any).emailSenderName !== undefined) {
+      payload.email_sender_name = (input as any).email_sender_name ?? (input as any).emailSenderName ?? null;
+    }
+    if ((input as any).email_sender_address !== undefined || (input as any).emailSenderAddress !== undefined) {
+      payload.email_sender_address = (input as any).email_sender_address ?? (input as any).emailSenderAddress ?? null;
+    }
+    if ((input as any).email_reply_to !== undefined || (input as any).emailReplyTo !== undefined) {
+      payload.email_reply_to = (input as any).email_reply_to ?? (input as any).emailReplyTo ?? null;
+    }
+    if ((input as any).automation_rules !== undefined || (input as any).automationRules !== undefined) {
+      payload.automation_rules = (input as any).automation_rules ?? (input as any).automationRules ?? {};
+    }
+    if ((input as any).email_campaign_status !== undefined) {
+      payload.email_campaign_status = (input as any).email_campaign_status;
+    }
     if (input.agent_id !== undefined || (input as any).ai_agent_id !== undefined || (input as any).aiAgentId !== undefined) {
       payload.agent_id = input.agent_id ?? (input as any).ai_agent_id ?? (input as any).aiAgentId ?? null;
     }
@@ -725,16 +790,38 @@ export class CampaignsRepository {
       const attempted = Math.max(attemptedLeads.size, processedLeads + pendingRetries);
       const remaining = Math.max(0, totalLeads - processedLeads);
       const effectiveCompleted = Math.max(completed, processedLeads);
-      const progressPercent = totalLeads > 0 ? Math.min(100, Math.round((effectiveCompleted / totalLeads) * 100)) : 0;
-      const emailsSent = cEmails.filter((m) => ['accepted', 'delivered', 'delivery_delayed', 'sending', 'bounced', 'complained'].includes(String(m.status))).length;
-      const emailsDelivered = cEmails.filter((m) => m.status === 'delivered' || m.status === 'accepted').length;
-      const emailsBounced = cEmails.filter((m) => m.status === 'bounced' || m.status === 'failed' || m.status === 'complained').length;
-      const emailBounceRate = emailsSent > 0 ? Math.round((emailsBounced / emailsSent) * 1000) / 10 : 0;
+      const emailsQueued = cEnrolls.filter((e: any) => ['queued', 'sending', 'retry'].includes(String(e.email_status || ''))).length;
+      const emailsOpened = cEnrolls.filter((e: any) => e.email_status === 'opened' || e.email_status === 'clicked' || Boolean(e.email_opened_at)).length;
+      const emailsClicked = cEnrolls.filter((e: any) => e.email_status === 'clicked' || Boolean(e.email_clicked_at)).length;
+      const emailsSuppressed = cEnrolls.filter((e: any) => e.email_status === 'suppressed').length;
+      const enrollEmailsFailed = cEnrolls.filter((e: any) => e.email_status === 'failed').length;
+      const enrollEmailsDone = cEnrolls.filter((e: any) =>
+        ['sent', 'delivered', 'opened', 'clicked', 'bounced', 'complained', 'failed', 'suppressed', 'skipped'].includes(String(e.email_status || ''))
+      ).length;
+      const emailsSent = Math.max(
+        cEmails.filter((m) => ['accepted', 'delivered', 'delivery_delayed', 'sending', 'bounced', 'complained'].includes(String(m.status))).length,
+        cEnrolls.filter((e: any) => ['sent', 'delivered', 'opened', 'clicked', 'bounced', 'complained'].includes(String(e.email_status || ''))).length
+      );
+      const emailsDelivered = Math.max(
+        cEmails.filter((m) => m.status === 'delivered' || m.status === 'accepted').length,
+        cEnrolls.filter((e: any) => ['delivered', 'opened', 'clicked'].includes(String(e.email_status || ''))).length
+      );
+      const emailsBounced = Math.max(
+        cEmails.filter((m) => m.status === 'bounced' || m.status === 'complained').length,
+        cEnrolls.filter((e: any) => ['bounced', 'complained'].includes(String(e.email_status || ''))).length
+      );
+      const emailsFailed = Math.max(
+        cEmails.filter((m) => m.status === 'failed').length,
+        enrollEmailsFailed
+      );
+      const emailBounceRate = emailsSent > 0 ? Math.round(((emailsBounced + emailsFailed) / emailsSent) * 1000) / 10 : 0;
+      const effectiveDoneForProgress = effectiveCompleted > 0 ? effectiveCompleted : enrollEmailsDone;
+      const progressPercent = totalLeads > 0 ? Math.min(100, Math.round((effectiveDoneForProgress / totalLeads) * 100)) : 0;
 
       result[id] = {
         totalLeads,
-        attempted,
-        remaining,
+        attempted: attempted > 0 ? attempted : emailsSent + emailsFailed + emailsSuppressed,
+        remaining: effectiveCompleted > 0 ? remaining : Math.max(0, totalLeads - enrollEmailsDone),
         pending,
         dispatching: Math.max(0, dispatching - activeCalls),
         dialing,
@@ -750,7 +837,7 @@ export class CampaignsRepository {
         blocked,
         failed,
         failedAnalyses: 0,
-        completed: effectiveCompleted,
+        completed: effectiveDoneForProgress,
         progressPercent,
         unqualified,
         pendingRetries,
@@ -758,9 +845,14 @@ export class CampaignsRepository {
         activeCalls,
         lastDispatchedAt,
         lastError,
+        emailsQueued,
         emailsSent,
         emailsDelivered,
+        emailsOpened,
+        emailsClicked,
         emailsBounced,
+        emailsFailed,
+        emailsSuppressed,
         emailBounceRate,
       };
     }
@@ -882,27 +974,56 @@ export class CampaignsRepository {
     const effectiveCompleted = Math.max(completed, processedLeads);
     const progressPercent = totalLeads > 0 ? Math.min(100, Math.round((effectiveCompleted / totalLeads) * 100)) : 0;
 
-    const emailsSent = emailList.filter((m) => ['accepted', 'delivered', 'sending', 'bounced'].includes(String(m.status))).length;
-    const emailsDelivered = emailList.filter((m) => m.status === 'delivered' || m.status === 'accepted').length;
-    const emailsBounced = emailList.filter((m) => m.status === 'bounced' || m.status === 'failed').length;
+    const emailsQueued = enrollmentList.filter((e: any) => ['queued', 'sending', 'retry'].includes(String(e.email_status || ''))).length;
+    const emailsOpened = enrollmentList.filter((e: any) => e.email_status === 'opened' || e.email_status === 'clicked' || Boolean(e.email_opened_at)).length;
+    const emailsClicked = enrollmentList.filter((e: any) => e.email_status === 'clicked' || Boolean(e.email_clicked_at)).length;
+    const emailsSuppressed = enrollmentList.filter((e: any) => e.email_status === 'suppressed').length;
+    const emailsFailed = Math.max(
+      emailList.filter((m) => m.status === 'failed').length,
+      enrollmentList.filter((e: any) => e.email_status === 'failed').length
+    );
+    const enrollEmailsDone = enrollmentList.filter((e: any) =>
+      ['sent', 'delivered', 'opened', 'clicked', 'bounced', 'complained', 'failed', 'suppressed', 'skipped'].includes(String(e.email_status || ''))
+    ).length;
+
+    const emailsSent = Math.max(
+      emailList.filter((m) => ['accepted', 'delivered', 'sending', 'bounced', 'complained'].includes(String(m.status))).length,
+      enrollmentList.filter((e: any) => ['sent', 'delivered', 'opened', 'clicked', 'bounced', 'complained'].includes(String(e.email_status || ''))).length
+    );
+    const emailsDelivered = Math.max(
+      emailList.filter((m) => m.status === 'delivered' || m.status === 'accepted').length,
+      enrollmentList.filter((e: any) => ['delivered', 'opened', 'clicked'].includes(String(e.email_status || ''))).length
+    );
+    const emailsBounced = Math.max(
+      emailList.filter((m) => m.status === 'bounced' || m.status === 'complained').length,
+      enrollmentList.filter((e: any) => ['bounced', 'complained'].includes(String(e.email_status || ''))).length
+    );
+
+    const effectiveDone = effectiveCompleted > 0 ? effectiveCompleted : enrollEmailsDone;
+    const effectiveProgress = totalLeads > 0 ? Math.min(100, Math.round((effectiveDone / totalLeads) * 100)) : 0;
 
     return {
       totalLeads,
-      attempted,
-      remaining,
+      attempted: attempted > 0 ? attempted : emailsSent + emailsFailed + emailsSuppressed,
+      remaining: effectiveCompleted > 0 ? remaining : Math.max(0, totalLeads - enrollEmailsDone),
       connected,
       qualified,
       appointments: qualified,
       callbacks,
       dnc,
       failed,
-      completed: effectiveCompleted,
-      progressPercent,
+      completed: effectiveDone,
+      progressPercent: effectiveProgress,
       unqualified,
       pendingRetries,
+      emailsQueued,
       emailsSent,
       emailsDelivered,
+      emailsOpened,
+      emailsClicked,
       emailsBounced,
+      emailsFailed,
+      emailsSuppressed,
     };
   }
 
@@ -1116,6 +1237,16 @@ export class CampaignsRepository {
         nextAttemptAt: r.next_attempt_at ?? null,
         lastAttemptAt: r.last_attempt_at ?? latestCallTime.get(r.lead_id) ?? null,
         lastError: r.last_error ?? latestCallFailure.get(r.lead_id) ?? null,
+        emailStatus: r.email_status ?? 'pending',
+        emailSubject: r.email_subject ?? null,
+        emailSentAt: r.email_sent_at ?? null,
+        emailDeliveredAt: r.email_delivered_at ?? null,
+        emailOpenedAt: r.email_opened_at ?? null,
+        emailClickedAt: r.email_clicked_at ?? null,
+        emailBouncedAt: r.email_bounced_at ?? null,
+        emailLastError: r.email_last_error ?? null,
+        emailAttempts: Number(r.email_attempts ?? 0),
+        emailResendId: r.email_resend_id ?? null,
         lead: {
           id: r.lead_id,
           fullName: lead?.name || 'Unknown Contact',

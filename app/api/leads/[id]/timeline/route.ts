@@ -57,7 +57,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     const [enrollRes, callsRes, emailsRes, jobsRes, callbacksRes, leadAuditsRes, repliesRes, notesRes] = await Promise.all([
       supabase
         .from('campaign_enrollments')
-        .select('id, campaign_id, state, attempt_count, outcome, qualification_outcome, next_attempt_at, last_error, created_at, updated_at, campaigns(id, name)')
+        .select('id, campaign_id, state, attempt_count, outcome, qualification_outcome, next_attempt_at, last_error, email_status, email_subject, email_sent_at, email_delivered_at, email_opened_at, email_clicked_at, email_last_error, created_at, updated_at, campaigns(id, name, campaign_type)')
         .eq('organization_id', orgId)
         .eq('lead_id', id)
         .order('created_at', { ascending: false }),
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         .limit(50),
       supabase
         .from('email_messages')
-        .select('id, campaign_id, call_id, to_email, subject, status, resend_id, last_error, accepted_at, delivered_at, created_at, updated_at')
+        .select('id, campaign_id, call_id, to_email, subject, status, resend_id, sender_name, template_name, last_error, accepted_at, delivered_at, opened_at, clicked_at, complained_at, created_at, updated_at')
         .eq('organization_id', orgId)
         .eq('lead_id', id)
         .order('created_at', { ascending: false })
@@ -134,15 +134,28 @@ export async function GET(req: NextRequest, context: RouteContext) {
     // 2. Campaign enrollments & retry schedules
     for (const e of (enrollRes.data as any[]) ?? []) {
       const campName = e.campaigns?.name || 'Campaign';
+      const campType = e.campaigns?.campaign_type || 'calling';
+      const typeLabel = campType === 'email' ? 'Email' : campType === 'combined' ? 'Combined' : 'Calling';
       pushUnique(`enroll-${e.id}`, {
         id: `enroll-${e.id}`,
         type: 'enrollment',
-        title: `Enrolled in "${campName}"`,
-        description: `Status: ${e.state}${e.attempt_count ? ` · ${e.attempt_count} attempt(s)` : ''}${e.outcome ? ` · Outcome: ${e.outcome}` : ''}`,
+        title: `Enrolled in "${campName}" (${typeLabel})`,
+        description: [
+          `Call: ${e.state}${e.attempt_count ? ` (${e.attempt_count} att.)` : ''}${e.outcome ? ` · ${e.outcome}` : ''}`,
+          e.email_status && e.email_status !== 'pending' ? `Email: ${e.email_status}` : null,
+        ]
+          .filter(Boolean)
+          .join(' | '),
         timestamp: e.created_at,
         source: 'Campaign Engine',
-        tone: e.state === 'completed' ? 'success' : 'info',
-        metadata: { campaignId: e.campaign_id, state: e.state, outcome: e.outcome },
+        tone: e.state === 'completed' || e.email_status === 'delivered' ? 'success' : 'info',
+        metadata: {
+          campaignId: e.campaign_id,
+          campaignType: campType,
+          state: e.state,
+          outcome: e.outcome,
+          emailStatus: e.email_status,
+        },
       });
       if (e.next_attempt_at && e.state === 'queued') {
         pushUnique(`retry-${e.id}-${e.next_attempt_at}`, {
@@ -364,20 +377,43 @@ export async function GET(req: NextRequest, context: RouteContext) {
     const msgCallIds = new Set<string>();
     for (const m of (emailsRes.data as any[]) ?? []) {
       if (m.call_id) msgCallIds.add(m.call_id);
+      const flags = [
+        m.delivered_at ? 'Delivered' : null,
+        m.opened_at ? 'Opened' : null,
+        m.clicked_at ? 'Clicked' : null,
+        m.complained_at ? 'Spam Complaint' : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
       pushUnique(`email-${m.id}`, {
         id: `email-${m.id}`,
         type: 'email',
         title: `Email ${String(m.status || 'queued').toUpperCase()} — ${m.subject || 'Follow-Up'}`,
-        description: `To: ${m.to_email}${m.resend_id ? ` · Resend ID: ${m.resend_id}` : ''}${m.last_error ? ` · ${m.last_error}` : ''}`,
-        timestamp: m.delivered_at || m.accepted_at || m.created_at,
-        source: 'Resend Email',
+        description: [
+          `To: ${m.to_email}`,
+          m.template_name ? `Template: ${m.template_name}` : null,
+          flags || null,
+          m.resend_id ? `Resend ID: ${m.resend_id}` : null,
+          m.last_error ? m.last_error : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        timestamp: m.clicked_at || m.opened_at || m.delivered_at || m.accepted_at || m.created_at,
+        source: m.sender_name ? `Resend (${m.sender_name})` : 'Resend Email',
         tone:
           m.status === 'delivered' || m.status === 'accepted'
             ? 'success'
             : m.status === 'bounced' || m.status === 'complained' || m.status === 'failed'
               ? 'error'
               : 'warning',
-        metadata: { status: m.status, resendId: m.resend_id, toEmail: m.to_email },
+        metadata: {
+          status: m.status,
+          resendId: m.resend_id,
+          toEmail: m.to_email,
+          templateName: m.template_name,
+          openedAt: m.opened_at,
+          clickedAt: m.clicked_at,
+        },
       });
     }
 

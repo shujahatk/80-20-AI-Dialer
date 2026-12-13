@@ -98,6 +98,7 @@ export class CampaignRetellDispatcher {
     let orgRetryCooldownMinutes = 120;
     let orgTelephonyMode: 'live' | 'sandbox' = 'live';
     let orgDefaultFromNumber: string | null = null;
+    let hasOrgSettingsRow = false;
     try {
       const { data: orgCfg } = await this.supabase
         .from('organization_settings')
@@ -105,6 +106,7 @@ export class CampaignRetellDispatcher {
         .eq('organization_id', organizationId)
         .maybeSingle();
       if (orgCfg) {
+        hasOrgSettingsRow = true;
         const cfg = orgCfg as Record<string, any>;
         if (typeof cfg.calling_hour_start === 'number') {
           orgCallingStart = `${String(cfg.calling_hour_start).padStart(2, '0')}:00`;
@@ -113,7 +115,7 @@ export class CampaignRetellDispatcher {
           orgCallingEnd = `${String(cfg.calling_hour_end).padStart(2, '0')}:00`;
         }
         if (Array.isArray(cfg.calling_days) && cfg.calling_days.length > 0) {
-          orgCallingDays = cfg.calling_days.map((d: any) => Number(d)).filter((d: number) => d >= 0 && d <= 6);
+          orgCallingDays = cfg.calling_days.map((d: any) => Number(d)).filter((d: number) => d >= 0 && d <= 7);
         } else if (cfg.block_weekends === true) {
           orgCallingDays = [1, 2, 3, 4, 5];
         }
@@ -137,8 +139,9 @@ export class CampaignRetellDispatcher {
       // Non-blocking fallback to safe defaults
     }
 
-    // Use campaign calling hours if configured meaningfully; otherwise enforce org working hours (fixes B8)
+    // Use campaign calling hours if configured meaningfully; enforce org working hours when configured in organization_settings (fixes B8)
     const isUnrestrictedDefault =
+      hasOrgSettingsRow &&
       (!campaign.calling_window_start || campaign.calling_window_start === '00:00') &&
       (!campaign.calling_window_end || campaign.calling_window_end === '23:59');
     const effectiveWindowStart = isUnrestrictedDefault ? orgCallingStart : (campaign.calling_window_start || orgCallingStart);

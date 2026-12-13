@@ -25,13 +25,24 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const status = searchParams.get('status') || undefined;
+    const campaignType = searchParams.get('type') || searchParams.get('campaignType') || undefined;
     const search = searchParams.get('search') || undefined;
+    const dateFrom = searchParams.get('dateFrom') || undefined;
+    const dateTo = searchParams.get('dateTo') || undefined;
+    const rawSortBy = searchParams.get('sortBy');
+    const sortBy = rawSortBy === 'name' || rawSortBy === 'status' ? rawSortBy : 'created_at';
+    const sortOrder = searchParams.get('sortOrder') === 'asc' ? 'asc' : 'desc';
     const limit = searchParams.get('limit') ? parseInt(searchParams.get('limit')!, 10) : 50;
     const offset = searchParams.get('offset') ? parseInt(searchParams.get('offset')!, 10) : 0;
 
     const result = await service.getCampaigns(auth.organizationId, {
       status,
+      campaignType,
       search,
+      dateFrom,
+      dateTo,
+      sortBy,
+      sortOrder,
       limit,
       offset,
     });

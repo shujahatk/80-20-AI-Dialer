@@ -209,6 +209,42 @@ function CampaignsMainView({ initialStatusFilter }: { initialStatusFilter?: stri
           onCreateCampaign={() => setIsNewCampaignOpen(true)}
         />
 
+        {/* Centralized Campaign Dashboard Summary Strip */}
+        {!isLoading && campaigns.length > 0 && activeTabFilter !== 'archived' && (() => {
+          const activeList = campaigns.filter((c) => c.status !== 'archived');
+          const activeCalling = activeList.filter((c) => (c.status === 'running' || c.status === 'live') && (c.campaignType || 'calling') === 'calling').length;
+          const activeEmail = activeList.filter((c) => (c.status === 'running' || c.status === 'live') && c.campaignType === 'email').length;
+          const activeCombined = activeList.filter((c) => (c.status === 'running' || c.status === 'live') && c.campaignType === 'combined').length;
+          const totalProcessed = activeList.reduce((acc, c) => acc + (c.completedLeads || 0), 0);
+          const totalCallsCompleted = activeList.reduce((acc, c) => acc + (c.connectedLeads || 0), 0);
+          const totalEmailsSent = activeList.reduce((acc, c) => acc + (c.emailsSent || 0), 0);
+          const totalEmailsDelivered = activeList.reduce((acc, c) => acc + (c.emailsDelivered || 0), 0);
+          const totalEmailsFailed = activeList.reduce((acc, c) => acc + (c.emailsFailed || 0) + (c.emailsBounced || 0), 0);
+          const totalQualified = activeList.reduce((acc, c) => acc + (c.qualifiedLeads || 0), 0);
+          const totalPending = activeList.reduce((acc, c) => acc + (c.remainingLeads || 0) + (c.emailsQueued || 0), 0);
+
+          const summaryTiles = [
+            { label: 'Total Campaigns', value: activeList.length, sub: `${activeCalling} calling · ${activeEmail} email · ${activeCombined} combined` },
+            { label: 'Leads Processed', value: totalProcessed, sub: `${totalPending} pending activities` },
+            { label: 'Calls Connected', value: totalCallsCompleted, sub: `${totalQualified} leads qualified` },
+            { label: 'Emails Sent', value: totalEmailsSent, sub: `${totalEmailsDelivered} delivered · ${totalEmailsFailed} failed/bounced` },
+          ];
+
+          return (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {summaryTiles.map((tile) => (
+                <div key={tile.label} className="rounded-xl border border-border bg-surface px-4 py-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                    {tile.label}
+                  </div>
+                  <div className="mt-1 text-2xl font-bold font-mono text-on-surface">{tile.value}</div>
+                  <div className="mt-0.5 text-[11px] text-on-surface-muted truncate">{tile.sub}</div>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
+
         {activeTabFilter === 'archived' && (
           <div className="flex items-center justify-between rounded-lg border border-[#1E2B25] bg-[#0E1412] px-4 py-2.5 text-xs text-[#9BA7A1]">
             <span>

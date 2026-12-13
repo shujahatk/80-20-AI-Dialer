@@ -48,11 +48,10 @@ export const CallAuditHeader: React.FC<CallAuditHeaderProps> = ({
               <button
                 key={d}
                 onClick={() => onDateChange(d)}
-                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                  activeDate === d
-                    ? 'bg-primary font-semibold text-on-primary shadow-xs'
-                    : 'text-on-surface-variant hover:bg-surface-secondary hover:text-on-surface'
-                }`}
+                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${activeDate === d
+                  ? 'bg-primary font-semibold text-on-primary shadow-xs'
+                  : 'text-on-surface-variant hover:bg-surface-secondary hover:text-on-surface'
+                  }`}
                 type="button"
               >
                 {d}
@@ -89,11 +88,10 @@ export const CallAuditHeader: React.FC<CallAuditHeaderProps> = ({
           <button
             key={o.value}
             onClick={() => onFilterOutcome(o.value)}
-            className={`whitespace-nowrap rounded-md border px-3 py-1.5 font-medium transition-colors ${
-              activeOutcome === o.value
-                ? 'border-primary bg-primary text-on-primary'
-                : 'border-border bg-surface text-on-surface-variant hover:bg-surface-elevated hover:text-on-surface'
-            }`}
+            className={`whitespace-nowrap rounded-md border px-3 py-1.5 font-medium transition-colors ${activeOutcome === o.value
+              ? 'border-primary bg-primary text-on-primary'
+              : 'border-border bg-surface text-on-surface-variant hover:bg-surface-elevated hover:text-on-surface'
+              }`}
             type="button"
           >
             {o.label}

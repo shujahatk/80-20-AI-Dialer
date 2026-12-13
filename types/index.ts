@@ -260,7 +260,8 @@ export type CampaignStatus =
   | 'running'
   | 'live'
   | 'completed'
-  | 'cancelled';
+  | 'cancelled'
+  | 'failed';
 
 export interface CampaignStats {
   connectedPickups: number;
@@ -295,18 +296,53 @@ export interface CampaignProgressMetrics {
   activeCalls?: number;
   lastDispatchedAt?: string | null;
   lastError?: string | null;
+  emailsQueued?: number;
   emailsSent?: number;
   emailsDelivered?: number;
+  emailsOpened?: number;
+  emailsClicked?: number;
   emailsBounced?: number;
+  emailsFailed?: number;
+  emailsSuppressed?: number;
+}
+
+export type CampaignType = 'calling' | 'email' | 'combined';
+
+export interface CampaignAutomationRule {
+  action: 'send_template' | 'suppress' | 'none';
+  templateId?: string | null;
+  templateKey?: 'no_answer' | 'qualified' | 'rejected' | null;
 }
 
 export interface Campaign {
   id: string;
   name: string;
   description: string;
+  campaignType?: CampaignType;
   status: CampaignStatus;
+  emailCampaignStatus?: string;
+  emailTemplateId?: string | null;
+  emailSenderName?: string | null;
+  emailSenderAddress?: string | null;
+  emailReplyTo?: string | null;
+  automationRules?: Record<string, CampaignAutomationRule> | null;
+  createdAt?: string | null;
+  createdBy?: string | null;
   leadCount: number;
   completedLeads: number;
+  attemptedLeads?: number;
+  remainingLeads?: number;
+  connectedLeads?: number;
+  qualifiedLeads?: number;
+  failedLeads?: number;
+  emailsQueued?: number;
+  emailsSent?: number;
+  emailsDelivered?: number;
+  emailsOpened?: number;
+  emailsClicked?: number;
+  emailsBounced?: number;
+  emailsFailed?: number;
+  emailsSuppressed?: number;
   progressPercent: number;
   agentId: string;
   agentName: string;

@@ -33,7 +33,12 @@ export type InterestLevel = 'none' | 'low' | 'medium' | 'high' | 'unknown';
 
 export type LawfulBasis = 'consent' | 'contract' | 'legitimate_interest_documented';
 
-export type EmailCategory = 'qualification_follow_up' | 'requested_information' | 'general_follow_up';
+export type EmailCategory =
+  | 'qualification_follow_up'
+  | 'requested_information'
+  | 'general_follow_up'
+  | 'email_campaign'
+  | 'combined_follow_up';
 
 export type JobStatus =
   | 'pending'
@@ -197,6 +202,11 @@ export interface EmailMessage {
   lastError: string | null;
   acceptedAt: string | null;
   deliveredAt: string | null;
+  openedAt?: string | null;
+  clickedAt?: string | null;
+  complainedAt?: string | null;
+  senderName?: string | null;
+  templateName?: string | null;
   createdAt: string;
   updatedAt: string;
 }

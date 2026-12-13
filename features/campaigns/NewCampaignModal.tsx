@@ -29,11 +29,18 @@ import {
   Info,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import {
+  AUTOMATION_OUTCOME_META,
+  DEFAULT_COMBINED_AUTOMATION_RULES,
+  type AutomationOutcomeKey,
+  type OutcomeAutomationRule,
+} from '@/services/email/combined-automation-rules';
 
 interface NewCampaignModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCreated?: () => void;
+  defaultType?: 'calling' | 'email' | 'combined';
 }
 
 interface LeadSummary {
@@ -71,18 +78,30 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   isOpen,
   onClose,
   onCreated,
+  defaultType = 'calling',
 }) => {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // --- Step 1: Campaign Details & Intelligence ---
+  const [campaignType, setCampaignType] = useState<'calling' | 'email' | 'combined'>(defaultType);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [agentId, setAgentId] = useState('ag_rachel');
   const [availableAgents, setAvailableAgents] = useState<Array<{ id: string; name: string; retell_agent_id?: string; voice?: string }>>([]);
   const [desiredOutcome, setDesiredOutcome] = useState(DESIRED_OUTCOME_PRESETS[0].description);
   const [selectedPresetId, setSelectedPresetId] = useState<string>('commercial-quote');
+
+  // --- Email Templates, Sender Settings & Combined Automation Rules ---
+  const [savedTemplates, setSavedTemplates] = useState<Array<{ id: string; name: string; subject: string; body_text: string; is_default: boolean }>>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [emailSenderName, setEmailSenderName] = useState<string>('RM Group');
+  const [emailSenderAddress, setEmailSenderAddress] = useState<string>('');
+  const [emailReplyTo, setEmailReplyTo] = useState<string>('');
+  const [automationRules, setAutomationRules] = useState<Record<AutomationOutcomeKey, OutcomeAutomationRule>>({
+    ...DEFAULT_COMBINED_AUTOMATION_RULES,
+  });
 
   // --- Step 2: Leads Selection ---
   const [availableLeads, setAvailableLeads] = useState<LeadSummary[]>([]);
@@ -112,17 +131,20 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [callingWindowEnd, setCallingWindowEnd] = useState('18:00');
   const [timezone, setTimezone] = useState('recipient_local');
 
-  // Load leads and agents when modal opens
+  // Load leads, agents, email templates, and email settings when modal opens
   useEffect(() => {
     if (isOpen) {
+      setCampaignType(defaultType);
       setStep(1);
       setErrorMessage(null);
       setIsLoadingLeads(true);
       Promise.all([
         authenticatedFetch('/api/leads?limit=500').then((res) => res.json()).catch(() => ({})),
         authenticatedFetch('/api/agents').then((res) => res.json()).catch(() => ({})),
+        authenticatedFetch('/api/email/templates').then((res) => res.json()).catch(() => ({})),
+        authenticatedFetch('/api/email/settings').then((res) => res.json()).catch(() => ({})),
       ])
-        .then(([data, agentsJson]) => {
+        .then(([data, agentsJson, templatesJson, settingsJson]) => {
           if (data.success && Array.isArray(data.data)) {
             const list: LeadSummary[] = data.data.map((l: any) => ({
               id: l.id,
@@ -134,8 +156,24 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
               campaignId: l.campaignId || null,
             }));
             setAvailableLeads(list);
-            // Default to none selected so users intentionally pick leads (fixes B30)
             setSelectedLeadIds([]);
+          }
+          if (templatesJson.success && Array.isArray(templatesJson.data)) {
+            setSavedTemplates(templatesJson.data);
+            const defTpl = templatesJson.data.find((t: any) => t.is_default) || templatesJson.data[0];
+            if (defTpl) {
+              setSelectedTemplateId(defTpl.id);
+              setEmailSubject(defTpl.subject);
+              setEmailBody(defTpl.body_text);
+            }
+          }
+          if (settingsJson.success && settingsJson.data) {
+            setEmailSenderName(settingsJson.data.sender_name || 'RM Group');
+            setEmailSenderAddress(settingsJson.data.sender_email || '');
+            setEmailReplyTo(settingsJson.data.reply_to_email || '');
+            if (settingsJson.data.company_signature) {
+              setCompanySignature(settingsJson.data.company_signature);
+            }
           }
           const rawAgents = Array.isArray(agentsJson.data)
             ? agentsJson.data
@@ -161,7 +199,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
           setIsLoadingLeads(false);
         });
     }
-  }, [isOpen]);
+  }, [isOpen, defaultType]);
 
   // Lead metrics
   const leadStats = useMemo(() => {
@@ -262,8 +300,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         body: JSON.stringify({
           name: name.trim(),
           description: description.trim(),
+          campaignType,
           status: 'draft',
-          aiAgentId: agentId,
+          aiAgentId: campaignType === 'email' ? null : agentId,
           callingDays,
           callingWindowStart,
           callingWindowEnd,
@@ -273,7 +312,12 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
           concurrencyLimit: 10,
           scheduledAt: mode === 'schedule' ? scheduledIso : null,
           desiredOutcome: desiredOutcome.trim() || null,
-          emailFollowupEnabled,
+          emailFollowupEnabled: campaignType === 'email' || campaignType === 'combined' ? true : emailFollowupEnabled,
+          emailTemplateId: selectedTemplateId || null,
+          emailSenderName: emailSenderName.trim() || null,
+          emailSenderAddress: emailSenderAddress.trim() || null,
+          emailReplyTo: emailReplyTo.trim() || null,
+          automationRules: campaignType === 'combined' ? automationRules : {},
           emailSubject: emailSubject.trim() || null,
           emailBody: emailBody.trim() || null,
           companySignature: companySignature.trim() || null,
@@ -437,6 +481,63 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 <p className="text-[12.5px] text-on-surface-variant">
                   Define your campaign name, choose your AI voice agent, and set qualification criteria.
                 </p>
+              </div>
+
+              {/* Campaign Type Selector */}
+              <div className="flex flex-col gap-2">
+                <label className="text-[12.5px] font-medium text-on-surface">
+                  Campaign Type <span className="text-error">*</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {([
+                    {
+                      id: 'calling' as const,
+                      title: 'AI Calling Campaign',
+                      desc: 'Automated outbound Retell AI calls & qualification',
+                      Icon: PhoneCall,
+                    },
+                    {
+                      id: 'email' as const,
+                      title: 'Email Campaign',
+                      desc: 'Individualized Resend emails to every selected lead',
+                      Icon: Mail,
+                    },
+                    {
+                      id: 'combined' as const,
+                      title: 'Combined Calling + Email',
+                      desc: 'AI calls with outcome-based automatic Resend follow-ups',
+                      Icon: Rocket,
+                    },
+                  ]).map((opt) => {
+                    const active = campaignType === opt.id;
+                    const OptIcon = opt.Icon;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setCampaignType(opt.id);
+                          if (opt.id === 'email' || opt.id === 'combined') {
+                            setEmailFollowupEnabled(true);
+                          }
+                        }}
+                        className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
+                          active
+                            ? 'border-primary bg-primary/10 ring-1 ring-primary/30'
+                            : 'border-border bg-surface hover:bg-surface-secondary'
+                        }`}
+                      >
+                        <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-primary text-white' : 'bg-surface-secondary text-on-surface-variant'}`}>
+                          <OptIcon className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-semibold text-on-surface">{opt.title}</div>
+                          <div className="text-[11px] text-on-surface-variant mt-0.5">{opt.desc}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Name & Description */}
@@ -861,9 +962,15 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                       <Mail className="h-4 w-4" />
                     </div>
                     <div>
-                      <div className="text-[13px] font-semibold text-on-surface">Resend Email Follow-Up</div>
+                      <div className="text-[13px] font-semibold text-on-surface">
+                        {campaignType === 'email'
+                          ? 'Resend Email Campaign Configuration'
+                          : campaignType === 'combined'
+                            ? 'Combined Campaign — Resend Sender, Template & Outcome Rules'
+                            : 'Resend Email Follow-Up'}
+                      </div>
                       <div className="text-[11.5px] text-on-surface-variant">
-                        Strict rule: Automatically dispatched ONLY to leads verified as QUALIFIED by Claude
+                        Individualized Resend emails with verified sender identity and template variables
                       </div>
                     </div>
                   </div>
@@ -878,8 +985,68 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                   </label>
                 </div>
 
-                {emailFollowupEnabled && (
+                {(emailFollowupEnabled || campaignType === 'email' || campaignType === 'combined') && (
                   <div className="flex flex-col gap-3 pt-2 border-t border-border/60">
+                    {/* Sender & Saved Template Selection */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[11.5px] font-medium text-on-surface">Sender Display Name</label>
+                        <input
+                          type="text"
+                          value={emailSenderName}
+                          onChange={(e) => setEmailSenderName(e.target.value)}
+                          placeholder="RM Group"
+                          className="h-8 rounded-md border border-border bg-surface px-2.5 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[11.5px] font-medium text-on-surface">Verified Sender Email</label>
+                        <input
+                          type="email"
+                          value={emailSenderAddress}
+                          onChange={(e) => setEmailSenderAddress(e.target.value)}
+                          placeholder="sales@rmrg.be"
+                          className="h-8 rounded-md border border-border bg-surface px-2.5 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[11.5px] font-medium text-on-surface">Reply-To Email</label>
+                        <input
+                          type="email"
+                          value={emailReplyTo}
+                          onChange={(e) => setEmailReplyTo(e.target.value)}
+                          placeholder="Optional reply-to"
+                          className="h-8 rounded-md border border-border bg-surface px-2.5 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {savedTemplates.length > 0 && (
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[12px] font-medium text-on-surface">Email Template</label>
+                        <select
+                          value={selectedTemplateId}
+                          onChange={(e) => {
+                            const tid = e.target.value;
+                            setSelectedTemplateId(tid);
+                            const found = savedTemplates.find((t) => t.id === tid);
+                            if (found) {
+                              setEmailSubject(found.subject);
+                              setEmailBody(found.body_text);
+                            }
+                          }}
+                          className="h-8 rounded-md border border-border bg-surface px-2.5 text-[12.5px] text-on-surface focus:border-primary focus:outline-none"
+                        >
+                          <option value="">Custom Subject &amp; Body Below</option>
+                          {savedTemplates.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} {t.is_default ? '(Default)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
                     <div className="flex flex-col gap-1">
                       <label className="text-[12px] font-medium text-on-surface">Subject Line</label>
                       <input
@@ -891,13 +1058,13 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     </div>
 
                     <div className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
                         <label className="text-[12px] font-medium text-on-surface">Email Body</label>
-                        <div className="flex items-center gap-1 text-[11px] text-on-surface-muted">
-                          <span>Supported tags:</span>
-                          <span className="font-mono bg-surface-secondary px-1 rounded text-primary">&#123;&#123;contact_name&#125;&#125;</span>
+                        <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-on-surface-muted">
+                          <span className="font-mono bg-surface-secondary px-1 rounded text-primary">&#123;&#123;first_name&#125;&#125;</span>
+                          <span className="font-mono bg-surface-secondary px-1 rounded text-primary">&#123;&#123;full_name&#125;&#125;</span>
                           <span className="font-mono bg-surface-secondary px-1 rounded text-primary">&#123;&#123;company_name&#125;&#125;</span>
-                          <span className="font-mono bg-surface-secondary px-1 rounded text-primary">&#123;&#123;material_interest&#125;&#125;</span>
+                          <span className="font-mono bg-surface-secondary px-1 rounded text-primary">&#123;&#123;sender_name&#125;&#125;</span>
                         </div>
                       </div>
                       <textarea
@@ -907,6 +1074,88 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         className="w-full rounded-md border border-border bg-surface p-2.5 text-[12.5px] leading-relaxed text-on-surface focus:border-primary focus:outline-none"
                       />
                     </div>
+
+                    {/* Combined Campaign Outcome Automation Rules */}
+                    {campaignType === 'combined' && (
+                      <div className="mt-2 rounded-lg border border-border bg-surface-elevated p-3 space-y-2">
+                        <div>
+                          <div className="text-[12px] font-semibold text-on-surface">
+                            Post-Call Outcome Email Automation Rules
+                          </div>
+                          <p className="text-[11px] text-on-surface-variant">
+                            Configure which call outcomes automatically trigger an email template. Calling &amp; email status are tracked independently per lead.
+                          </p>
+                        </div>
+                        <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                          {AUTOMATION_OUTCOME_META.map((meta) => {
+                            const rule = automationRules[meta.key] || {
+                              enabled: meta.defaultEnabled,
+                              action: meta.defaultAction,
+                              templateId: null,
+                            };
+                            const isLockedSuppress = meta.key === 'do_not_call';
+                            return (
+                              <div
+                                key={meta.key}
+                                className="grid grid-cols-1 sm:grid-cols-12 items-center gap-2 rounded-md border border-border/70 bg-surface px-2.5 py-1.5 text-[11.5px]"
+                              >
+                                <div className="sm:col-span-5">
+                                  <div className="font-medium text-on-surface">{meta.label}</div>
+                                  <div className="text-[10.5px] text-on-surface-muted truncate">{meta.description}</div>
+                                </div>
+                                <div className="sm:col-span-3">
+                                  <select
+                                    disabled={isLockedSuppress}
+                                    value={rule.action === 'send_template' && !rule.enabled ? 'none' : rule.action}
+                                    onChange={(e) => {
+                                      const val = e.target.value as 'send_template' | 'none' | 'suppress';
+                                      setAutomationRules((prev) => ({
+                                        ...prev,
+                                        [meta.key]: {
+                                          ...rule,
+                                          action: val,
+                                          enabled: val !== 'none',
+                                        },
+                                      }));
+                                    }}
+                                    className="w-full h-7 rounded border border-border bg-surface-elevated px-1.5 text-[11px] text-on-surface disabled:opacity-60"
+                                  >
+                                    <option value="send_template">Send Template</option>
+                                    <option value="none">Do Not Email</option>
+                                    <option value="suppress">Suppress / DNC</option>
+                                  </select>
+                                </div>
+                                <div className="sm:col-span-4">
+                                  {rule.action === 'send_template' && rule.enabled ? (
+                                    <select
+                                      value={rule.templateId || ''}
+                                      onChange={(e) =>
+                                        setAutomationRules((prev) => ({
+                                          ...prev,
+                                          [meta.key]: { ...rule, templateId: e.target.value || null },
+                                        }))
+                                      }
+                                      className="w-full h-7 rounded border border-border bg-surface-elevated px-1.5 text-[11px] text-on-surface"
+                                    >
+                                      <option value="">Use Campaign Default Template</option>
+                                      {savedTemplates.map((t) => (
+                                        <option key={t.id} value={t.id}>
+                                          {t.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <span className="text-[10.5px] text-on-surface-muted">
+                                      {rule.action === 'suppress' ? 'Auto-suppressed' : 'No email sent'}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

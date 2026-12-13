@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import Link from 'next/link';
 import type { Campaign, CampaignStatus } from '@/types';
 
 interface SecondaryCampaignsListProps {
@@ -40,9 +41,11 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
   onRestoreCampaign,
   onDeleteCampaign,
 }) => {
-  const [activeFilter, setActiveFilter] = useState<'all' | 'running' | 'scheduled' | 'paused' | 'completed' | 'draft' | 'archived'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'running' | 'scheduled' | 'paused' | 'completed' | 'draft' | 'cancelled' | 'failed' | 'archived'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'calling' | 'email' | 'combined'>('all');
+  const [dateFilter, setDateFilter] = useState<'all' | 'today' | '7d' | '30d'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<'created' | 'name' | 'progress' | 'leads'>('created');
+  const [sortBy, setSortBy] = useState<'created_desc' | 'created_asc' | 'name' | 'progress' | 'leads'>('created_desc');
 
   const counts = useMemo(() => {
     return {
@@ -67,6 +70,24 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
       }
     }
 
+    if (typeFilter !== 'all') {
+      result = result.filter((c) => (c.campaignType || 'calling') === typeFilter);
+    }
+
+    if (dateFilter !== 'all') {
+      const now = Date.now();
+      const cutoff =
+        dateFilter === 'today'
+          ? now - 24 * 60 * 60 * 1000
+          : dateFilter === '7d'
+            ? now - 7 * 24 * 60 * 60 * 1000
+            : now - 30 * 24 * 60 * 60 * 1000;
+      result = result.filter((c) => {
+        const ts = c.createdAt ? new Date(c.createdAt).getTime() : 0;
+        return ts >= cutoff;
+      });
+    }
+
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter(
@@ -78,11 +99,14 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
       if (sortBy === 'name') return a.name.localeCompare(b.name);
       if (sortBy === 'progress') return b.progressPercent - a.progressPercent;
       if (sortBy === 'leads') return b.leadCount - a.leadCount;
-      return 0;
+      const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      if (sortBy === 'created_asc') return ta - tb;
+      return tb - ta;
     });
 
     return result;
-  }, [campaigns, activeFilter, searchQuery, sortBy]);
+  }, [campaigns, activeFilter, typeFilter, dateFilter, searchQuery, sortBy]);
 
   const getStatusBadge = (status: CampaignStatus) => {
     if (status === 'running' || status === 'live') {
@@ -146,7 +170,44 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by campaign type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as any)}
+            className="px-2.5 py-1.5 rounded-md bg-surface-elevated text-[12.5px] border border-border text-on-surface focus:outline-none focus:border-primary"
+          >
+            <option value="all">All Types</option>
+            <option value="calling">AI Calling</option>
+            <option value="email">Email</option>
+            <option value="combined">Combined</option>
+          </select>
+
+          <select
+            aria-label="Filter by date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value as any)}
+            className="px-2.5 py-1.5 rounded-md bg-surface-elevated text-[12.5px] border border-border text-on-surface focus:outline-none focus:border-primary"
+          >
+            <option value="all">All Dates</option>
+            <option value="today">Today</option>
+            <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+          </select>
+
+          <select
+            aria-label="Sort campaigns"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="px-2.5 py-1.5 rounded-md bg-surface-elevated text-[12.5px] border border-border text-on-surface focus:outline-none focus:border-primary"
+          >
+            <option value="created_desc">Newest First</option>
+            <option value="created_asc">Oldest First</option>
+            <option value="name">Name (A–Z)</option>
+            <option value="progress">Highest Progress</option>
+            <option value="leads">Most Leads</option>
+          </select>
+
           <input
             type="text"
             value={searchQuery}
@@ -216,17 +277,18 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
                 />
               </th>
               <th className="py-3.5 px-4">Campaign</th>
+              <th className="py-3.5 px-3">Type</th>
               <th className="py-3.5 px-4">Status</th>
               <th className="py-3.5 px-4">Progress</th>
               <th className="py-3.5 px-4">Leads</th>
-              <th className="py-3.5 px-4">Agent</th>
+              <th className="py-3.5 px-4">Agent / Sender</th>
               <th className="py-3.5 px-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {filteredCampaigns.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-8 text-center text-on-surface-variant text-[14px]">
+                <td colSpan={8} className="py-8 text-center text-on-surface-variant text-[14px]">
                   No campaigns match the selected filter.
                 </td>
               </tr>
@@ -245,7 +307,23 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
                       />
                     </td>
                     <td className="py-3.5 px-4 font-semibold text-on-surface">
-                      {camp.name}
+                      <Link href={`/campaigns/${camp.id}`} className="hover:text-primary hover:underline">
+                        {camp.name}
+                      </Link>
+                      {camp.createdAt && (
+                        <div className="text-[11px] font-normal text-on-surface-muted">
+                          {new Date(camp.createdAt).toLocaleDateString()}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-primary/15 text-primary capitalize">
+                        {camp.campaignType === 'email'
+                          ? 'Email'
+                          : camp.campaignType === 'combined'
+                            ? 'Combined'
+                            : 'Calling'}
+                      </span>
                     </td>
                     <td className="py-3.5 px-4">
                       {getStatusBadge(camp.status)}
@@ -266,11 +344,13 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
                     <td className="py-3.5 px-4 font-medium text-on-surface">
                       {camp.completedLeads} / {camp.leadCount}
                     </td>
-                    <td className="py-3.5 px-4 text-on-surface-variant">
-                      {camp.agentName}
+                    <td className="py-3.5 px-4 text-on-surface-variant text-[12.5px]">
+                      {camp.campaignType === 'email'
+                        ? camp.emailSenderAddress || camp.emailSenderName || 'Resend Email'
+                        : camp.agentName}
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      <div className="inline-flex items-center gap-2">
+                      <div className="inline-flex items-center gap-1.5">
                         {camp.status === 'running' && (
                           <button
                             onClick={() => onPauseCampaign?.(camp)}
@@ -295,11 +375,17 @@ export const SecondaryCampaignsList: React.FC<SecondaryCampaignsListProps> = ({
                             Start
                           </button>
                         )}
+                        <Link
+                          href={`/campaigns/${camp.id}`}
+                          className="px-2.5 py-1 rounded text-[12px] font-semibold bg-surface-elevated hover:bg-surface-secondary text-primary border border-primary/30"
+                        >
+                          Open
+                        </Link>
                         <button
                           onClick={() => onViewCampaignDetails?.(camp)}
                           className="px-2.5 py-1 rounded text-[12px] font-semibold bg-surface-elevated hover:bg-surface-secondary text-on-surface border border-border"
                         >
-                          Details
+                          Quick View
                         </button>
                         {camp.status === 'archived' ? (
                           <button

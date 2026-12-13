@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Icon } from '@/lib/ui/icons';
 import { ProviderGatewayCards } from '@/features/settings/ProviderGatewayCards';
+import { RetellStatusCard } from '@/features/settings/RetellStatusCard';
 
 export function IntegrationsPanel() {
   const [webhookUrl, setWebhookUrl] = useState('');
@@ -10,6 +11,8 @@ export function IntegrationsPanel() {
 
   return (
     <div className="flex flex-col gap-6">
+      <RetellStatusCard />
+
       <div className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-6 shadow-sm">
         <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
           <div>

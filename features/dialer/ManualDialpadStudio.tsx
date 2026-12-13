@@ -133,7 +133,7 @@ export const ManualDialpadStudio: React.FC = () => {
           setSelectedCallerId(list[0].e164);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       mounted = false;
     };
@@ -165,7 +165,7 @@ export const ManualDialpadStudio: React.FC = () => {
           setPhoneNumber(row.phone);
         }
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => {
         if (!cancelled) setLoadingLead(false);
       });
@@ -273,14 +273,14 @@ export const ManualDialpadStudio: React.FC = () => {
               setActiveSession((prev) =>
                 prev
                   ? {
-                      ...prev,
-                      retellCallId: serverCall.retell_call_id || prev.retellCallId,
-                      connectedAt: serverCall.connected_at || prev.connectedAt,
-                      ringingDurationSeconds: serverCall.ringing_duration_seconds ?? prev.ringingDurationSeconds,
-                      finalDurationSeconds: Number(serverCall.duration_seconds || 0),
-                      outcome: serverCall.outcome || prev.outcome,
-                      failureReason: serverCall.failure_reason || serverCall.disconnection_reason || prev.failureReason,
-                    }
+                    ...prev,
+                    retellCallId: serverCall.retell_call_id || prev.retellCallId,
+                    connectedAt: serverCall.connected_at || prev.connectedAt,
+                    ringingDurationSeconds: serverCall.ringing_duration_seconds ?? prev.ringingDurationSeconds,
+                    finalDurationSeconds: Number(serverCall.duration_seconds || 0),
+                    outcome: serverCall.outcome || prev.outcome,
+                    failureReason: serverCall.failure_reason || serverCall.disconnection_reason || prev.failureReason,
+                  }
                   : prev
               );
 
@@ -457,7 +457,7 @@ export const ManualDialpadStudio: React.FC = () => {
             });
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     } else {
       setLinkedLead(null);
     }

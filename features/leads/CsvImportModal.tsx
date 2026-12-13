@@ -105,10 +105,10 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
       prev.map((m) =>
         m.csvHeader === csvHeader
           ? {
-              ...m,
-              systemField: newField,
-              statusLabel: newField === 'do_not_map' ? 'Ignore' : 'Matched',
-            }
+            ...m,
+            systemField: newField,
+            statusLabel: newField === 'do_not_map' ? 'Ignore' : 'Matched',
+          }
           : m
       )
     );
@@ -254,18 +254,16 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
             <button
               type="button"
               onClick={() => setStep(1)}
-              className={`py-2.5 px-3 flex items-center justify-center gap-2 transition-colors ${
-                step === 1
-                  ? 'bg-primary text-on-primary font-bold'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
+              className={`py-2.5 px-3 flex items-center justify-center gap-2 transition-colors ${step === 1
+                ? 'bg-primary text-on-primary font-bold'
+                : 'text-on-surface-variant hover:text-on-surface'
+                }`}
             >
               <span
-                className={`w-4 h-4 rounded-full font-bold flex items-center justify-center text-[10px] ${
-                  step === 1
-                    ? 'bg-on-primary text-primary'
-                    : 'bg-surface-secondary text-on-surface'
-                }`}
+                className={`w-4 h-4 rounded-full font-bold flex items-center justify-center text-[10px] ${step === 1
+                  ? 'bg-on-primary text-primary'
+                  : 'bg-surface-secondary text-on-surface'
+                  }`}
               >
                 {step > 1 ? '✓' : '1'}
               </span>
@@ -278,18 +276,16 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                 if (csvContent) setStep(2);
               }}
               disabled={!csvContent}
-              className={`py-2.5 px-3 flex items-center justify-center gap-2 transition-colors ${
-                step === 2
-                  ? 'bg-primary text-on-primary font-bold'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
+              className={`py-2.5 px-3 flex items-center justify-center gap-2 transition-colors ${step === 2
+                ? 'bg-primary text-on-primary font-bold'
+                : 'text-on-surface-variant hover:text-on-surface'
+                }`}
             >
               <span
-                className={`w-4 h-4 rounded-full font-bold flex items-center justify-center text-[10px] ${
-                  step === 2
-                    ? 'bg-on-primary text-primary'
-                    : 'bg-surface-secondary text-on-surface'
-                }`}
+                className={`w-4 h-4 rounded-full font-bold flex items-center justify-center text-[10px] ${step === 2
+                  ? 'bg-on-primary text-primary'
+                  : 'bg-surface-secondary text-on-surface'
+                  }`}
               >
                 {step > 2 ? '✓' : '2'}
               </span>
@@ -302,18 +298,16 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                 if (csvContent) handleGoToPreview();
               }}
               disabled={!csvContent}
-              className={`py-2.5 px-3 flex items-center justify-center gap-2 transition-colors ${
-                step === 3
-                  ? 'bg-primary text-on-primary font-bold'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
+              className={`py-2.5 px-3 flex items-center justify-center gap-2 transition-colors ${step === 3
+                ? 'bg-primary text-on-primary font-bold'
+                : 'text-on-surface-variant hover:text-on-surface'
+                }`}
             >
               <span
-                className={`w-4 h-4 rounded-full font-bold flex items-center justify-center text-[10px] ${
-                  step === 3
-                    ? 'bg-on-primary text-primary'
-                    : 'bg-surface-secondary text-on-surface'
-                }`}
+                className={`w-4 h-4 rounded-full font-bold flex items-center justify-center text-[10px] ${step === 3
+                  ? 'bg-on-primary text-primary'
+                  : 'bg-surface-secondary text-on-surface'
+                  }`}
               >
                 3
               </span>
@@ -465,11 +459,10 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                             {row.systemField !== 'do_not_map' ? (
                               <div className="flex items-center gap-1.5">
                                 <span
-                                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                                    row.confidence >= 80
-                                      ? 'bg-success/15 text-success border border-success/30'
-                                      : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30'
-                                  }`}
+                                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${row.confidence >= 80
+                                    ? 'bg-success/15 text-success border border-success/30'
+                                    : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30'
+                                    }`}
                                 >
                                   {row.confidence >= 80 ? 'Matched' : 'Manual Review'} ({row.confidence}%)
                                 </span>
@@ -650,15 +643,14 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                               </td>
                               <td className="py-1.5 px-2">
                                 <span
-                                  className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                                    prob.issueType === 'dnc_protected'
-                                      ? 'bg-error-surface text-error'
-                                      : prob.issueType === 'invalid_data'
+                                  className={`px-2 py-0.5 rounded text-[11px] font-medium ${prob.issueType === 'dnc_protected'
+                                    ? 'bg-error-surface text-error'
+                                    : prob.issueType === 'invalid_data'
                                       ? 'bg-error-surface text-error'
                                       : prob.issueType === 'duplicate_csv'
-                                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                      : 'bg-surface-secondary text-on-surface'
-                                  }`}
+                                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                        : 'bg-surface-secondary text-on-surface'
+                                    }`}
                                 >
                                   {prob.issue}
                                 </span>
@@ -700,11 +692,10 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
             <div className="flex flex-col items-center justify-center py-6 gap-4 text-center">
               {importResult.inserted === 0 && importResult.updated === 0 ? (
                 <>
-                  <div className={`w-14 h-14 rounded-full flex items-center justify-center border ${
-                    importResult.skipped > 0 && importResult.invalid === 0
-                      ? 'bg-success/20 text-success border-success/30'
-                      : 'bg-amber-500/20 text-amber-500 border-amber-500/30'
-                  }`}>
+                  <div className={`w-14 h-14 rounded-full flex items-center justify-center border ${importResult.skipped > 0 && importResult.invalid === 0
+                    ? 'bg-success/20 text-success border-success/30'
+                    : 'bg-amber-500/20 text-amber-500 border-amber-500/30'
+                    }`}>
                     <Icon name={importResult.skipped > 0 && importResult.invalid === 0 ? 'verified' : 'info'} size={32} className="font-bold" />
                   </div>
 
@@ -743,9 +734,8 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                     <span className="text-[14px] text-on-surface-variant max-w-md">
                       {importResult.inserted === 0 && importResult.skipped > 0
                         ? `All ${importResult.skipped} contacts are already saved in your CRM. Existing contacts were preserved without creating duplicates.`
-                        : `${importResult.inserted} leads successfully saved to database.${
-                            importResult.skipped > 0 ? ` (${importResult.skipped} duplicates skipped)` : ''
-                          }${importResult.invalid > 0 ? ` (${importResult.invalid} invalid)` : ''}`}
+                        : `${importResult.inserted} leads successfully saved to database.${importResult.skipped > 0 ? ` (${importResult.skipped} duplicates skipped)` : ''
+                        }${importResult.invalid > 0 ? ` (${importResult.invalid} invalid)` : ''}`}
                     </span>
                     {importResult.jobId && (
                       <div className="mt-1">
@@ -813,15 +803,15 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                     {(importResult.matchedExistingLeads && importResult.matchedExistingLeads.length > 0
                       ? importResult.matchedExistingLeads
                       : (importResult.problemRows || [])
-                          .filter((p) => p.issueType === 'duplicate_database')
-                          .map((p) => ({
-                            id: p.matchedLeadId || '',
-                            name: p.name,
-                            company: p.company,
-                            phone: p.phone !== 'None' ? p.phone : '',
-                            email: p.email !== 'None' ? p.email : '',
-                            matchReason: p.details || 'Existing Lead',
-                          }))
+                        .filter((p) => p.issueType === 'duplicate_database')
+                        .map((p) => ({
+                          id: p.matchedLeadId || '',
+                          name: p.name,
+                          company: p.company,
+                          phone: p.phone !== 'None' ? p.phone : '',
+                          email: p.email !== 'None' ? p.email : '',
+                          matchReason: p.details || 'Existing Lead',
+                        }))
                     ).map((lead, idx) => (
                       <div key={lead.id || idx} className="px-3.5 py-2 flex items-center justify-between text-xs hover:bg-surface-secondary/50">
                         <div className="flex flex-col">

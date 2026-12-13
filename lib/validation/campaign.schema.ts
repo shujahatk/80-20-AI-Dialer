@@ -1,5 +1,14 @@
 import { z } from 'zod';
 
+export const campaignTypeSchema = z.enum(['calling', 'email', 'combined']);
+export type CampaignType = z.infer<typeof campaignTypeSchema>;
+
+export const campaignAutomationRuleSchema = z.object({
+  action: z.enum(['send_template', 'suppress', 'none']).default('none'),
+  templateId: z.string().optional().nullable(),
+  templateKey: z.enum(['no_answer', 'qualified', 'rejected']).optional().nullable(),
+});
+
 export const campaignStatusSchema = z.enum([
   'draft',
   'ready',
@@ -9,14 +18,21 @@ export const campaignStatusSchema = z.enum([
   'running',
   'completed',
   'cancelled',
+  'failed',
 ]);
 export type CampaignStatusType = z.infer<typeof campaignStatusSchema>;
 
 export const campaignCreateSchema = z.object({
   name: z.string().min(2, 'Campaign name must be at least 2 characters').max(150),
   description: z.string().max(500).optional().default(''),
+  campaignType: campaignTypeSchema.optional().default('calling'),
   status: campaignStatusSchema.default('draft'),
   aiAgentId: z.string().optional().nullable(),
+  emailTemplateId: z.string().optional().nullable(),
+  emailSenderName: z.string().max(120).optional().nullable(),
+  emailSenderAddress: z.string().max(254).optional().nullable(),
+  emailReplyTo: z.string().max(254).optional().nullable(),
+  automationRules: z.record(z.string(), campaignAutomationRuleSchema).optional().nullable(),
   timezone: z.string().default('UTC'),
   callingDays: z.array(z.number().int().min(0).max(7)).default([0, 1, 2, 3, 4, 5, 6]),
   startDate: z.string().optional().nullable(),

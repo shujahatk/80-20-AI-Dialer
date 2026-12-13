@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
     const [messagesRes, jobsRes] = await Promise.all([
       db
         .from('email_messages')
-        .select('id, to_email, from_email, subject, status, category, resend_id, accepted_at, delivered_at, last_error, created_at, lead_id, campaign_id')
+        .select('id, to_email, from_email, subject, status, category, resend_id, sender_name, template_name, accepted_at, delivered_at, opened_at, clicked_at, complained_at, last_error, created_at, lead_id, campaign_id')
         .eq('organization_id', auth.organizationId)
         .order('created_at', { ascending: false })
         .limit(300),
@@ -83,8 +83,13 @@ export async function GET(request: NextRequest) {
         status: m.status,
         category: m.category,
         resendId: m.resend_id,
+        senderName: m.sender_name || null,
+        templateName: m.template_name || null,
         acceptedAt: m.accepted_at,
         deliveredAt: m.delivered_at,
+        openedAt: m.opened_at || null,
+        clickedAt: m.clicked_at || null,
+        complainedAt: m.complained_at || null,
         bouncedAt: m.bounced_at || null,
         lastError: sanitizeUserError(m.last_error),
         createdAt: m.created_at,

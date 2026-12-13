@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
 import { CampaignSchedulerService } from '@/services/campaigns/campaign-scheduler.service';
+import { EmailCampaignService } from '@/services/email/email-campaign.service';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { sanitizeError } from '@/lib/errors';
 
@@ -40,10 +41,19 @@ export async function POST(req: NextRequest) {
       maxDispatchesPerCampaign: 2,
     });
 
+    const emailCampaignService = new EmailCampaignService(supabase as any);
+    const emailCampaigns = await emailCampaignService.processAllRunningEmailCampaigns({
+      organizationId: auth.organizationId,
+      batchSize: 15,
+    });
+
     return NextResponse.json({
       success: true,
       throttled: false,
-      data: summary,
+      data: {
+        ...summary,
+        emailCampaigns,
+      },
     });
   } catch (error: unknown) {
     const err = sanitizeError(error);

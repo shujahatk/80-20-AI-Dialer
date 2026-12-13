@@ -69,15 +69,16 @@ export function isWithinCallingWindow(options: CallingWindowCheckOptions): Calli
     const minute = parts.find((p) => p.type === 'minute')?.value.padStart(2, '0') ?? '00';
     const localTime = `${hour}:${minute}`;
 
-    // 1. Check if allowed day of week
-    if (!callingDays.includes(localDay)) {
+    // 1. Check if allowed day of week (normalize JS Sunday=0 -> ISO Sunday=7)
+    const normalizedCallingDays = callingDays.map((d) => (d === 0 ? 7 : d));
+    if (!normalizedCallingDays.includes(localDay)) {
       return {
         isWithinWindow: false,
         effectiveTimezone,
         localTime,
         localDay,
         localDayName: dayName,
-        reasonBlocked: `Today (${dayName}) is outside permitted calling days (${callingDays.map((d) => DAY_NAMES[d - 1]).join(', ')})`,
+        reasonBlocked: `Today (${dayName}) is outside permitted calling days (${normalizedCallingDays.map((d) => DAY_NAMES[d - 1] || String(d)).join(', ')})`,
       };
     }
 

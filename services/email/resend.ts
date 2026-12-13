@@ -30,6 +30,8 @@ export function parseResendWebhook(payload: unknown): ResendDeliveryNotice | nul
   const allowed = [
     'email.sent',
     'email.delivered',
+    'email.opened',
+    'email.clicked',
     'email.delivery_delayed',
     'email.bounced',
     'email.complained',

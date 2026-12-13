@@ -55,13 +55,14 @@ export interface HydratedCampaignDetails extends Campaign {
  * Authoritative Campaign State Machine Transitions.
  */
 const VALID_TRANSITIONS: Record<CampaignStatusType, CampaignStatusType[]> = {
-  draft: ['ready', 'running', 'scheduled', 'paused', 'archived', 'cancelled'],
-  ready: ['running', 'paused', 'archived', 'completed', 'cancelled'],
-  scheduled: ['ready', 'running', 'cancelled', 'archived'],
-  running: ['ready', 'paused', 'completed', 'cancelled', 'archived'],
-  paused: ['ready', 'running', 'completed', 'cancelled', 'archived'],
+  draft: ['ready', 'running', 'scheduled', 'paused', 'archived', 'cancelled', 'failed'],
+  ready: ['running', 'paused', 'archived', 'completed', 'cancelled', 'failed'],
+  scheduled: ['ready', 'running', 'cancelled', 'archived', 'failed'],
+  running: ['ready', 'paused', 'completed', 'cancelled', 'archived', 'failed'],
+  paused: ['ready', 'running', 'completed', 'cancelled', 'archived', 'failed'],
   completed: ['archived'],
   cancelled: ['archived'],
+  failed: ['draft', 'ready', 'running', 'archived'],
   archived: ['ready', 'draft'],
 };
 
@@ -141,9 +142,31 @@ export class CampaignsService {
       id: row.id,
       name: row.name,
       description: row.description ?? '',
+      campaignType: ((row as any).campaign_type || 'calling') as any,
       status: row.status as CampaignStatus,
+      emailCampaignStatus: (row as any).email_campaign_status || 'idle',
+      emailTemplateId: (row as any).email_template_id ?? null,
+      emailSenderName: (row as any).email_sender_name ?? null,
+      emailSenderAddress: (row as any).email_sender_address ?? null,
+      emailReplyTo: (row as any).email_reply_to ?? null,
+      automationRules: ((row as any).automation_rules as Record<string, any>) ?? null,
+      createdAt: row.created_at ?? null,
+      createdBy: row.created_by ?? null,
       leadCount: metrics.totalLeads,
       completedLeads: metrics.completed,
+      attemptedLeads: metrics.attempted,
+      remainingLeads: metrics.remaining,
+      connectedLeads: metrics.connected,
+      qualifiedLeads: metrics.qualified,
+      failedLeads: metrics.failed,
+      emailsQueued: metrics.emailsQueued ?? 0,
+      emailsSent: metrics.emailsSent ?? 0,
+      emailsDelivered: metrics.emailsDelivered ?? 0,
+      emailsOpened: metrics.emailsOpened ?? 0,
+      emailsClicked: metrics.emailsClicked ?? 0,
+      emailsBounced: metrics.emailsBounced ?? 0,
+      emailsFailed: metrics.emailsFailed ?? 0,
+      emailsSuppressed: metrics.emailsSuppressed ?? 0,
       progressPercent: metrics.progressPercent,
       agentId: row.agent_id ?? row.ai_agent_id ?? 'ag_rachel',
       agentName: 'Astra (Autonomous Telephony Voice)',
@@ -197,7 +220,17 @@ export class CampaignsService {
 
   async getCampaigns(
     organizationId?: string,
-    options: { status?: string; search?: string; limit?: number; offset?: number } = {}
+    options: {
+      status?: string;
+      campaignType?: string;
+      search?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      sortBy?: 'created_at' | 'name' | 'status';
+      sortOrder?: 'asc' | 'desc';
+      limit?: number;
+      offset?: number;
+    } = {}
   ): Promise<{ campaigns: Campaign[]; totalCount: number; counts?: { archived: number; active: number } }> {
     const orgId = organizationId ?? this.defaultOrgId;
     const [{ campaigns: rows, totalCount }, counts] = await Promise.all([
@@ -297,8 +330,14 @@ export class CampaignsService {
       organization_id: orgId,
       name: validated.name,
       description: validated.description,
+      campaign_type: validated.campaignType || 'calling',
       status: validated.status,
-      ai_agent_id: validated.aiAgentId || null,
+      ai_agent_id: validated.campaignType === 'email' ? null : validated.aiAgentId || null,
+      email_template_id: validated.emailTemplateId || null,
+      email_sender_name: validated.emailSenderName || null,
+      email_sender_address: validated.emailSenderAddress || null,
+      email_reply_to: validated.emailReplyTo || null,
+      automation_rules: validated.automationRules || {},
       timezone: validated.timezone,
       calling_days: validated.callingDays,
       start_date: validated.startDate || null,

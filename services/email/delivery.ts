@@ -7,6 +7,8 @@ export interface ResendDeliveryNotice {
   type:
     | 'email.sent'
     | 'email.delivered'
+    | 'email.opened'
+    | 'email.clicked'
     | 'email.delivery_delayed'
     | 'email.bounced'
     | 'email.complained'
@@ -18,7 +20,14 @@ export interface ResendDeliveryNotice {
 }
 
 type DeliveryStore = EmailStore &
-  Pick<MemoryEmailStore, 'findMessageByResendId' | 'recordEvent' | 'addSuppression' | 'recordUnsubscribe'>;
+  Pick<MemoryEmailStore, 'findMessageByResendId' | 'recordEvent' | 'addSuppression' | 'recordUnsubscribe'> & {
+    syncEnrollmentByResendId?: (
+      resendId: string,
+      eventType: ResendDeliveryNotice['type'],
+      occurredAt: string,
+      errorMessage?: string | null
+    ) => Promise<void>;
+  };
 
 const MESSAGE_STATUS: Partial<Record<ResendDeliveryNotice['type'], MessageStatus>> = {
   'email.sent': 'accepted',
@@ -73,6 +82,31 @@ export async function applyResendDelivery(
     return { applied: true, duplicate: false };
   }
 
+  if (notice.type === 'email.opened' || notice.type === 'email.clicked') {
+    await store.updateMessage(
+      message.id,
+      {
+        openedAt: notice.type === 'email.opened' ? (message.openedAt || notice.occurredAt) : message.openedAt,
+        clickedAt: notice.type === 'email.clicked' ? (message.clickedAt || notice.occurredAt) : message.clickedAt,
+        deliveredAt: message.deliveredAt || notice.occurredAt,
+      },
+      notice.occurredAt
+    );
+    if (store.syncEnrollmentByResendId) {
+      await store.syncEnrollmentByResendId(notice.resendId, notice.type, notice.occurredAt, null);
+    }
+    await store.audit({
+      organizationId: message.organizationId,
+      leadId: message.leadId,
+      callId: message.callId || null,
+      jobId: message.jobId || null,
+      action: notice.type === 'email.opened' ? 'email_opened' : 'email_clicked',
+      detail: { resendId: notice.resendId, source: 'resend_webhook' },
+      createdAt: notice.occurredAt,
+    });
+    return { applied: true, duplicate: false };
+  }
+
   if (notice.type === 'email.delivery_delayed') {
     await store.updateMessage(
       message.id,
@@ -82,11 +116,19 @@ export async function applyResendDelivery(
       },
       notice.occurredAt
     );
+    if (store.syncEnrollmentByResendId) {
+      await store.syncEnrollmentByResendId(
+        notice.resendId,
+        notice.type,
+        notice.occurredAt,
+        'Delivery delayed by recipient mail server'
+      );
+    }
     await store.audit({
       organizationId: message.organizationId,
       leadId: message.leadId,
-      callId: message.callId,
-      jobId: message.jobId,
+      callId: message.callId || null,
+      jobId: message.jobId || null,
       action: notice.type,
       detail: { resendId: notice.resendId, source: 'resend_webhook' },
       createdAt: notice.occurredAt,
@@ -96,17 +138,22 @@ export async function applyResendDelivery(
 
   const status = MESSAGE_STATUS[notice.type];
   if (!status) return { applied: false, duplicate: false };
+  const errDetail = notice.type === 'email.failed' || notice.type === 'email.bounced' ? notice.type : null;
   await store.updateMessage(
     message.id,
     {
       status,
       deliveredAt: notice.type === 'email.delivered' ? notice.occurredAt : message.deliveredAt,
-      lastError: notice.type === 'email.failed' || notice.type === 'email.bounced' ? notice.type : null,
+      complainedAt: notice.type === 'email.complained' ? notice.occurredAt : message.complainedAt,
+      lastError: errDetail,
     },
     notice.occurredAt
   );
+  if (store.syncEnrollmentByResendId) {
+    await store.syncEnrollmentByResendId(notice.resendId, notice.type, notice.occurredAt, errDetail);
+  }
   const jobStatus = JOB_STATUS[notice.type];
-  if (jobStatus) {
+  if (jobStatus && message.jobId) {
     await store.updateJob(message.jobId, { status: jobStatus, lockedAt: null }, notice.occurredAt);
   }
   if (notice.type === 'email.bounced') {

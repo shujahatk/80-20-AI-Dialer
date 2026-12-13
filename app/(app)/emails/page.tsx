@@ -31,8 +31,17 @@ import {
 import { PageShell } from '@/components/ui/page-shell';
 import { Badge } from '@/components/ui/badge';
 import { authenticatedFetch } from '@/lib/api/client';
+import dynamic from 'next/dynamic';
 import { OutcomeTemplatesEditor } from '@/features/emails/OutcomeTemplatesEditor';
 import { SupplierRepliesInbox } from '@/features/emails/SupplierRepliesInbox';
+import { EmailSenderSettingsPanel } from '@/features/emails/EmailSenderSettingsPanel';
+import { EmailTemplatesManager } from '@/features/emails/EmailTemplatesManager';
+import { EmailCampaignsTab } from '@/features/emails/EmailCampaignsTab';
+
+const NewCampaignModal = dynamic(
+  () => import('@/features/campaigns/NewCampaignModal').then((m) => m.NewCampaignModal),
+  { ssr: false }
+);
 
 interface LeadItem {
   id: string;
@@ -84,7 +93,12 @@ interface EmailHistoryItem {
 }
 
 export default function EmailWorkspacePage() {
-  const [activeTab, setActiveTab] = useState<'templates' | 'compose' | 'replies' | 'history'>('templates');
+  const [activeTab, setActiveTab] = useState<
+    'email_campaigns' | 'templates' | 'compose' | 'replies' | 'history' | 'settings'
+  >('email_campaigns');
+  const [templateSubTab, setTemplateSubTab] = useState<'library' | 'outcomes'>('library');
+  const [showNewEmailCampaignModal, setShowNewEmailCampaignModal] = useState<boolean>(false);
+  const [emailCampaignsRefreshKey, setEmailCampaignsRefreshKey] = useState<number>(0);
   const [mode, setMode] = useState<'mode_a_uploaded' | 'mode_b_generated'>('mode_a_uploaded');
 
   // Campaigns & Leads Data
@@ -457,13 +471,23 @@ export default function EmailWorkspacePage() {
           <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface p-1">
             <button
               type="button"
+              onClick={() => setActiveTab('email_campaigns')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
+                activeTab === 'email_campaigns' ? 'bg-primary/15 text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <Megaphone className="h-3.5 w-3.5" />
+              <span>Email Campaigns</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('templates')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
                 activeTab === 'templates' ? 'bg-primary/15 text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              <Mail className="h-3.5 w-3.5" />
-              <span>Outcome Templates</span>
+              <FileText className="h-3.5 w-3.5" />
+              <span>Templates</span>
             </button>
             <button
               type="button"
@@ -493,7 +517,17 @@ export default function EmailWorkspacePage() {
               }`}
             >
               <Clock className="h-3.5 w-3.5" />
-              <span>Delivery History ({historyCounts.total})</span>
+              <span>Email History ({historyCounts.total})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
+                activeTab === 'settings' ? 'bg-primary/15 text-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Email Settings</span>
             </button>
           </div>
 
@@ -535,8 +569,75 @@ export default function EmailWorkspacePage() {
         </div>
       )}
 
-      {/* TAB 0: OUTCOME TEMPLATES */}
-      {activeTab === 'templates' && <OutcomeTemplatesEditor />}
+      {/* TAB: EMAIL CAMPAIGNS */}
+      {activeTab === 'email_campaigns' && (
+        <div className="mt-6">
+          <EmailCampaignsTab
+            key={emailCampaignsRefreshKey}
+            onCreateEmailCampaign={() => setShowNewEmailCampaignModal(true)}
+          />
+        </div>
+      )}
+
+      {/* TAB: TEMPLATES (Campaign Template Library + Outcome Templates) */}
+      {activeTab === 'templates' && (
+        <div className="mt-6 space-y-4">
+          <div className="flex items-center gap-2 border-b border-border pb-3">
+            <button
+              type="button"
+              onClick={() => setTemplateSubTab('library')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                templateSubTab === 'library'
+                  ? 'bg-primary text-on-primary'
+                  : 'bg-surface border border-border text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Campaign Email Templates
+            </button>
+            <button
+              type="button"
+              onClick={() => setTemplateSubTab('outcomes')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                templateSubTab === 'outcomes'
+                  ? 'bg-primary text-on-primary'
+                  : 'bg-surface border border-border text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Automated Outcome Templates
+            </button>
+          </div>
+          {templateSubTab === 'library' ? (
+            <EmailTemplatesManager
+              sampleLeads={leads.map((l) => ({
+                id: l.id,
+                name: l.name,
+                company: l.company,
+                email: l.email,
+              }))}
+            />
+          ) : (
+            <OutcomeTemplatesEditor />
+          )}
+        </div>
+      )}
+
+      {/* TAB: EMAIL SETTINGS */}
+      {activeTab === 'settings' && (
+        <div className="mt-6">
+          <EmailSenderSettingsPanel />
+        </div>
+      )}
+
+      <NewCampaignModal
+        isOpen={showNewEmailCampaignModal}
+        defaultType="email"
+        onClose={() => setShowNewEmailCampaignModal(false)}
+        onCreated={() => {
+          setShowNewEmailCampaignModal(false);
+          setEmailCampaignsRefreshKey((k) => k + 1);
+          loadCampaigns();
+        }}
+      />
 
       {/* TAB 1b: SUPPLIER REPLIES & UNMATCHED INBOX */}
       {activeTab === 'replies' && (

@@ -104,18 +104,16 @@ export const CallbacksQueueStudio: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setStatusFilter('pending')}
-                className={`rounded-md px-3 py-1 font-medium transition-colors ${
-                  statusFilter === 'pending' ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'
-                }`}
+                className={`rounded-md px-3 py-1 font-medium transition-colors ${statusFilter === 'pending' ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
               >
                 Pending
               </button>
               <button
                 type="button"
                 onClick={() => setStatusFilter('all')}
-                className={`rounded-md px-3 py-1 font-medium transition-colors ${
-                  statusFilter === 'all' ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'
-                }`}
+                className={`rounded-md px-3 py-1 font-medium transition-colors ${statusFilter === 'all' ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
               >
                 All history
               </button>

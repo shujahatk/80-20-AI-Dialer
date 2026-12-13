@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
 import { CampaignsService } from '@/services/campaigns/campaigns.service';
+import { EmailCampaignService } from '@/services/email/email-campaign.service';
 import { campaignActionSchema } from '@/lib/validation';
 import { sanitizeError } from '@/lib/errors';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
@@ -25,6 +26,31 @@ export async function POST(
 
     const body = await req.json();
     const { action, scheduledAt } = campaignActionSchema.parse(body);
+
+    const existingCampaign = await service.getCampaignById(id, auth.organizationId);
+    const isStandaloneEmail = existingCampaign?.campaignType === 'email';
+
+    if (isStandaloneEmail && ['start', 'pause', 'resume', 'cancel'].includes(action)) {
+      const emailService = new EmailCampaignService(supabase);
+      let emailBatch = null;
+      if (action === 'start') {
+        emailBatch = await emailService.launchCampaign(id, auth.organizationId, auth.user.id);
+      } else if (action === 'pause') {
+        await emailService.pauseCampaign(id, auth.organizationId, auth.user.id);
+      } else if (action === 'resume') {
+        emailBatch = await emailService.resumeCampaign(id, auth.organizationId, auth.user.id);
+      } else if (action === 'cancel') {
+        await emailService.cancelCampaign(id, auth.organizationId, auth.user.id);
+      }
+      const refreshed = await service.getCampaignById(id, auth.organizationId);
+      return NextResponse.json({
+        success: true,
+        message: `Email campaign successfully ${action}ed`,
+        data: refreshed,
+        emailBatch,
+        warning: emailBatch?.errors?.length ? emailBatch.errors[0] : null,
+      });
+    }
 
     let updated;
     let dispatchResult = null;

@@ -565,7 +565,12 @@ async function runControlledProductionAcceptance() {
 
     assert.ok(resultB);
     assert.notStrictEqual(resultB.claudeAnalysis.qualificationStatus, 'QUALIFIED', 'Insufficient evidence must NEVER mark lead QUALIFIED');
-    assert.ok(['NEEDS_REVIEW', 'NOT_QUALIFIED', 'NOT_INTERESTED'].includes(resultB.claudeAnalysis.qualificationStatus));
+    assert.ok(
+      ['NEEDS_REVIEW', 'NOT_QUALIFIED', 'NOT_INTERESTED', 'WRONG_CONTACT', 'ANSWERED_INCOMPLETE', 'REJECTED', 'CALLBACK_REQUESTED'].includes(
+        resultB.claudeAnalysis.qualificationStatus
+      ),
+      `Unexpected non-qualified status: ${resultB.claudeAnalysis.qualificationStatus}`
+    );
     assert.strictEqual(resultB.claudeAnalysis.desiredOutcomeAchieved, false);
 
     // Ingest Lead B webhook
