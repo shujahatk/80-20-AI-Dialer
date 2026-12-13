@@ -55,7 +55,7 @@ export async function applyResendDelivery(
   const recorded = await store.recordEvent({
     organizationId: message.organizationId,
     messageId: message.id,
-    jobId: message.jobId,
+    jobId: message.jobId || null,
     eventType: notice.type,
     providerEventId: notice.providerEventId,
     payload: { resendId: notice.resendId, recipient: notice.recipient },

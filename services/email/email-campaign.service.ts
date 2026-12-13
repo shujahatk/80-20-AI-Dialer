@@ -879,11 +879,14 @@ export class EmailCampaignService {
       senderEmail?: string;
       replyTo?: string | null;
       signature?: string | null;
+      templateId?: string | null;
+      templateName?: string | null;
+      leadId?: string | null;
       sampleLead?: TemplateVariableContext;
       dryRun?: boolean;
       senderOverride?: ResendSender;
     }
-  ): Promise<{ ok: boolean; resendId?: string; renderedSubject: string; error?: string }> {
+  ): Promise<{ ok: boolean; resendId?: string; messageId?: string | null; renderedSubject: string; error?: string }> {
     if (!isValidEmail(input.toEmail)) {
       return { ok: false, renderedSubject: input.subjectTemplate, error: 'Invalid test recipient email address.' };
     }
@@ -936,21 +939,74 @@ export class EmailCampaignService {
 
     const env = getServerEnv();
     const appUrl = (env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
+    const normalizedTo = normalizeEmail(input.toEmail);
+    const fromHeader = formatFromHeader(senderName, senderEmail);
+    const idempotencyKey = `test_email:${orgId}:${Date.now()}`;
     const res = await sender.send({
-      to: normalizeEmail(input.toEmail),
-      from: formatFromHeader(senderName, senderEmail),
+      to: normalizedTo,
+      from: fromHeader,
       replyTo: replyTo || null,
-      subject: `[TEST] ${rendered.subject}`,
+      subject: rendered.subject,
       html: rendered.htmlBody,
       text: rendered.textBody,
-      idempotencyKey: `test_email:${orgId}:${Date.now()}`,
+      idempotencyKey,
       unsubscribeUrl: `${appUrl}/api/email/unsubscribe?preview=1`,
     });
 
     if (isResendError(res)) {
       return { ok: false, renderedSubject: rendered.subject, error: res.error };
     }
-    return { ok: true, resendId: res.id, renderedSubject: rendered.subject };
+
+    // Persist test email record linked to the lead so CRM Lead Details -> Activity Timeline & webhook delivery tracking work end-to-end
+    let messageId: string | null = null;
+    try {
+      let resolvedLeadId = input.leadId || null;
+      if (!resolvedLeadId) {
+        const { data: matchedLead } = await this.supabase
+          .from('leads')
+          .select('id')
+          .eq('organization_id', orgId)
+          .ilike('email', normalizedTo)
+          .is('deleted_at', null)
+          .limit(1)
+          .maybeSingle();
+        resolvedLeadId = matchedLead?.id || null;
+      }
+      const nowIso = new Date().toISOString();
+      const { data: insertedMsg } = await this.supabase
+        .from('email_messages')
+        .insert({
+          organization_id: orgId,
+          lead_id: resolvedLeadId,
+          campaign_id: null,
+          call_session_id: null,
+          job_id: null,
+          template_id: input.templateId || null,
+          to_email: normalizedTo,
+          from_email: fromHeader,
+          reply_to: replyTo || null,
+          subject: rendered.subject,
+          html_body: rendered.htmlBody,
+          text_body: rendered.textBody,
+          category: 'test_email',
+          sender_name: senderName,
+          template_name: input.templateName || null,
+          resend_id: res.id,
+          idempotency_key: idempotencyKey,
+          status: 'accepted',
+          accepted_at: nowIso,
+          last_error: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        })
+        .select('id')
+        .maybeSingle();
+      messageId = insertedMsg?.id || null;
+    } catch (persistErr) {
+      console.error('[EmailCampaignService] Failed to persist test email record:', persistErr);
+    }
+
+    return { ok: true, resendId: res.id, messageId, renderedSubject: rendered.subject };
   }
 
   /**

@@ -1089,6 +1089,39 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                               </div>
                             </div>
                             <p className="text-on-surface-variant leading-relaxed">{ev.description}</p>
+                            {ev.type === 'email' && ev.metadata && (
+                              <div className="mt-1.5 rounded-md border border-border/70 bg-surface p-2 text-[11px] space-y-1">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5 text-on-surface-variant">
+                                  {ev.metadata.toEmail && (
+                                    <div><strong className="text-on-surface">Recipient:</strong> {ev.metadata.toEmail}</div>
+                                  )}
+                                  {(ev.metadata.senderName || ev.metadata.senderEmail) && (
+                                    <div>
+                                      <strong className="text-on-surface">Sender:</strong>{' '}
+                                      {ev.metadata.senderName || 'RM Group'}
+                                      {ev.metadata.senderEmail ? ` <${ev.metadata.senderEmail}>` : ''}
+                                    </div>
+                                  )}
+                                  {ev.metadata.templateName && (
+                                    <div><strong className="text-on-surface">Template:</strong> {ev.metadata.templateName}</div>
+                                  )}
+                                  {ev.metadata.deliveryStatus && (
+                                    <div><strong className="text-on-surface">Delivery Status:</strong> {ev.metadata.deliveryStatus}</div>
+                                  )}
+                                  {ev.metadata.sentAt && (
+                                    <div><strong className="text-on-surface">Sent At:</strong> {new Date(ev.metadata.sentAt).toLocaleString()}</div>
+                                  )}
+                                  {ev.metadata.resendId && (
+                                    <div className="font-mono"><strong className="text-on-surface font-sans">Resend ID:</strong> {ev.metadata.resendId}</div>
+                                  )}
+                                </div>
+                                {ev.metadata.bodyPreview && (
+                                  <div className="mt-1 pt-1 border-t border-border/60 text-on-surface/90 whitespace-pre-wrap leading-relaxed">
+                                    {ev.metadata.bodyPreview}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>

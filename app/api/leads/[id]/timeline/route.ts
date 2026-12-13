@@ -70,7 +70,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         .limit(50),
       supabase
         .from('email_messages')
-        .select('id, campaign_id, call_id, to_email, subject, status, resend_id, sender_name, template_name, last_error, accepted_at, delivered_at, opened_at, clicked_at, complained_at, created_at, updated_at')
+        .select('id, campaign_id, call_session_id, to_email, from_email, subject, text_body, category, status, resend_id, sender_name, template_name, last_error, accepted_at, delivered_at, bounced_at, opened_at, clicked_at, complained_at, created_at, updated_at, campaigns(id, name)')
         .eq('organization_id', orgId)
         .eq('lead_id', id)
         .order('created_at', { ascending: false })
@@ -376,30 +376,63 @@ export async function GET(req: NextRequest, context: RouteContext) {
     // 4. Emails (messages + suppressed jobs)
     const msgCallIds = new Set<string>();
     for (const m of (emailsRes.data as any[]) ?? []) {
-      if (m.call_id) msgCallIds.add(m.call_id);
-      const flags = [
-        m.delivered_at ? 'Delivered' : null,
+      if (m.call_session_id) msgCallIds.add(m.call_session_id);
+      const rawFrom = String(m.from_email || '');
+      const fromAngle = rawFrom.match(/^(.*?)<([^>]+)>$/);
+      const parsedSenderName = (m.sender_name || (fromAngle ? fromAngle[1].trim().replace(/^"|"$/g, '') : '') || 'RM Group').trim();
+      const parsedSenderEmail = (fromAngle ? fromAngle[2].trim() : rawFrom.trim()) || null;
+      const campRel = Array.isArray(m.campaigns) ? m.campaigns[0] : m.campaigns;
+      const sourceLabel =
+        m.category === 'test_email'
+          ? 'Test Email'
+          : campRel?.name
+            ? `Campaign: ${campRel.name}`
+            : m.category === 'manual_send'
+              ? 'Manual Email'
+              : 'Email Automation';
+      const deliveryStatusLabel =
+        m.status === 'delivered'
+          ? 'Delivered'
+          : m.status === 'accepted'
+            ? 'Sent (Accepted by Resend)'
+            : m.status === 'bounced'
+              ? 'Bounced'
+              : m.status === 'complained'
+                ? 'Spam Complaint'
+                : m.status === 'failed'
+                  ? 'Failed'
+                  : String(m.status || 'queued');
+      const engagementFlags = [
+        m.delivered_at ? `Delivered ${new Date(m.delivered_at).toLocaleString()}` : null,
         m.opened_at ? 'Opened' : null,
         m.clicked_at ? 'Clicked' : null,
         m.complained_at ? 'Spam Complaint' : null,
       ]
         .filter(Boolean)
         .join(' · ');
+      const bodyPreview = m.text_body
+        ? String(m.text_body).trim().slice(0, 320) + (String(m.text_body).trim().length > 320 ? '…' : '')
+        : null;
+      const sentTimestamp = m.accepted_at || m.created_at;
+
       pushUnique(`email-${m.id}`, {
         id: `email-${m.id}`,
         type: 'email',
-        title: `Email ${String(m.status || 'queued').toUpperCase()} — ${m.subject || 'Follow-Up'}`,
+        title: `Email ${deliveryStatusLabel} — ${m.subject || 'Follow-Up'}`,
         description: [
           `To: ${m.to_email}`,
+          `From: ${parsedSenderName}${parsedSenderEmail ? ` <${parsedSenderEmail}>` : ''}`,
           m.template_name ? `Template: ${m.template_name}` : null,
-          flags || null,
+          `Source: ${sourceLabel}`,
+          `Status: ${deliveryStatusLabel}`,
           m.resend_id ? `Resend ID: ${m.resend_id}` : null,
+          engagementFlags || null,
           m.last_error ? m.last_error : null,
         ]
           .filter(Boolean)
           .join(' · '),
-        timestamp: m.clicked_at || m.opened_at || m.delivered_at || m.accepted_at || m.created_at,
-        source: m.sender_name ? `Resend (${m.sender_name})` : 'Resend Email',
+        timestamp: m.clicked_at || m.opened_at || m.delivered_at || sentTimestamp,
+        source: sourceLabel,
         tone:
           m.status === 'delivered' || m.status === 'accepted'
             ? 'success'
@@ -407,12 +440,26 @@ export async function GET(req: NextRequest, context: RouteContext) {
               ? 'error'
               : 'warning',
         metadata: {
+          messageId: m.id,
+          category: m.category,
+          sourceLabel,
           status: m.status,
+          deliveryStatus: deliveryStatusLabel,
           resendId: m.resend_id,
           toEmail: m.to_email,
-          templateName: m.template_name,
-          openedAt: m.opened_at,
-          clickedAt: m.clicked_at,
+          senderName: parsedSenderName,
+          senderEmail: parsedSenderEmail,
+          fromEmail: m.from_email,
+          subject: m.subject,
+          templateName: m.template_name || null,
+          bodyPreview,
+          sentAt: sentTimestamp,
+          deliveredAt: m.delivered_at || null,
+          openedAt: m.opened_at || null,
+          clickedAt: m.clicked_at || null,
+          bouncedAt: m.bounced_at || null,
+          campaignId: m.campaign_id || null,
+          campaignName: campRel?.name || null,
         },
       });
     }

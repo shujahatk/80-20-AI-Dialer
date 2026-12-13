@@ -406,8 +406,8 @@ export class SupabaseEmailStore {
       .from('email_events')
       .insert({
         organization_id: event.organizationId,
-        message_id: event.messageId,
-        job_id: event.jobId,
+        message_id: event.messageId || null,
+        job_id: event.jobId || null,
         event_type: event.eventType,
         provider_event_id: event.providerEventId,
         payload: event.payload,
@@ -435,9 +435,9 @@ export class SupabaseEmailStore {
         .from('email_audit_log')
         .insert({
           organization_id: entry.organizationId,
-          lead_id: entry.leadId,
-          call_id: entry.callId,
-          job_id: entry.jobId,
+          lead_id: entry.leadId || null,
+          call_id: entry.callId || null,
+          job_id: entry.jobId || null,
           action: entry.action,
           detail: entry.detail,
           created_at: entry.createdAt ?? new Date().toISOString(),
