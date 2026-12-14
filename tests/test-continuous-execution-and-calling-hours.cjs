@@ -86,6 +86,16 @@ async function run() {
     assert.equal(usEvening.resolvedTimezone, 'America/New_York');
     assert.equal(usEvening.localTime, '20:15');
 
+    // Belgium B2B (+32) at 20:03 Brussels time -> legally permitted 24/7 under WER Book VI B2B rules
+    const beEvening = eligMod.evaluateCallEligibility({
+      phone: '+32483512911',
+      orgPolicy: { continuousExecution: true, callingEnabled: true },
+      referenceTime: new Date('2026-12-14T19:03:00Z'), // 20:03 Europe/Brussels (CET = UTC+1)
+    });
+    assert.equal(beEvening.eligible, true);
+    assert.equal(beEvening.destinationCountry, 'BE');
+    assert.equal(beEvening.resolvedTimezone, 'Europe/Brussels');
+
     // 02:30 AM in Dubai (+971, 24/7 B2B permitted)
     const uaeNight = eligMod.evaluateCallEligibility({
       phone: '+971501234567',

@@ -41,7 +41,8 @@ function normalizeConsoleStatus(raw: string, hasConnectedAt: boolean): {
   if (s === 'calling' || s === 'dispatching') return { label: 'DISPATCHING', tone: 'active' };
   if (s === 'queued' || s === 'pending') return { label: 'QUEUED', tone: 'neutral' };
   if (s === 'retry_pending') return { label: 'RETRY PENDING', tone: 'warning' };
-  if (s === 'blocked' || s === 'canary_filtered' || s === 'dnc' || s === 'outside_local_hours') return { label: 'BLOCKED', tone: 'warning' };
+  if (s === 'outside_local_hours') return { label: 'DEFERRED', tone: 'warning' };
+  if (s === 'blocked' || s === 'canary_filtered' || s === 'dnc') return { label: 'BLOCKED', tone: 'warning' };
   if (s === 'no_answer' || s === 'busy') return { label: s === 'busy' ? 'BUSY' : 'NO ANSWER', tone: 'neutral' };
   if (s === 'rejected' || s === 'unqualified' || s === 'not_interested') return { label: 'REJECTED', tone: 'neutral' };
   if (s === 'failed' || s === 'provider_failed' || s === 'invalid_number') return { label: 'FAILED', tone: 'error' };

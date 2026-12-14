@@ -844,10 +844,16 @@ export class CampaignsRepository {
         const eOutcome = String(e.outcome || '');
         const eAttempts = Number(e.attempt_count ?? 0);
         if (!lastError && (e as any).last_error) lastError = (e as any).last_error;
-        if (['canary_filtered', 'dnc', 'invalid_number', 'outside_local_hours'].includes(eOutcome) || eState === 'dnc') {
+        if (['canary_filtered', 'dnc', 'invalid_number'].includes(eOutcome) || eState === 'dnc') {
           blocked++;
           if (eState === 'completed' || eState === 'dnc' || eState === 'abandoned') {
             processedLeads++;
+          }
+        } else if (eOutcome === 'outside_local_hours') {
+          pendingRetries++;
+          const nAt = (e as any).next_attempt_at;
+          if (nAt && (!nextRetryAt || nAt < nextRetryAt)) {
+            nextRetryAt = nAt;
           }
         } else if (eState === 'completed' || eState === 'abandoned') {
           processedLeads++;
@@ -1302,7 +1308,8 @@ export class CampaignsRepository {
       else if (latestCallSt === 'in_progress') callingStatus = 'connected';
       else if (latestCallSt === 'registered' || latestCallSt === 'queued' || latestCallSt === 'initiated') callingStatus = 'dialing';
       else if (state === 'calling') callingStatus = 'dispatching';
-      else if (['canary_filtered', 'dnc', 'invalid_number', 'outside_local_hours'].includes(String(r.outcome || '')) || state === 'dnc') callingStatus = 'blocked';
+      else if (['canary_filtered', 'dnc', 'invalid_number'].includes(String(r.outcome || '')) || state === 'dnc') callingStatus = 'blocked';
+      else if (String(r.outcome || '') === 'outside_local_hours') callingStatus = 'retry_pending';
       else if (isExhausted) callingStatus = 'exhausted';
       else if (state === 'queued' && attempts > 0) callingStatus = 'retry_pending';
       else if (r.qualification_outcome === 'ANSWERED_NO_DETAILS' || String(r.outcome || '').toLowerCase() === 'answered_no_details') callingStatus = 'answered_no_details';

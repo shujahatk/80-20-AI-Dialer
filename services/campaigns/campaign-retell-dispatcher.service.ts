@@ -348,9 +348,9 @@ export class CampaignRetellDispatcher {
     if (!this.isMockDevMode) {
       const hasRealRetellKey = Boolean(
         env.RETELL_API_KEY &&
-          !env.RETELL_API_KEY.includes('mock') &&
-          !env.RETELL_API_KEY.includes('your-') &&
-          !env.RETELL_API_KEY.includes('test')
+        !env.RETELL_API_KEY.includes('mock') &&
+        !env.RETELL_API_KEY.includes('your-') &&
+        !env.RETELL_API_KEY.includes('test')
       );
       const isInjectedMockCallService = this.callService !== retellCallService;
       const shouldVerifyLiveRetell =
@@ -522,9 +522,9 @@ export class CampaignRetellDispatcher {
         null,
         eligibilityDecision
           ? {
-              resolvedTimezone: eligibilityDecision.resolvedTimezone,
-              eligibilityReason: eligibilityDecision.reasonMessage,
-            }
+            resolvedTimezone: eligibilityDecision.resolvedTimezone,
+            eligibilityReason: eligibilityDecision.reasonMessage,
+          }
           : undefined
       );
 
