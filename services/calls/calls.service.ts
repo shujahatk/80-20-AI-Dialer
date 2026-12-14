@@ -20,7 +20,8 @@ import {
 } from '@/services/telephony/call-events';
 import { normalizePhone } from '@/lib/telephony/phone';
 import { resolveAuthorizedCallerId } from '@/lib/telephony/caller-ids';
-import { isWithinCallingWindow } from '@/lib/telephony/schedule';
+import { evaluateCallEligibility } from '@/lib/telephony/calling-eligibility';
+import { loadOrgCallingPolicy } from '@/services/telephony/org-calling-policy';
 import { deriveTimezoneFromPhone } from '@/lib/telephony/timezone';
 import { sanitizeUserError } from '@/lib/telephony/canonical-outcomes';
 import { getClientEnv, getServerEnv, getCanaryAllowlist } from '@/lib/env';
@@ -483,48 +484,37 @@ export class CallsService {
     }
     const fromNumber = callerCheck.callerId;
 
-    // 6. Calling-hours restriction check (respects explicit enforcement or org settings)
-    let shouldEnforceHours = Boolean(params.enforceCallingHours);
-    let windowStart = params.callingWindowStart || '08:00';
-    let windowEnd = params.callingWindowEnd || '20:00';
-    let callingDays = params.callingDays || [1, 2, 3, 4, 5, 6];
-    let orgTimezone = params.timezone || lead?.timezone || 'America/New_York';
+    // 6. Central Calling Eligibility & Destination Compliance Check (same engine as campaigns!)
+    const orgPolicy = await loadOrgCallingPolicy(this.supabase, orgId);
+    const manualEnforceHours =
+      params.enforceCallingHours !== undefined
+        ? Boolean(params.enforceCallingHours)
+        : orgPolicy.enforceManualCallingHours;
 
-    if (params.enforceCallingHours === undefined) {
-      try {
-        const { data: orgSettingsRow } = await this.supabase
-          .from('organization_settings')
-          .select('settings')
-          .eq('organization_id', orgId)
-          .maybeSingle();
-        const cfg = (orgSettingsRow?.settings as Record<string, any>) || {};
-        if (cfg.enforce_manual_calling_hours === true) {
-          shouldEnforceHours = true;
-          if (typeof cfg.calling_window_start === 'string') windowStart = cfg.calling_window_start;
-          if (typeof cfg.calling_window_end === 'string') windowEnd = cfg.calling_window_end;
-          if (Array.isArray(cfg.calling_days)) callingDays = cfg.calling_days;
-          if (typeof cfg.timezone === 'string') orgTimezone = cfg.timezone;
-        }
-      } catch {
-        // Non-blocking if organization_settings table is unconfigured
-      }
-    }
+    const manualEligibility = evaluateCallEligibility({
+      phone: phoneNorm.e164,
+      country: (lead as any)?.country || params.country || null,
+      state: (lead as any)?.state || (lead as any)?.region || null,
+      leadTimezone: lead?.timezone || params.timezone || null,
+      isDnc: false, // already checked above
+      orgPolicy: {
+        ...orgPolicy,
+        enforceManualCallingHours: manualEnforceHours,
+        ...(params.callingWindowStart ? { callingHourStart: params.callingWindowStart } : {}),
+        ...(params.callingWindowEnd ? { callingHourEnd: params.callingWindowEnd } : {}),
+        ...(params.callingDays ? { callingDays: params.callingDays } : {}),
+      },
+      isManualCall: true,
+      referenceTime: params.referenceTime,
+    });
 
-    if (shouldEnforceHours) {
-      const windowResult = isWithinCallingWindow({
-        campaignTimezone: orgTimezone,
-        leadTimezone: lead?.timezone || null,
-        callingDays,
-        callingWindowStart: windowStart,
-        callingWindowEnd: windowEnd,
-        referenceTime: params.referenceTime,
-      });
-      if (!windowResult.isWithinWindow) {
-        throw new AppError(
-          `Calling-hours restriction: ${windowResult.reasonBlocked || 'Outside permissible calling hours.'}`,
-          400
-        );
-      }
+    if (!manualEligibility.eligible) {
+      throw new AppError(
+        `Calling-hours restriction: ${manualEligibility.reasonMessage}${
+          manualEligibility.nextEligibleAt ? ` Next eligible time: ${manualEligibility.nextEligibleAt}` : ''
+        }`,
+        400
+      );
     }
 
     // 7. Duplicate active call protection (by leadId AND by destination E.164 phone number)
@@ -603,6 +593,8 @@ export class CallsService {
       started_at: now,
       idempotency_key: idempotencyKey,
       ai_analysis_status: 'pending',
+      resolved_timezone: manualEligibility.resolvedTimezone,
+      eligibility_decision: manualEligibility as any,
     } as any);
 
     await this.repo.recordAuditLog({
@@ -619,6 +611,10 @@ export class CallsService {
         lead_id: lead?.id || null,
         from_number: fromNumber,
         destination_number: phoneNorm.e164,
+        resolved_timezone: manualEligibility.resolvedTimezone,
+        destination_country: manualEligibility.destinationCountry,
+        local_time: manualEligibility.localTime,
+        eligibility_reason: manualEligibility.reasonMessage,
         campaign_id: null,
       } as Json,
     });

@@ -1618,7 +1618,8 @@ export class CampaignsRepository {
     campaignLeadId: string,
     outcome: string,
     nextAttemptAt: string | null,
-    lastError?: string | null
+    lastError?: string | null,
+    eligibilityMeta?: { resolvedTimezone?: string | null; eligibilityReason?: string | null }
   ): Promise<void> {
     const nowIso = new Date().toISOString();
 
@@ -1661,6 +1662,9 @@ export class CampaignsRepository {
           .update({
             state: 'calling',
             last_attempt_at: nowIso,
+            ...(eligibilityMeta?.resolvedTimezone ? { resolved_timezone: eligibilityMeta.resolvedTimezone } : {}),
+            ...(eligibilityMeta?.eligibilityReason ? { eligibility_reason: eligibilityMeta.eligibilityReason } : {}),
+            ...(eligibilityMeta ? { eligibility_checked_at: nowIso } : {}),
             updated_at: nowIso,
           } as any)
           .eq('id', campaignLeadId);
@@ -1674,6 +1678,9 @@ export class CampaignsRepository {
             state: 'completed',
             outcome,
             last_error: lastError ?? null,
+            ...(eligibilityMeta?.resolvedTimezone ? { resolved_timezone: eligibilityMeta.resolvedTimezone } : {}),
+            ...(eligibilityMeta?.eligibilityReason ? { eligibility_reason: eligibilityMeta.eligibilityReason } : {}),
+            ...(eligibilityMeta ? { eligibility_checked_at: nowIso } : {}),
             next_attempt_at: null,
             claimed_by: null,
             claimed_at: null,
@@ -1693,6 +1700,9 @@ export class CampaignsRepository {
         .from('campaign_enrollments')
         .update({
           state: isPostpone ? 'queued' : canRetry ? 'queued' : 'completed',
+          ...(eligibilityMeta?.resolvedTimezone ? { resolved_timezone: eligibilityMeta.resolvedTimezone } : {}),
+          ...(eligibilityMeta?.eligibilityReason ? { eligibility_reason: eligibilityMeta.eligibilityReason } : {}),
+          ...(eligibilityMeta ? { eligibility_checked_at: nowIso } : {}),
           attempt_count: nextAttempts,
           outcome,
           last_error: lastError ?? null,

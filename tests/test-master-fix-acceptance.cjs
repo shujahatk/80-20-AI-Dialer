@@ -257,7 +257,10 @@ async function main() {
   await runCase('13. CampaignRetellDispatcher enforces max attempts and derives recipient local timezone', () => {
     const dispSrc = fs.readFileSync(path.join(projectRoot, 'services/campaigns/campaign-retell-dispatcher.service.ts'), 'utf8');
     assert.ok(dispSrc.includes('effectiveMaxAttempts'), 'Must enforce max attempts before dialing');
-    assert.ok(dispSrc.includes('deriveTimezoneFromPhone'), 'Must derive recipient local timezone before dialing');
+    assert.ok(
+      dispSrc.includes('evaluateCallEligibility') || dispSrc.includes('deriveTimezoneFromPhone'),
+      'Must derive recipient local timezone via central eligibility engine before dialing'
+    );
     assert.ok(dispSrc.includes("orgTelephonyMode === 'sandbox'"), 'Must honor Settings sandbox mode');
   });
 

@@ -1,13 +1,19 @@
 /**
  * RM AI DIALER - CALLING WINDOWS & TIMEZONE SAFETY ENGINE
- * Evaluates local time and allowed dialing days to prevent compliance violations
- * and avoid contacting leads outside permissible business hours.
+ * Backward-compatible wrapper delegating cleanly to the centralized CallingEligibilityService.
  */
+
+import {
+  getLocalTimeParts,
+  normalizeCallingDays,
+  normalizeTimeHHMM,
+} from './calling-eligibility';
+import { isValidIanaTimezone } from './timezone';
 
 export interface CallingWindowCheckOptions {
   campaignTimezone: string;
   leadTimezone?: string | null;
-  callingDays?: number[]; // 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, 7=Sun
+  callingDays?: number[]; // 1=Mon..7=Sun (0 normalized to 7)
   callingWindowStart?: string; // HH:MM (e.g. "09:00")
   callingWindowEnd?: string; // HH:MM (e.g. "17:00")
   referenceTime?: Date;
@@ -26,7 +32,7 @@ export interface CallingWindowResult {
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 /**
- * Validates whether dialing is permissible right now under timezone and schedule rules.
+ * Validates whether dialing is permissible right now under explicit timezone and schedule rules.
  */
 export function isWithinCallingWindow(options: CallingWindowCheckOptions): CallingWindowResult {
   const {
@@ -38,100 +44,67 @@ export function isWithinCallingWindow(options: CallingWindowCheckOptions): Calli
     referenceTime = new Date(),
   } = options;
 
-  // Use lead local timezone where known; fall back safely to campaign timezone
-  const effectiveTimezone = (leadTimezone && isValidTimezone(leadTimezone.trim()))
-    ? leadTimezone.trim()
-    : (campaignTimezone && isValidTimezone(campaignTimezone.trim()))
-    ? campaignTimezone.trim()
-    : 'America/New_York';
+  const effectiveTimezone =
+    leadTimezone && isValidIanaTimezone(leadTimezone)
+      ? leadTimezone.trim()
+      : campaignTimezone && isValidIanaTimezone(campaignTimezone)
+        ? campaignTimezone.trim()
+        : 'America/New_York';
 
-  try {
-    // Extract local weekday (Monday=1, ..., Sunday=7)
-    const dayFormatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: effectiveTimezone,
-      weekday: 'long',
-    });
-    const dayName = dayFormatter.format(referenceTime);
-    const dayIndex = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].indexOf(dayName);
-    const localDay = dayIndex !== -1 ? dayIndex + 1 : 1;
+  const start = normalizeTimeHHMM(callingWindowStart, '09:00');
+  const end = normalizeTimeHHMM(callingWindowEnd, '17:00');
+  const parts = getLocalTimeParts(effectiveTimezone, referenceTime);
+  const normalizedCallingDays = normalizeCallingDays(callingDays, false);
 
-    // Extract local time formatted as HH:MM in 24-hour format
-    const timeFormatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: effectiveTimezone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
-    const parts = timeFormatter.formatToParts(referenceTime);
-    let rawHour = parts.find((p) => p.type === 'hour')?.value ?? '09';
-    if (rawHour === '24') rawHour = '00';
-    const hour = rawHour.padStart(2, '0');
-    const minute = parts.find((p) => p.type === 'minute')?.value.padStart(2, '0') ?? '00';
-    const localTime = `${hour}:${minute}`;
+  if (!normalizedCallingDays.includes(parts.localDay)) {
+    return {
+      isWithinWindow: false,
+      effectiveTimezone,
+      localTime: parts.localTime,
+      localDay: parts.localDay,
+      localDayName: parts.localDayName,
+      reasonBlocked: `Today (${parts.localDayName}) is outside permitted calling days (${normalizedCallingDays.map((d) => DAY_NAMES[d - 1] || String(d)).join(', ')})`,
+    };
+  }
 
-    // 1. Check if allowed day of week (normalize JS Sunday=0 -> ISO Sunday=7)
-    const normalizedCallingDays = callingDays.map((d) => (d === 0 ? 7 : d));
-    if (!normalizedCallingDays.includes(localDay)) {
-      return {
-        isWithinWindow: false,
-        effectiveTimezone,
-        localTime,
-        localDay,
-        localDayName: dayName,
-        reasonBlocked: `Today (${dayName}) is outside permitted calling days (${normalizedCallingDays.map((d) => DAY_NAMES[d - 1] || String(d)).join(', ')})`,
-      };
-    }
-
-    // 2. Check time window bounds
-    if (localTime < callingWindowStart) {
-      return {
-        isWithinWindow: false,
-        effectiveTimezone,
-        localTime,
-        localDay,
-        localDayName: dayName,
-        reasonBlocked: `Before calling hours (local time is ${localTime} in ${effectiveTimezone}; opens at ${callingWindowStart})`,
-      };
-    }
-
-    if (localTime >= callingWindowEnd) {
-      return {
-        isWithinWindow: false,
-        effectiveTimezone,
-        localTime,
-        localDay,
-        localDayName: dayName,
-        reasonBlocked: `After calling hours (local time is ${localTime} in ${effectiveTimezone}; closed at ${callingWindowEnd})`,
-      };
-    }
-
+  // Unrestricted 24-hour window support ("00:00" to "23:59" or "24:00")
+  if (start === '00:00' && (end === '23:59' || end === '24:00')) {
     return {
       isWithinWindow: true,
       effectiveTimezone,
-      localTime,
-      localDay,
-      localDayName: dayName,
-    };
-  } catch {
-    // If timezone parsing fails, fall back to conservative check
-    return {
-      isWithinWindow: true,
-      effectiveTimezone: 'UTC',
-      localTime: '12:00',
-      localDay: 1,
-      localDayName: 'Monday',
+      localTime: parts.localTime,
+      localDay: parts.localDay,
+      localDayName: parts.localDayName,
     };
   }
-}
 
-/**
- * Checks whether an IANA timezone string is valid.
- */
-function isValidTimezone(tz: string): boolean {
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone: tz });
-    return true;
-  } catch {
-    return false;
+  if (parts.localTime < start) {
+    return {
+      isWithinWindow: false,
+      effectiveTimezone,
+      localTime: parts.localTime,
+      localDay: parts.localDay,
+      localDayName: parts.localDayName,
+      reasonBlocked: `Before calling hours (local time is ${parts.localTime} in ${effectiveTimezone}; opens at ${start})`,
+    };
   }
+
+  if (parts.localTime >= end) {
+    return {
+      isWithinWindow: false,
+      effectiveTimezone,
+      localTime: parts.localTime,
+      localDay: parts.localDay,
+      localDayName: parts.localDayName,
+      reasonBlocked: `After calling hours (local time is ${parts.localTime} in ${effectiveTimezone}; closed at ${end})`,
+    };
+  }
+
+  return {
+    isWithinWindow: true,
+    effectiveTimezone,
+    localTime: parts.localTime,
+    localDay: parts.localDay,
+    localDayName: parts.localDayName,
+  };
 }

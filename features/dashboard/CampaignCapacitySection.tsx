@@ -332,6 +332,132 @@ export function CampaignCapacitySection() {
         })}
       </div>
 
+      {/* Calling Eligibility & Legal Window Visibility Strip */}
+      {snapshot?.callingEligibility && (
+        <div className="rounded-lg border border-border bg-surface-elevated p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-on-surface">Calling Eligibility &amp; Legal Windows</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                  !snapshot.callingEligibility.callingEnabled
+                    ? 'bg-error-surface text-error'
+                    : snapshot.callingEligibility.continuousExecution
+                      ? 'bg-success-surface text-success'
+                      : 'bg-surface border border-border text-on-surface-variant'
+                }`}
+              >
+                {!snapshot.callingEligibility.callingEnabled
+                  ? 'Calling Paused Globally'
+                  : snapshot.callingEligibility.continuousExecution
+                    ? 'Continuous 24/7 Execution (Legal Compliance Active)'
+                    : 'Custom Office Hours Active'}
+              </span>
+            </div>
+            <Link href="/settings?tab=working-hours" className="text-[11.5px] font-medium text-primary hover:underline">
+              Configure Schedule →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="rounded-md border border-border bg-surface px-3 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Eligible Leads Now</div>
+              <div className="mt-0.5 font-mono text-[16px] font-bold text-success">
+                {snapshot.callingEligibility.eligibleLeadsNow.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-surface px-3 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Waiting for Legal Window</div>
+              <div className="mt-0.5 font-mono text-[16px] font-bold text-warning">
+                {snapshot.callingEligibility.waitingForWindowLeads.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-surface px-3 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Blocked (DNC / Invalid)</div>
+              <div className="mt-0.5 font-mono text-[16px] font-bold text-error">
+                {snapshot.callingEligibility.blockedByDncOrRestrictions.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-surface px-3 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Next Eligible Calling Time</div>
+              <div className="mt-0.5 font-mono text-[12.5px] font-semibold text-primary truncate">
+                {snapshot.callingEligibility.nextEligibleCallingTime
+                  ? new Date(snapshot.callingEligibility.nextEligibleCallingTime).toLocaleString([], {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : snapshot.callingEligibility.eligibleLeadsNow > 0
+                    ? 'Now'
+                    : '—'}
+              </div>
+            </div>
+          </div>
+
+          {snapshot.callingEligibility.deferredOrBlockedLeads.length > 0 && (
+            <div className="overflow-x-auto rounded-md border border-border bg-surface">
+              <table className="w-full text-left text-[11.5px]">
+                <thead>
+                  <tr className="border-b border-border bg-surface-elevated text-[10.5px] text-on-surface-variant">
+                    <th className="px-2.5 py-1.5 font-medium">Lead</th>
+                    <th className="px-2.5 py-1.5 font-medium">Campaign</th>
+                    <th className="px-2.5 py-1.5 font-medium">Destination TZ</th>
+                    <th className="px-2.5 py-1.5 font-medium">Status</th>
+                    <th className="px-2.5 py-1.5 font-medium">Reason</th>
+                    <th className="px-2.5 py-1.5 font-medium text-right">Next Eligible</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {snapshot.callingEligibility.deferredOrBlockedLeads.slice(0, 10).map((item) => (
+                    <tr key={item.enrollmentId}>
+                      <td className="px-2.5 py-1.5 font-medium text-on-surface">
+                        {item.leadName}
+                        {item.company ? <span className="text-on-surface-muted"> ({item.company})</span> : null}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-on-surface-variant">{item.campaignName}</td>
+                      <td className="px-2.5 py-1.5 font-mono text-[10.5px] text-on-surface-variant">
+                        {item.resolvedTimezone} ({item.destinationCountry})
+                      </td>
+                      <td className="px-2.5 py-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            item.status === 'waiting_window'
+                              ? 'bg-warning-surface text-warning'
+                              : 'bg-error-surface text-error'
+                          }`}
+                        >
+                          {item.status === 'waiting_window'
+                            ? 'Waiting Window'
+                            : item.status === 'dnc_blocked'
+                              ? 'DNC Blocked'
+                              : item.status === 'invalid_number'
+                                ? 'Invalid Phone'
+                                : 'Restricted'}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-1.5 text-on-surface-variant max-w-xs truncate" title={item.reason}>
+                        {item.reason}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono text-[10.5px] text-primary whitespace-nowrap">
+                        {item.nextEligibleAt
+                          ? new Date(item.nextEligibleAt).toLocaleString([], {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Multi-Campaign Shared Capacity Allocation Table */}
       {snapshot && snapshot.campaigns.length > 0 && (
         <div className="rounded-lg border border-border overflow-hidden">

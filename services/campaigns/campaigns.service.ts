@@ -18,7 +18,8 @@ import {
   type CampaignUpdateInput,
   type CampaignStatusType,
 } from '@/lib/validation';
-import { isWithinCallingWindow } from '@/lib/telephony/schedule';
+import { evaluateCallEligibility } from '@/lib/telephony/calling-eligibility';
+import { loadOrgCallingPolicy } from '@/services/telephony/org-calling-policy';
 import { getClientEnv, getServerEnv, isMockDevMode } from '@/lib/env';
 import { getDevStore } from '@/lib/dev/dev-store';
 import { CampaignRetellDispatcher, type CampaignDispatchResult } from './campaign-retell-dispatcher.service';
@@ -1118,75 +1119,97 @@ export class CampaignsService {
       };
     }
 
-    // 1. Check campaign-level calling window (STEP 11)
-    const windowCheck = isWithinCallingWindow({
-      campaignTimezone: campaign.timezone,
-      callingDays: campaign.calling_days,
-      callingWindowStart: campaign.calling_window_start,
-      callingWindowEnd: campaign.calling_window_end,
-    });
+    // 1. Load organization calling policy (no campaign-wide pause; evaluated per-lead via central engine)
+    const orgPolicy = await loadOrgCallingPolicy(this.supabase, orgId);
 
-    if (!windowCheck.isWithinWindow) {
-      return {
-        candidate: null,
-        reason: windowCheck.reasonBlocked || 'Outside permissible campaign calling hours',
-      };
-    }
-
-    // 2. Atomically claim next available candidate
+    // 2. Atomically claim next eligible candidate (scan past deferred leads without stopping campaign)
     let attempts = 0;
-    while (attempts < 5) {
+    let lastDeferredReason: string | undefined;
+    while (attempts < 50) {
       attempts++;
       const candidate = await this.repo.claimNextLead(campaignId, workerId);
       if (!candidate) {
-        return { candidate: null, reason: 'No eligible leads waiting in queue' };
+        return { candidate: null, reason: lastDeferredReason || 'No eligible leads waiting in queue' };
       }
 
-      // 3. Dynamic DNC check (STEP 20) — Ensure lead hasn't been DNC'd since enrollment
+      // 3. Dynamic DNC + lead compliance metadata
+      let isDnc = false;
+      let leadCountry: string | null = null;
+      let leadState: string | null = null;
+      let leadTz: string | null = candidate.timezone || null;
       if (this.isMockDevMode) {
         const store = getDevStore();
-        const liveLead = store.leads.find((l) => l.id === candidate.leadId);
-        if (liveLead && (liveLead.is_dnc || liveLead.status === 'dnc')) {
-          await this.repo.updateAttempt(candidate.campaignLeadId, 'dnc', null);
-          continue; // Pick next candidate
+        const liveLead = store.leads.find((l) => l.id === candidate.leadId) as any;
+        if (liveLead) {
+          isDnc = Boolean(liveLead.is_dnc || liveLead.status === 'dnc');
+          leadCountry = liveLead.country || null;
+          leadState = liveLead.state || liveLead.region || null;
+          leadTz = liveLead.timezone || leadTz;
         }
       } else {
         const { data: liveLead } = await this.supabase
           .from('leads')
-          .select('is_dnc, status')
+          .select('is_dnc, do_not_call, status, country, state, region, timezone')
           .eq('id', candidate.leadId)
           .single();
-
-        if (liveLead && (liveLead.is_dnc || liveLead.status === 'dnc')) {
-          await this.repo.updateAttempt(candidate.campaignLeadId, 'dnc', null);
-          continue;
+        if (liveLead) {
+          const r = liveLead as any;
+          isDnc = Boolean(r.is_dnc || r.do_not_call || String(r.status || '').toLowerCase() === 'dnc');
+          leadCountry = r.country || null;
+          leadState = r.state || r.region || null;
+          leadTz = r.timezone || leadTz;
         }
       }
 
-      // 4. Recipient local timezone check (STEP 12)
-      if (candidate.timezone && candidate.timezone !== campaign.timezone) {
-        const leadWindowCheck = isWithinCallingWindow({
-          campaignTimezone: campaign.timezone,
-          leadTimezone: candidate.timezone,
+      // 4. Centralized Calling Eligibility Check
+      const decision = evaluateCallEligibility({
+        phone: candidate.phone,
+        country: leadCountry,
+        state: leadState,
+        leadTimezone: leadTz,
+        isDnc,
+        orgPolicy,
+        campaignWindow: {
+          timezone: campaign.timezone,
           callingDays: campaign.calling_days,
           callingWindowStart: campaign.calling_window_start,
           callingWindowEnd: campaign.calling_window_end,
-        });
+        },
+        isManualCall: false,
+      });
 
-        if (!leadWindowCheck.isWithinWindow) {
-          // Release claim and postpone next attempt
-          const postponeTime = new Date(Date.now() + 3600000 * 2).toISOString();
-          await this.repo.releaseClaim(candidate.campaignLeadId);
-          await this.repo.updateAttempt(candidate.campaignLeadId, 'outside_local_hours', postponeTime);
+      if (!decision.eligible) {
+        if (decision.action === 'block') {
+          await this.repo.updateAttempt(
+            candidate.campaignLeadId,
+            decision.reasonCode === 'dnc_blocked' ? 'dnc' : 'invalid_number',
+            null,
+            decision.reasonMessage,
+            { resolvedTimezone: decision.resolvedTimezone, eligibilityReason: decision.reasonMessage }
+          );
           continue;
         }
+        const postponeTime = decision.nextEligibleAt || new Date(Date.now() + 30 * 60_000).toISOString();
+        lastDeferredReason = decision.reasonMessage;
+        await this.repo.releaseClaim(candidate.campaignLeadId);
+        await this.repo.updateAttempt(
+          candidate.campaignLeadId,
+          'outside_local_hours',
+          postponeTime,
+          decision.reasonMessage,
+          { resolvedTimezone: decision.resolvedTimezone, eligibilityReason: decision.reasonMessage }
+        );
+        if (decision.reasonCode === 'calling_disabled') {
+          return { candidate: null, reason: decision.reasonMessage };
+        }
+        continue;
       }
 
       // Lead is fully eligible and atomically claimed
       return { candidate };
     }
 
-    return { candidate: null, reason: 'Queue exhausted or all available candidates postponed' };
+    return { candidate: null, reason: lastDeferredReason || 'Queue exhausted or remaining candidates deferred until next legal calling window' };
   }
 
   /**

@@ -39,6 +39,7 @@ const suites = [
   { name: 'Two Call Retries (Max 3 Attempts) & Answered-No-Details Email Regression Suite', file: path.join(__dirname, 'test-call-retries-and-answered-no-details.cjs') },
   { name: 'Global Corporate Email Signature & Outgoing Pathways Suite', file: path.join(__dirname, 'test-corporate-email-signature.cjs') },
   { name: 'Live Campaign Capacity & Multi-Campaign Call Concurrency Suite', file: path.join(__dirname, 'test-live-campaign-capacity-concurrency.cjs') },
+  { name: 'Continuous Campaign Execution, Timezone, DST & Destination Compliance Suite', file: path.join(__dirname, 'test-continuous-execution-and-calling-hours.cjs') },
 ];
 
 let allPassed = true;

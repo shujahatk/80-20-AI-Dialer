@@ -14,6 +14,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/supabase/types';
 import { getServerEnv } from '@/lib/env';
+import {
+  evaluateCallEligibility,
+  parseOrgCallingPolicy,
+} from '@/lib/telephony/calling-eligibility';
 
 export interface RetellConcurrencySnapshot {
   verified: boolean;
@@ -47,6 +51,31 @@ export interface CampaignConcurrencyBreakdown {
   totalLeads: number;
 }
 
+export interface DeferredOrBlockedLeadItem {
+  enrollmentId: string;
+  leadId: string | null;
+  leadName: string;
+  company: string;
+  phone: string;
+  campaignId: string;
+  campaignName: string;
+  status: 'waiting_window' | 'dnc_blocked' | 'invalid_number' | 'restricted';
+  resolvedTimezone: string;
+  destinationCountry: string;
+  reason: string;
+  nextEligibleAt: string | null;
+}
+
+export interface CallingEligibilityOverview {
+  callingEnabled: boolean;
+  continuousExecution: boolean;
+  eligibleLeadsNow: number;
+  waitingForWindowLeads: number;
+  blockedByDncOrRestrictions: number;
+  nextEligibleCallingTime: string | null;
+  deferredOrBlockedLeads: DeferredOrBlockedLeadItem[];
+}
+
 export interface LiveCapacitySnapshot {
   timestamp: string;
   retell: RetellConcurrencySnapshot;
@@ -68,6 +97,7 @@ export interface LiveCapacitySnapshot {
   activeCampaignsCount: number;
   reclaimedStaleSlots: number;
   campaigns: CampaignConcurrencyBreakdown[];
+  callingEligibility?: CallingEligibilityOverview;
 }
 
 export interface AcquireSlotResult {
@@ -486,7 +516,7 @@ export async function getLiveCapacitySnapshot(
       .is('deleted_at', null),
     supabase
       .from('campaign_enrollments')
-      .select('id, campaign_id, state, attempts, max_attempts, last_outcome, next_attempt_at')
+      .select('id, campaign_id, lead_id, state, attempts, max_attempts, outcome, last_outcome, last_error, next_attempt_at, resolved_timezone, eligibility_reason')
       .eq('organization_id', organizationId)
       .limit(5000),
     supabase
@@ -674,6 +704,161 @@ export async function getLiveCapacitySnapshot(
     effectiveConcurrency: effectiveDispatchConcurrency,
   });
 
+  // Compute live per-lead calling eligibility & deferral breakdown across active campaigns
+  const orgPolicy = parseOrgCallingPolicy(orgSettings);
+  const campaignNameMap = new Map<string, string>(campaigns.map((c) => [c.id, c.name]));
+  const activeEnrollments = enrollments.filter((e) => activeCampaignIds.has(e.campaign_id));
+  const leadIdsForEligibility = Array.from(
+    new Set(activeEnrollments.map((e) => e.lead_id).filter(Boolean))
+  ).slice(0, 500) as string[];
+
+  const leadMap = new Map<string, any>();
+  if (leadIdsForEligibility.length > 0) {
+    try {
+      const { data: leadRows } = await Promise.resolve(
+        supabase
+          .from('leads')
+          .select('id, name, full_name, company, company_name, phone, phone_e164, country, state, region, timezone, is_dnc, do_not_call, status')
+          .eq('organization_id', organizationId)
+          .in('id', leadIdsForEligibility)
+      ).catch(() => ({ data: [] }));
+      for (const lr of (leadRows ?? []) as any[]) {
+        leadMap.set(lr.id, lr);
+      }
+    } catch {
+      // Graceful fallback when mock builder lacks .in()
+    }
+  }
+
+  let eligibleLeadsNow = 0;
+  let waitingForWindowLeads = 0;
+  let blockedByDncOrRestrictions = 0;
+  let earliestNextEligibleMs: number | null = null;
+  const deferredOrBlockedLeads: DeferredOrBlockedLeadItem[] = [];
+
+  for (const e of activeEnrollments) {
+    const state = String(e.state || '').toLowerCase();
+    const outcome = String(e.outcome || e.last_outcome || '').toLowerCase();
+    const lead = e.lead_id ? leadMap.get(e.lead_id) : null;
+    const leadName = lead?.full_name || lead?.name || 'Lead';
+    const company = lead?.company_name || lead?.company || '';
+    const phone = lead?.phone_e164 || lead?.phone || '';
+    const campName = campaignNameMap.get(e.campaign_id) || 'Campaign';
+
+    if (outcome === 'dnc' || outcome === 'invalid_number') {
+      blockedByDncOrRestrictions++;
+      if (deferredOrBlockedLeads.length < 30) {
+        deferredOrBlockedLeads.push({
+          enrollmentId: e.id,
+          leadId: e.lead_id || null,
+          leadName,
+          company,
+          phone,
+          campaignId: e.campaign_id,
+          campaignName: campName,
+          status: outcome === 'dnc' ? 'dnc_blocked' : 'invalid_number',
+          resolvedTimezone: e.resolved_timezone || lead?.timezone || 'UTC',
+          destinationCountry: lead?.country || 'OTHER',
+          reason: e.eligibility_reason || e.last_error || (outcome === 'dnc' ? 'Lead is on Do Not Call (DNC) list.' : 'Invalid destination phone number.'),
+          nextEligibleAt: null,
+        });
+      }
+      continue;
+    }
+
+    if (state !== 'queued' && state !== 'pending') continue;
+
+    if (lead) {
+      const decision = evaluateCallEligibility({
+        phone,
+        country: lead.country || null,
+        state: lead.state || lead.region || null,
+        leadTimezone: lead.timezone || e.resolved_timezone || null,
+        isDnc: Boolean(lead.is_dnc || lead.do_not_call || String(lead.status || '').toLowerCase() === 'dnc'),
+        orgPolicy,
+        referenceTime: now,
+      });
+
+      if (decision.eligible) {
+        // Also respect pending retry cooldown if next_attempt_at is in the future
+        const nextRetryMs = e.next_attempt_at ? Date.parse(e.next_attempt_at) : NaN;
+        if (!Number.isNaN(nextRetryMs) && nextRetryMs > now.getTime() && outcome !== 'outside_local_hours') {
+          waitingForWindowLeads++;
+          if (earliestNextEligibleMs === null || nextRetryMs < earliestNextEligibleMs) {
+            earliestNextEligibleMs = nextRetryMs;
+          }
+          if (deferredOrBlockedLeads.length < 30) {
+            deferredOrBlockedLeads.push({
+              enrollmentId: e.id,
+              leadId: e.lead_id || null,
+              leadName,
+              company,
+              phone,
+              campaignId: e.campaign_id,
+              campaignName: campName,
+              status: 'waiting_window',
+              resolvedTimezone: decision.resolvedTimezone,
+              destinationCountry: decision.destinationCountry,
+              reason: `Scheduled retry after ${outcome || 'previous attempt'}`,
+              nextEligibleAt: e.next_attempt_at,
+            });
+          }
+        } else {
+          eligibleLeadsNow++;
+        }
+      } else if (decision.action === 'block') {
+        blockedByDncOrRestrictions++;
+        if (deferredOrBlockedLeads.length < 30) {
+          deferredOrBlockedLeads.push({
+            enrollmentId: e.id,
+            leadId: e.lead_id || null,
+            leadName,
+            company,
+            phone,
+            campaignId: e.campaign_id,
+            campaignName: campName,
+            status: decision.reasonCode === 'dnc_blocked' ? 'dnc_blocked' : 'invalid_number',
+            resolvedTimezone: decision.resolvedTimezone,
+            destinationCountry: decision.destinationCountry,
+            reason: decision.reasonMessage,
+            nextEligibleAt: null,
+          });
+        }
+      } else {
+        waitingForWindowLeads++;
+        const nextIso = decision.nextEligibleAt || e.next_attempt_at || null;
+        const nextMs = nextIso ? Date.parse(nextIso) : NaN;
+        if (!Number.isNaN(nextMs) && (earliestNextEligibleMs === null || nextMs < earliestNextEligibleMs)) {
+          earliestNextEligibleMs = nextMs;
+        }
+        if (deferredOrBlockedLeads.length < 30) {
+          deferredOrBlockedLeads.push({
+            enrollmentId: e.id,
+            leadId: e.lead_id || null,
+            leadName,
+            company,
+            phone,
+            campaignId: e.campaign_id,
+            campaignName: campName,
+            status: decision.reasonCode === 'calling_disabled' ? 'restricted' : 'waiting_window',
+            resolvedTimezone: decision.resolvedTimezone,
+            destinationCountry: decision.destinationCountry,
+            reason: decision.reasonMessage,
+            nextEligibleAt: nextIso,
+          });
+        }
+      }
+    } else if (outcome === 'outside_local_hours') {
+      waitingForWindowLeads++;
+      const nextMs = e.next_attempt_at ? Date.parse(e.next_attempt_at) : NaN;
+      if (!Number.isNaN(nextMs) && (earliestNextEligibleMs === null || nextMs < earliestNextEligibleMs)) {
+        earliestNextEligibleMs = nextMs;
+      }
+    } else {
+      eligibleLeadsNow++;
+    }
+  }
+
   return {
     timestamp: now.toISOString(),
     retell,
@@ -695,5 +880,14 @@ export async function getLiveCapacitySnapshot(
     activeCampaignsCount: runningCampaigns.length,
     reclaimedStaleSlots,
     campaigns: campaignBreakdown,
+    callingEligibility: {
+      callingEnabled: orgPolicy.callingEnabled,
+      continuousExecution: orgPolicy.continuousExecution,
+      eligibleLeadsNow,
+      waitingForWindowLeads,
+      blockedByDncOrRestrictions,
+      nextEligibleCallingTime: earliestNextEligibleMs ? new Date(earliestNextEligibleMs).toISOString() : null,
+      deferredOrBlockedLeads,
+    },
   };
 }

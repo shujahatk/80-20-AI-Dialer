@@ -3,6 +3,12 @@ import { createServerClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { getAuthorizedCallerIds } from '@/lib/telephony/caller-ids';
+import {
+  DESTINATION_LEGAL_POLICIES,
+  normalizeCallingDays,
+  normalizeTimeHHMM,
+  parseOrgCallingPolicy,
+} from '@/lib/telephony/calling-eligibility';
 import { getServerEnv } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
@@ -39,6 +45,7 @@ export async function GET(req: NextRequest) {
     ]);
 
     const settings = (settingsRes.data || {}) as Record<string, any>;
+    const parsedPolicy = parseOrgCallingPolicy(settings);
     const callerIds = getAuthorizedCallerIds();
 
     // Merge real auth users from profiles + memberships (zero fake users!)
@@ -67,16 +74,26 @@ export async function GET(req: NextRequest) {
             telephonyMode: settings.telephony_mode || 'live',
           },
           workingHours: {
-            callingEnabled: settings.calling_enabled !== false,
-            callingHourStart: String(settings.calling_hour_start || '09:00').slice(0, 5),
-            callingHourEnd: String(settings.calling_hour_end || '17:00').slice(0, 5),
-            callingDays: Array.isArray(settings.calling_days) ? settings.calling_days : [1, 2, 3, 4, 5],
-            blockWeekends: settings.block_weekends !== false,
-            blockHolidays: Boolean(settings.block_holidays),
-            useRecipientTimezone: settings.use_recipient_timezone !== false,
-            retryCooldownMinutes: Number(settings.retry_cooldown_minutes ?? 240),
-            maxLifetimeAttempts: Number(settings.max_lifetime_attempts ?? 4),
-            concurrentCallLimit: Number(settings.concurrent_call_limit ?? 5),
+            callingEnabled: parsedPolicy.callingEnabled,
+            continuousExecution: parsedPolicy.continuousExecution,
+            enforceDestinationCompliance: parsedPolicy.enforceDestinationCompliance,
+            enforceManualCallingHours: parsedPolicy.enforceManualCallingHours,
+            callingHourStart: parsedPolicy.callingHourStart,
+            callingHourEnd: parsedPolicy.callingHourEnd,
+            callingDays: parsedPolicy.callingDays,
+            blockWeekends: parsedPolicy.blockWeekends,
+            blockHolidays: parsedPolicy.blockHolidays,
+            useRecipientTimezone: parsedPolicy.useRecipientTimezone,
+            retryCooldownMinutes: parsedPolicy.retryCooldownMinutes,
+            maxLifetimeAttempts: parsedPolicy.maxLifetimeAttempts,
+            concurrentCallLimit: Number(settings.concurrent_call_limit ?? 20),
+            destinationLegalPolicies: Object.values(DESTINATION_LEGAL_POLICIES).map((p) => ({
+              countryCode: p.countryCode,
+              label: p.label,
+              is24x7LegallyPermitted: p.is24x7LegallyPermitted,
+              blockPublicHolidays: p.blockPublicHolidays,
+              summary: p.summary,
+            })),
           },
           notifications: {
             recipients: Array.isArray(settings.notification_emails) ? settings.notification_emails : [],
@@ -157,21 +174,35 @@ export async function PATCH(req: NextRequest) {
     if (body.workingHours) {
       const wh = body.workingHours;
       if (typeof wh.callingEnabled === 'boolean') patch.calling_enabled = wh.callingEnabled;
-      if (typeof wh.callingHourStart === 'string') patch.calling_hour_start = wh.callingHourStart;
-      if (typeof wh.callingHourEnd === 'string') patch.calling_hour_end = wh.callingHourEnd;
-      if (Array.isArray(wh.callingDays)) patch.calling_days = wh.callingDays.map(Number).filter((d: number) => d >= 1 && d <= 7);
+      if (typeof wh.continuousExecution === 'boolean') patch.continuous_execution = wh.continuousExecution;
+      // Mandatory destination legal compliance cannot be disabled to bypass statutory quiet hours
+      patch.enforce_destination_compliance = true;
+      if (typeof wh.enforceManualCallingHours === 'boolean') {
+        patch.enforce_manual_calling_hours = wh.enforceManualCallingHours;
+      }
+      if (wh.callingHourStart !== undefined) {
+        patch.calling_hour_start = normalizeTimeHHMM(wh.callingHourStart, '09:00');
+      }
+      if (wh.callingHourEnd !== undefined) {
+        patch.calling_hour_end = normalizeTimeHHMM(wh.callingHourEnd, '18:00');
+      }
+      if (Array.isArray(wh.callingDays)) {
+        const blockWknd = typeof wh.blockWeekends === 'boolean' ? wh.blockWeekends : false;
+        const contExec = typeof wh.continuousExecution === 'boolean' ? wh.continuousExecution : true;
+        patch.calling_days = normalizeCallingDays(wh.callingDays, !contExec && blockWknd);
+      }
       if (typeof wh.blockWeekends === 'boolean') patch.block_weekends = wh.blockWeekends;
       if (typeof wh.blockHolidays === 'boolean') patch.block_holidays = wh.blockHolidays;
       if (typeof wh.useRecipientTimezone === 'boolean') patch.use_recipient_timezone = wh.useRecipientTimezone;
       if (wh.retryCooldownMinutes !== undefined) patch.retry_cooldown_minutes = Math.max(5, Math.min(2880, Number(wh.retryCooldownMinutes)));
-      if (wh.maxLifetimeAttempts !== undefined) patch.max_lifetime_attempts = Math.max(1, Math.min(20, Number(wh.maxLifetimeAttempts)));
-      if (wh.concurrentCallLimit !== undefined) patch.concurrent_call_limit = Math.max(1, Math.min(25, Number(wh.concurrentCallLimit)));
+      if (wh.maxLifetimeAttempts !== undefined) patch.max_lifetime_attempts = Math.max(1, Math.min(10, Number(wh.maxLifetimeAttempts)));
+      if (wh.concurrentCallLimit !== undefined) patch.concurrent_call_limit = Math.max(1, Math.min(60, Number(wh.concurrentCallLimit)));
     }
 
     if (body.calling) {
       if (typeof body.calling.defaultFromNumber === 'string') patch.default_from_number = body.calling.defaultFromNumber;
       if (body.calling.concurrentCallLimit !== undefined) {
-        patch.concurrent_call_limit = Math.max(1, Math.min(25, Number(body.calling.concurrentCallLimit)));
+        patch.concurrent_call_limit = Math.max(1, Math.min(60, Number(body.calling.concurrentCallLimit)));
       }
     }
 
@@ -188,12 +219,20 @@ export async function PATCH(req: NextRequest) {
       if (typeof n.notifyFailures === 'boolean') patch.notify_failures = n.notifyFailures;
     }
 
-    const { error } = await (admin.from('organization_settings') as any)
-      .upsert(patch, { onConflict: 'organization_id' });
+    const { data: savedRow, error } = await (admin.from('organization_settings') as any)
+      .upsert(patch, { onConflict: 'organization_id' })
+      .select('*')
+      .single();
 
     if (error) throw error;
 
-    return NextResponse.json({ success: true, message: 'Settings saved successfully.' });
+    return NextResponse.json({
+      success: true,
+      message: 'Settings saved successfully.',
+      data: {
+        workingHours: parseOrgCallingPolicy(savedRow),
+      },
+    });
   } catch (err: unknown) {
     return NextResponse.json(
       { success: false, error: err instanceof Error ? err.message : 'Failed to save settings' },

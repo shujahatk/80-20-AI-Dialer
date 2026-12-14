@@ -16,8 +16,11 @@ import { AgentsRepository } from '@/repositories/agents.repository';
 import { CallsRepository, type CallRow } from '@/repositories/calls.repository';
 import { RetellCallService, retellCallService } from '@/services/retell/RetellCallService';
 import { normalizePhone } from '@/lib/telephony/phone';
-import { isWithinCallingWindow } from '@/lib/telephony/schedule';
-import { deriveTimezoneFromPhone } from '@/lib/telephony/timezone';
+import {
+  evaluateCallEligibility,
+  type CallEligibilityDecision,
+} from '@/lib/telephony/calling-eligibility';
+import { loadOrgCallingPolicy } from '@/services/telephony/org-calling-policy';
 import { getRetellCampaignMode, getCanaryAllowlist, getServerEnv, isMockDevMode } from '@/lib/env';
 import { getDevStore } from '@/lib/dev/dev-store';
 import {
@@ -66,7 +69,8 @@ export class CampaignRetellDispatcher {
     campaignId: string,
     workerId: string,
     organizationId: string,
-    operatorId?: string
+    operatorId?: string,
+    options?: { referenceTime?: Date }
   ): Promise<CampaignDispatchResult> {
     const mode = getRetellCampaignMode(); // 'shadow' | 'canary' | 'live'
     const env = getServerEnv();
@@ -93,87 +97,15 @@ export class CampaignRetellDispatcher {
       };
     }
 
-    // 1b. Load organization working-hours & safety defaults (global enforcement for B7 & B8)
-    let orgCallingStart = '09:00';
-    let orgCallingEnd = '18:00';
-    let orgCallingDays: number[] = [1, 2, 3, 4, 5];
-    let orgUseRecipientTimezone = true;
-    let orgMaxLifetimeAttempts = 5;
-    let orgRetryCooldownMinutes = 120;
-    let orgTelephonyMode: 'live' | 'sandbox' = 'live';
-    let orgDefaultFromNumber: string | null = null;
-    let hasOrgSettingsRow = false;
-    try {
-      const { data: orgCfg } = await this.supabase
-        .from('organization_settings')
-        .select('*')
-        .eq('organization_id', organizationId)
-        .maybeSingle();
-      if (orgCfg) {
-        hasOrgSettingsRow = true;
-        const cfg = orgCfg as Record<string, any>;
-        if (typeof cfg.calling_hour_start === 'number') {
-          orgCallingStart = `${String(cfg.calling_hour_start).padStart(2, '0')}:00`;
-        }
-        if (typeof cfg.calling_hour_end === 'number') {
-          orgCallingEnd = `${String(cfg.calling_hour_end).padStart(2, '0')}:00`;
-        }
-        if (Array.isArray(cfg.calling_days) && cfg.calling_days.length > 0) {
-          orgCallingDays = cfg.calling_days.map((d: any) => Number(d)).filter((d: number) => d >= 0 && d <= 7);
-        } else if (cfg.block_weekends === true) {
-          orgCallingDays = [1, 2, 3, 4, 5];
-        }
-        if (typeof cfg.use_recipient_timezone === 'boolean') {
-          orgUseRecipientTimezone = cfg.use_recipient_timezone;
-        }
-        if (typeof cfg.max_lifetime_attempts === 'number' && cfg.max_lifetime_attempts > 0) {
-          orgMaxLifetimeAttempts = cfg.max_lifetime_attempts;
-        }
-        if (typeof cfg.retry_cooldown_minutes === 'number' && cfg.retry_cooldown_minutes > 0) {
-          orgRetryCooldownMinutes = cfg.retry_cooldown_minutes;
-        }
-        if (cfg.telephony_mode === 'sandbox') {
-          orgTelephonyMode = 'sandbox';
-        }
-        if (typeof cfg.default_from_number === 'string' && cfg.default_from_number.trim()) {
-          orgDefaultFromNumber = cfg.default_from_number.trim();
-        }
-      }
-    } catch {
-      // Non-blocking fallback to safe defaults
-    }
+    // 1b. Load authoritative organization calling policy (single source of truth)
+    const orgPolicy = await loadOrgCallingPolicy(this.supabase, organizationId);
+    const orgMaxLifetimeAttempts = orgPolicy.maxLifetimeAttempts;
+    const orgTelephonyMode = orgPolicy.telephonyMode;
+    const orgDefaultFromNumber = orgPolicy.defaultFromNumber;
 
-    // Use campaign calling hours if configured meaningfully; enforce org working hours when configured in organization_settings (fixes B8)
-    const isUnrestrictedDefault =
-      hasOrgSettingsRow &&
-      (!campaign.calling_window_start || campaign.calling_window_start === '00:00') &&
-      (!campaign.calling_window_end || campaign.calling_window_end === '23:59');
-    const effectiveWindowStart = isUnrestrictedDefault ? orgCallingStart : (campaign.calling_window_start || orgCallingStart);
-    const effectiveWindowEnd = isUnrestrictedDefault ? orgCallingEnd : (campaign.calling_window_end || orgCallingEnd);
-    const effectiveCallingDays =
-      Array.isArray(campaign.calling_days) && campaign.calling_days.length > 0 && !isUnrestrictedDefault
-        ? campaign.calling_days
-        : orgCallingDays;
-
-    // 2. Verify Campaign Calling Window (when not using recipient-local per-lead window)
-    if (!orgUseRecipientTimezone) {
-      const windowCheck = isWithinCallingWindow({
-        campaignTimezone: campaign.timezone || 'Europe/Brussels',
-        callingDays: effectiveCallingDays,
-        callingWindowStart: effectiveWindowStart,
-        callingWindowEnd: effectiveWindowEnd,
-      });
-
-      if (!windowCheck.isWithinWindow) {
-        return {
-          mode,
-          dispatched: false,
-          simulated: false,
-          candidate: null,
-          reason: windowCheck.reasonBlocked || 'Outside permissible campaign calling hours',
-        };
-      }
-    }
+    // Note: We NEVER block or pause an entire campaign up-front because of a single timezone window.
+    // Eligibility (continuous execution, destination legal compliance, DNC, calling hours) is evaluated
+    // per-lead via the centralized evaluateCallEligibility() engine so eligible leads keep dispatching.
 
     // 3. Verify Published Agent
     const targetAgentId = campaign.ai_agent_id || (campaign as any).agent_id || env.RETELL_AGENT_ID || 'agent_25a6c8f0015fbdc154a572e2a8';
@@ -193,11 +125,14 @@ export class CampaignRetellDispatcher {
       };
     }
 
-    // 4. Atomically Claim Next Available Lead
+    // 4. Atomically Claim Next Eligible Lead (scans past deferred leads without stopping the campaign)
     let candidate: ClaimedLeadCandidate | null = null;
+    let eligibilityDecision: CallEligibilityDecision | null = null;
+    let lastDeferredReason: string | null = null;
     let attempts = 0;
+    const MAX_SCAN_ATTEMPTS = 50;
 
-    while (attempts < 5) {
+    while (attempts < MAX_SCAN_ATTEMPTS) {
       attempts++;
       candidate = await this.campaignsRepo.claimNextLead(campaignId, workerId);
       if (!candidate) {
@@ -206,11 +141,11 @@ export class CampaignRetellDispatcher {
           dispatched: false,
           simulated: false,
           candidate: null,
-          reason: 'No eligible leads waiting in queue.',
+          reason: lastDeferredReason || 'No eligible leads waiting in queue.',
         };
       }
 
-      // 5a. Strict Max Attempts Guard (fixes B7: never exceed campaign or org max attempts)
+      // 5a. Strict Max Attempts Guard (preserves max 3 attempts per lead)
       const effectiveMaxAttempts = Math.min(
         Math.max(1, Number((candidate as any).maxAttempts || (campaign as any).max_attempts || (campaign as any).max_retries || 3)),
         orgMaxLifetimeAttempts
@@ -221,13 +156,8 @@ export class CampaignRetellDispatcher {
         continue;
       }
 
-      // 5b. Dynamic DNC Check — Authoritative verification before any call
-      const isLeadDnc = await this.checkLeadDnc(candidate.leadId, organizationId);
-      if (isLeadDnc) {
-        await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'dnc', null);
-        candidate = null;
-        continue; // Try next candidate
-      }
+      // 5b. Load fresh lead compliance metadata (DNC, country, state, timezone)
+      const leadCompliance = await this.getLeadComplianceInfo(candidate.leadId, organizationId);
 
       // 5c. Active Call Check — Verify lead has no active call across CRM or other campaigns
       const activeCall = await this.callsRepo.getActiveCallForLead(candidate.leadId, organizationId);
@@ -239,31 +169,73 @@ export class CampaignRetellDispatcher {
         continue;
       }
 
-      // 6. Recipient Local Timezone Check (always enforced for US/EU leads; fixes B8 & B9)
-      const resolvedLeadTimezone =
-        candidate.timezone || deriveTimezoneFromPhone(candidate.phone) || campaign.timezone || 'America/New_York';
-      const leadWindowCheck = isWithinCallingWindow({
-        campaignTimezone: campaign.timezone || 'Europe/Brussels',
-        leadTimezone: orgUseRecipientTimezone ? resolvedLeadTimezone : undefined,
-        callingDays: effectiveCallingDays,
-        callingWindowStart: effectiveWindowStart,
-        callingWindowEnd: effectiveWindowEnd,
+      // 6. Central Calling Eligibility & Destination Legal Compliance Check
+      const decision = evaluateCallEligibility({
+        phone: candidate.phone,
+        country: leadCompliance.country,
+        state: leadCompliance.state,
+        leadTimezone: leadCompliance.timezone || candidate.timezone,
+        isDnc: leadCompliance.isDnc,
+        orgPolicy,
+        campaignWindow: {
+          timezone: campaign.timezone,
+          callingDays: campaign.calling_days,
+          callingWindowStart: campaign.calling_window_start,
+          callingWindowEnd: campaign.calling_window_end,
+        },
+        isManualCall: false,
+        referenceTime: options?.referenceTime,
       });
 
-      if (!leadWindowCheck.isWithinWindow) {
-        const postponeTime = new Date(Date.now() + Math.max(30, orgRetryCooldownMinutes) * 60_000).toISOString();
+      if (!decision.eligible) {
+        if (decision.reasonCode === 'dnc_blocked') {
+          await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'dnc', null, decision.reasonMessage, {
+            resolvedTimezone: decision.resolvedTimezone,
+            eligibilityReason: decision.reasonMessage,
+          });
+          candidate = null;
+          continue;
+        }
+        if (decision.reasonCode === 'invalid_number') {
+          await this.campaignsRepo.updateAttempt(candidate.campaignLeadId, 'invalid_number', null, decision.reasonMessage, {
+            resolvedTimezone: decision.resolvedTimezone,
+            eligibilityReason: decision.reasonMessage,
+          });
+          candidate = null;
+          continue;
+        }
+
+        // Temporarily ineligible (outside legal calling window / working hours / global kill switch):
+        // Defer ONLY this lead to its exact nextEligibleAt UTC time and keep scanning eligible leads!
+        const nextEligibleIso =
+          decision.nextEligibleAt || new Date(Date.now() + 30 * 60_000).toISOString();
+        lastDeferredReason = decision.reasonMessage;
         await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
         await this.campaignsRepo.updateAttempt(
           candidate.campaignLeadId,
           'outside_local_hours',
-          postponeTime,
-          `Outside recipient local calling hours (${resolvedLeadTimezone})`
+          nextEligibleIso,
+          decision.reasonMessage,
+          {
+            resolvedTimezone: decision.resolvedTimezone,
+            eligibilityReason: decision.reasonMessage,
+          }
         );
         candidate = null;
+        if (decision.reasonCode === 'calling_disabled') {
+          return {
+            mode,
+            dispatched: false,
+            simulated: false,
+            candidate: null,
+            reason: decision.reasonMessage,
+          };
+        }
         continue;
       }
 
-      // Candidate passed all pre-dial checks
+      // Candidate passed all pre-dial & legal compliance checks
+      eligibilityDecision = decision;
       break;
     }
 
@@ -273,7 +245,7 @@ export class CampaignRetellDispatcher {
         dispatched: false,
         simulated: false,
         candidate: null,
-        reason: 'Queue exhausted or remaining candidates postponed.',
+        reason: lastDeferredReason || 'Queue exhausted or remaining candidates deferred until their next legal calling window.',
       };
     }
 
@@ -470,7 +442,9 @@ export class CampaignRetellDispatcher {
         retell_call_id: null,
         approved_at: now,
         started_at: now,
-      });
+        resolved_timezone: eligibilityDecision?.resolvedTimezone || null,
+        eligibility_decision: (eligibilityDecision || null) as any,
+      } as any);
 
       if (acquiredSlotId && rmCall?.id) {
         await lockManager.attachCall({
@@ -499,6 +473,10 @@ export class CampaignRetellDispatcher {
           lead_id: candidate.leadId,
           campaign_id: campaign.id,
           destination_number: destinationE164,
+          resolved_timezone: eligibilityDecision?.resolvedTimezone || null,
+          destination_country: eligibilityDecision?.destinationCountry || null,
+          local_time: eligibilityDecision?.localTime || null,
+          eligibility_reason: eligibilityDecision?.reasonMessage || null,
         } as any,
       });
 
@@ -536,11 +514,18 @@ export class CampaignRetellDispatcher {
         });
       }
 
-      // Step E: Update Campaign Lead attempt status
+      // Step E: Update Campaign Lead attempt status + record resolved timezone/eligibility
       await this.campaignsRepo.updateAttempt(
         candidate.campaignLeadId,
         'calling',
-        null
+        null,
+        null,
+        eligibilityDecision
+          ? {
+              resolvedTimezone: eligibilityDecision.resolvedTimezone,
+              eligibilityReason: eligibilityDecision.reasonMessage,
+            }
+          : undefined
       );
 
       return {
@@ -699,13 +684,21 @@ export class CampaignRetellDispatcher {
   }
 
   /**
-   * Helper to verify if lead is DNC in dev store or Supabase
+   * Helper to load fresh lead DNC, country, state, and stored timezone metadata
    */
-  private async checkLeadDnc(leadId: string, organizationId: string): Promise<boolean> {
+  private async getLeadComplianceInfo(
+    leadId: string,
+    organizationId: string
+  ): Promise<{ isDnc: boolean; country: string | null; state: string | null; timezone: string | null }> {
     if (this.isMockDevMode) {
       const store = getDevStore();
-      const lead = store.leads.find((l) => l.id === leadId);
-      return Boolean(lead && (lead.is_dnc || lead.status === 'dnc'));
+      const lead = store.leads.find((l) => l.id === leadId) as any;
+      return {
+        isDnc: Boolean(lead && (lead.is_dnc || lead.status === 'dnc')),
+        country: lead?.country || null,
+        state: lead?.state || lead?.region || null,
+        timezone: lead?.timezone || null,
+      };
     }
 
     try {
@@ -716,14 +709,17 @@ export class CampaignRetellDispatcher {
         .eq('organization_id', organizationId)
         .single();
 
-      return Boolean(
-        lead &&
-        ((lead as any).do_not_call ||
-          (lead as any).is_dnc ||
-          String((lead as any).status).toLowerCase() === 'dnc')
-      );
+      const row = lead as any;
+      return {
+        isDnc: Boolean(
+          row && (row.do_not_call || row.is_dnc || String(row.status).toLowerCase() === 'dnc')
+        ),
+        country: row?.country || null,
+        state: row?.state || row?.region || null,
+        timezone: row?.timezone || null,
+      };
     } catch {
-      return false;
+      return { isDnc: false, country: null, state: null, timezone: null };
     }
   }
 }
