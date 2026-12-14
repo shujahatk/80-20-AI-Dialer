@@ -142,7 +142,7 @@ export class SupabaseEmailStore {
       enabled: Boolean(row.enabled),
       paused: Boolean(row.paused),
       hourlySendLimit: Number(row.hourly_send_limit ?? 30),
-      senderName: String(row.sender_name ?? 'RM Group'),
+      senderName: String(row.sender_name ?? 'RM GROUP'),
       companyBlurb: String(row.company_blurb ?? ''),
       inboundConfigured: Boolean(row.inbound_configured),
       senderDomainVerified: Boolean(row.sender_domain_verified),

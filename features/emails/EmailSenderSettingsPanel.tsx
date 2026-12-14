@@ -39,7 +39,7 @@ interface TemplateOption {
 
 export function EmailSenderSettingsPanel() {
   const [settings, setSettings] = useState<EmailSettingsData>({
-    sender_name: 'RM Group',
+    sender_name: 'RM GROUP',
     sender_email: '',
     reply_to_email: '',
     default_subject: '',
@@ -68,8 +68,21 @@ export function EmailSenderSettingsPanel() {
       const templatesJson = await templatesRes.json();
 
       if (settingsJson.success && settingsJson.data) {
-        setSettings((prev) => ({ ...prev, ...settingsJson.data }));
-        setVerifiedDomains(Array.isArray(settingsJson.verifiedDomains) ? settingsJson.verifiedDomains : []);
+        const s = settingsJson.data.settings || settingsJson.data;
+        setSettings((prev) => ({
+          ...prev,
+          sender_name: s.senderName ?? s.sender_name ?? prev.sender_name,
+          sender_email: s.senderEmail ?? s.sender_email ?? prev.sender_email,
+          reply_to_email: s.replyToEmail ?? s.reply_to_email ?? prev.reply_to_email,
+          default_subject: s.defaultSubject ?? s.default_subject ?? prev.default_subject,
+          default_template_id: s.defaultTemplateId ?? s.default_template_id ?? prev.default_template_id,
+          company_signature: s.companySignature ?? s.company_signature ?? prev.company_signature,
+          hourly_send_limit: s.hourlySendLimit ?? s.hourly_send_limit ?? prev.hourly_send_limit,
+          enabled: s.enabled ?? prev.enabled,
+          paused: s.paused ?? prev.paused,
+        }));
+        const domains = settingsJson.data.resend?.domains || settingsJson.verifiedDomains || [];
+        setVerifiedDomains(Array.isArray(domains) ? domains : []);
       } else if (settingsJson.error) {
         setFeedback({ type: 'error', text: settingsJson.error });
       }

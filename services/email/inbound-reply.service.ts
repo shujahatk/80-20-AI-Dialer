@@ -22,7 +22,11 @@ import { sanitizeProspectUtterance } from '@/services/ai/safety-rules';
 import { MaterialOpportunityScoringService, parseMetricTonsFromText } from '@/services/intelligence/opportunity-scoring.service';
 import { createResendSender } from '@/services/email/resend';
 import { isResendError } from '@/services/email/engine';
-import { applyOrgCorporateSignature } from '@/services/email/corporate-signature';
+import {
+  applyOrgCorporateSignature,
+  DEFAULT_EMAIL_SENDER_NAME,
+  formatSenderFromHeader,
+} from '@/services/email/corporate-signature';
 import { isSafeUuidQueryValue } from '@/lib/validation/uuid';
 
 export const SUPPLIER_REPLY_CLASSIFICATIONS = [
@@ -988,11 +992,24 @@ export class SupplierReplyService {
       text: params.textBody.trim(),
     });
 
+    const { data: orgSettings } = await this.supabase
+      .from('email_automation_settings')
+      .select('sender_name, sender_email, reply_to_email')
+      .eq('organization_id', params.organizationId)
+      .maybeSingle();
+
+    const senderDisplayName =
+      String((orgSettings as any)?.sender_name || '').trim() || DEFAULT_EMAIL_SENDER_NAME;
+    const effectiveFrom = formatSenderFromHeader(
+      String((orgSettings as any)?.sender_email || fromEmail),
+      senderDisplayName
+    );
+
     const result = await sender.send({
       organizationId: params.organizationId,
       to: toEmail,
-      from: fromEmail.includes('<') ? fromEmail : `RM Group <${fromEmail}>`,
-      replyTo: env.RESEND_REPLY_TO || fromEmail,
+      from: effectiveFrom,
+      replyTo: (orgSettings as any)?.reply_to_email || env.RESEND_REPLY_TO || fromEmail,
       subject: params.subject.trim(),
       text: signedReply.text,
       html: signedReply.html,

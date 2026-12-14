@@ -6,7 +6,11 @@ import { createResendSender } from '@/services/email/resend';
 import { createUnsubscribeToken } from '@/services/email/unsubscribe-token';
 import { validateRenderedEmail } from '@/services/email/outcome-templates';
 import { textToHtml } from '@/services/email/draft';
-import { applyOrgCorporateSignature } from '@/services/email/corporate-signature';
+import {
+  applyOrgCorporateSignature,
+  DEFAULT_EMAIL_SENDER_NAME,
+  formatSenderFromHeader,
+} from '@/services/email/corporate-signature';
 
 export async function POST(request: NextRequest) {
   const auth = await authenticateRequest(request, {
@@ -30,6 +34,21 @@ export async function POST(request: NextRequest) {
     const sender = createResendSender();
     const db = createAdminClient();
 
+    // Resolve org sender settings so outgoing emails always carry the RM GROUP display name
+    const { data: orgEmailSettings } = await db
+      .from('email_automation_settings')
+      .select('sender_name, sender_email, reply_to_email')
+      .eq('organization_id', auth.organizationId)
+      .maybeSingle();
+
+    const effectiveSenderName =
+      String((orgEmailSettings as any)?.sender_name || '').trim() || DEFAULT_EMAIL_SENDER_NAME;
+    const effectiveFromEmail =
+      String((orgEmailSettings as any)?.sender_email || env.RESEND_FROM_EMAIL || 'sales@rmrg.be').trim();
+    const effectiveFromHeader = formatSenderFromHeader(effectiveFromEmail, effectiveSenderName);
+    const effectiveReplyTo =
+      String((orgEmailSettings as any)?.reply_to_email || env.RESEND_REPLY_TO || 'sales@rmrg.be').trim();
+
     // --- TEST SEND WORKFLOW ---
     if (isTestSend) {
       const recipient = testRecipient?.trim() || auth.user.email;
@@ -43,7 +62,7 @@ export async function POST(request: NextRequest) {
       const sampleEmail = Array.isArray(emails) && emails.length > 0 ? emails[0] : null;
       const testSubject = sampleEmail?.subject
         ? `[TEST] ${sampleEmail.subject}`
-        : `[TEST] Commercial Trading Preview from RM Global Materials`;
+        : `[TEST] Commercial Trading Preview from RM GROUP`;
       const testText = sampleEmail?.textBody || 'This is a test preview from RM 80/20 AI Dialer Email Workspace.';
       const testHtml = sampleEmail?.htmlBody || textToHtml(testText);
       const signedTest = await applyOrgCorporateSignature({
@@ -55,8 +74,8 @@ export async function POST(request: NextRequest) {
       const sendResult = await sender.send({
         organizationId: auth.organizationId,
         to: recipient,
-        from: env.RESEND_FROM_EMAIL || 'RM Global Materials <sales@rmrg.be>',
-        replyTo: env.RESEND_REPLY_TO || 'sales@rmrg.be',
+        from: effectiveFromHeader,
+        replyTo: effectiveReplyTo,
         subject: testSubject,
         html: signedTest.html,
         text: signedTest.text,
@@ -209,8 +228,8 @@ export async function POST(request: NextRequest) {
       const sendRes = await sender.send({
         organizationId: auth.organizationId,
         to: recipient,
-        from: env.RESEND_FROM_EMAIL || 'RM Global Materials <sales@rmrg.be>',
-        replyTo: env.RESEND_REPLY_TO || 'sales@rmrg.be',
+        from: effectiveFromHeader,
+        replyTo: effectiveReplyTo,
         subject: item.subject,
         html: htmlWithFooter,
         text: textWithFooter,
@@ -233,8 +252,9 @@ export async function POST(request: NextRequest) {
               campaign_id: campaignId || null,
               call_id: callId || null,
               to_email: recipient,
-              from_email: env.RESEND_FROM_EMAIL || 'sales@rmrg.be',
-              reply_to: env.RESEND_REPLY_TO || 'sales@rmrg.be',
+              from_email: effectiveFromHeader,
+              sender_name: effectiveSenderName,
+              reply_to: effectiveReplyTo,
               subject: item.subject,
               html_body: htmlWithFooter,
               text_body: textWithFooter,
@@ -245,7 +265,7 @@ export async function POST(request: NextRequest) {
               accepted_at: nowIso,
               created_at: nowIso,
               updated_at: nowIso,
-            });
+            } as any);
 
             await db
               .from('email_jobs')

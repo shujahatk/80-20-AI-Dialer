@@ -20,6 +20,8 @@ import { appendFooter } from '@/services/email/draft';
 import { createUnsubscribeToken } from '@/services/email/unsubscribe-token';
 import {
   applyCorporateSignature,
+  DEFAULT_EMAIL_SENDER_NAME,
+  formatSenderFromHeader,
   getOrgCorporateSignatureConfig,
 } from '@/services/email/corporate-signature';
 import {
@@ -102,10 +104,7 @@ function computeNextRetryIso(attempts: number, now: Date): string {
 }
 
 function formatFromHeader(senderName: string, senderEmail: string): string {
-  const cleanEmail = senderEmail.trim();
-  if (cleanEmail.includes('<')) return cleanEmail;
-  const cleanName = senderName.trim() || 'RM Group';
-  return `${cleanName} <${cleanEmail}>`;
+  return formatSenderFromHeader(senderEmail, senderName || DEFAULT_EMAIL_SENDER_NAME);
 }
 
 function splitLeadName(lead: SendSingleEmailInput['lead']): { firstName: string; lastName: string; fullName: string } {
@@ -130,7 +129,7 @@ export class EmailCampaignService {
 
     const row = (data as any) || {};
     return {
-      senderName: String(row.sender_name || 'RM Group').trim() || 'RM Group',
+      senderName: String(row.sender_name || DEFAULT_EMAIL_SENDER_NAME).trim() || DEFAULT_EMAIL_SENDER_NAME,
       senderEmail: String(row.sender_email || env.RESEND_FROM_EMAIL || '').trim(),
       replyTo: row.reply_to_email ? String(row.reply_to_email).trim() : (env.RESEND_REPLY_TO || null),
       companySignature: String(row.company_signature || '').trim(),
@@ -635,7 +634,7 @@ export class EmailCampaignService {
       return result;
     }
 
-    const senderName = String(campaign.email_sender_name || orgCfg.senderName || 'RM Group').trim();
+    const senderName = String(campaign.email_sender_name || orgCfg.senderName || DEFAULT_EMAIL_SENDER_NAME).trim();
     const senderEmail = String(campaign.email_sender_address || orgCfg.senderEmail || '').trim();
     const replyTo = campaign.email_reply_to || orgCfg.replyTo || null;
     const { subjectTemplate, bodyTemplate, templateId, templateName, signature } = await this.resolveCampaignTemplate(campaign, orgId);
@@ -923,7 +922,7 @@ export class EmailCampaignService {
     }
 
     const orgCfg = await this.getOrgEmailConfig(orgId);
-    const senderName = (input.senderName || orgCfg.senderName || 'RM Group').trim();
+    const senderName = (input.senderName || orgCfg.senderName || DEFAULT_EMAIL_SENDER_NAME).trim();
     const senderEmail = (input.senderEmail || orgCfg.senderEmail || '').trim();
     const replyTo = input.replyTo !== undefined ? input.replyTo : orgCfg.replyTo;
     const signature = input.signature !== undefined ? input.signature : orgCfg.companySignature;

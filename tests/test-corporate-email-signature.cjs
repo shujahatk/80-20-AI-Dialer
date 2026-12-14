@@ -203,6 +203,10 @@ async function run() {
     assert.equal(cfg.usPhone, '+1 302 786 0788');
     assert.equal(cfg.website, 'http://www.rm-group.be');
     assert.equal(cfg.disclaimer, EXACT_DISCLAIMER);
+    assert.equal(renderer.DEFAULT_EMAIL_SENDER_NAME, 'RM GROUP');
+    assert.equal(renderer.formatSenderFromHeader('sales@rmrg.be'), 'RM GROUP <sales@rmrg.be>');
+    assert.equal(renderer.formatSenderFromHeader('RM Global Materials <sales@rmrg.be>'), 'RM GROUP <sales@rmrg.be>');
+    assert.equal(renderer.formatSenderFromHeader('sales@rmrg.be', 'RM GROUP'), 'RM GROUP <sales@rmrg.be>');
   });
 
   await test('3. HTML signature includes responsive banner, clickable tel:/website links, and verbatim disclaimer', () => {

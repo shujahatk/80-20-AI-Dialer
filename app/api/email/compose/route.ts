@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
       productInfo,
       cta,
       referenceMaterial,
-      senderName = 'RM Commercial Desk',
+      senderName = 'RM GROUP',
       companySignature,
       attachments = [],
     } = body;

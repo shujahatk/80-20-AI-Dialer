@@ -238,7 +238,7 @@ export async function executeCombinedPostCallAutomation(
 
   const emailCampaignSvc = new EmailCampaignService(supabase);
   const orgCfg = await emailCampaignSvc.getOrgEmailConfig(input.organizationId);
-  const senderName = String(campaign.email_sender_name || orgCfg.senderName || 'RM Group').trim();
+  const senderName = String(campaign.email_sender_name || orgCfg.senderName || 'RM GROUP').trim();
   const senderEmail = String(campaign.email_sender_address || orgCfg.senderEmail || '').trim();
   const replyTo = campaign.email_reply_to || orgCfg.replyTo || null;
 

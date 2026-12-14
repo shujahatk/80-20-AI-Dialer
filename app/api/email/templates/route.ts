@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
           companyName: body.lead?.companyName ?? body.lead?.company,
           email: body.lead?.email,
           phone: body.lead?.phone,
-          senderName: body.senderName || 'RM Group',
+          senderName: body.senderName || 'RM GROUP',
         },
         body.signature
       );

@@ -11,7 +11,11 @@ import {
 } from './outcome-templates';
 import { type ClaudeJsonClient } from './qualification';
 import { createUnsubscribeToken } from './unsubscribe-token';
-import { getOrgCorporateSignatureConfig } from './corporate-signature';
+import {
+  DEFAULT_EMAIL_SENDER_NAME,
+  formatSenderFromHeader,
+  getOrgCorporateSignatureConfig,
+} from './corporate-signature';
 import type { EligibilityReason, EmailDraft, FollowUpCall, QualificationResult } from './types';
 
 export type EmailStore = Pick<
@@ -83,8 +87,7 @@ function backoff(attempts: number, now: Date): string {
 }
 
 function formatFrom(senderName: string, fromEmail: string): string {
-  if (fromEmail.includes('<')) return fromEmail;
-  return `${senderName} <${fromEmail}>`;
+  return formatSenderFromHeader(fromEmail, senderName || DEFAULT_EMAIL_SENDER_NAME);
 }
 
 async function suppress(
@@ -450,7 +453,7 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
     deps.unsubscribeSecret,
     nowDate.getTime()
   )}`;
-  const signature = activeTemplate.signature || (templateKey === 'no_answer' ? 'RM Group' : (call.campaign?.companySignature || fresh.senderName));
+  const signature = activeTemplate.signature || (templateKey === 'no_answer' ? DEFAULT_EMAIL_SENDER_NAME : (call.campaign?.companySignature || fresh.senderName));
   const corpSigConfig = await getOrgCorporateSignatureConfig(call.organizationId);
   const rendered = appendFooter(
     validated.draft.textBody,

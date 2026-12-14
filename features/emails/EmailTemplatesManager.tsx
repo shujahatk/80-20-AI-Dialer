@@ -257,7 +257,7 @@ export function EmailTemplatesManager({
             companyName: lead?.company || 'Sample Plastics BV',
             email: lead?.email || 'procurement@example.com',
             phone: '+1 302 555 0199',
-            senderName: 'RM Group',
+            senderName: 'RM GROUP',
           },
         }),
       });

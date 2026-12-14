@@ -306,7 +306,7 @@ export function renderOutcomeEmailTemplate(
     ? `${resolvedFirstName}${lastName ? ` ${lastName}` : ''}`.trim()
     : 'Sir or Madam';
   const companyName = (lead.companyName || '').trim() || 'your company';
-  const senderName = (fallbackSignature || 'RM Group').trim() || 'RM Group';
+  const senderName = (fallbackSignature || 'RM GROUP').trim() || 'RM GROUP';
   const city = (lead.city || '').trim();
   const state = (lead.state || '').trim();
   const location = [city, state].filter(Boolean).join(', ') || 'your area';

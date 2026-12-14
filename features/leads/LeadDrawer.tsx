@@ -1098,7 +1098,7 @@ export const LeadDrawer: React.FC<LeadDrawerProps> = ({
                                   {(ev.metadata.senderName || ev.metadata.senderEmail) && (
                                     <div>
                                       <strong className="text-on-surface">Sender:</strong>{' '}
-                                      {ev.metadata.senderName || 'RM Group'}
+                                      {ev.metadata.senderName || 'RM GROUP'}
                                       {ev.metadata.senderEmail ? ` <${ev.metadata.senderEmail}>` : ''}
                                     </div>
                                   )}

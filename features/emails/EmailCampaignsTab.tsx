@@ -185,7 +185,7 @@ export function EmailCampaignsTab({
                       </Link>
                       {camp.emailSenderAddress && (
                         <div className="text-[11px] text-on-surface-muted">
-                          From: {camp.emailSenderName || 'RM Group'} &lt;{camp.emailSenderAddress}&gt;
+                          From: {camp.emailSenderName || 'RM GROUP'} &lt;{camp.emailSenderAddress}&gt;
                         </div>
                       )}
                     </td>

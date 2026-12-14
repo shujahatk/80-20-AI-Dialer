@@ -387,7 +387,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       if (m.call_session_id) msgCallIds.add(m.call_session_id);
       const rawFrom = String(m.from_email || '');
       const fromAngle = rawFrom.match(/^(.*?)<([^>]+)>$/);
-      const parsedSenderName = (m.sender_name || (fromAngle ? fromAngle[1].trim().replace(/^"|"$/g, '') : '') || 'RM Group').trim();
+      const parsedSenderName = (m.sender_name || (fromAngle ? fromAngle[1].trim().replace(/^"|"$/g, '') : '') || 'RM GROUP').trim();
       const parsedSenderEmail = (fromAngle ? fromAngle[2].trim() : rawFrom.trim()) || null;
       const campRel = Array.isArray(m.campaigns) ? m.campaigns[0] : m.campaigns;
       const sourceLabel =

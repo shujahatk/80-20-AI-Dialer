@@ -14,11 +14,14 @@ import {
 
 export {
   DEFAULT_CORPORATE_SIGNATURE_CONFIG,
+  DEFAULT_EMAIL_SENDER_NAME,
   DEFAULT_PRODUCTION_APP_URL,
   DEFAULT_SIGNATURE_BANNER_PATH,
   OFFICIAL_RM_LEGAL_DISCLAIMER,
   CORPORATE_SIGNATURE_HTML_MARKER,
   applyCorporateSignature,
+  extractEmailAddress,
+  formatSenderFromHeader,
   mergeCorporateSignatureConfig,
   renderCorporateSignatureHtml,
   renderCorporateSignatureText,

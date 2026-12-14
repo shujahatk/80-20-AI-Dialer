@@ -2,7 +2,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { getServerEnv } from '@/lib/env';
 import type { ResendSender, ResendSendInput, ResendSendResult } from './engine';
 import type { ResendDeliveryNotice } from './delivery';
-import { applyOrgCorporateSignature } from './corporate-signature';
+import {
+  applyOrgCorporateSignature,
+  DEFAULT_EMAIL_SENDER_NAME,
+  formatSenderFromHeader,
+} from './corporate-signature';
 
 export function verifyResendWebhook(
   rawBody: string,
@@ -66,6 +70,10 @@ export function createResendSender(): ResendSender {
         text: input.text,
       });
 
+      const normalizedFrom = input.from.includes('<')
+        ? input.from.trim()
+        : formatSenderFromHeader(input.from, DEFAULT_EMAIL_SENDER_NAME);
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
       try {
@@ -78,7 +86,7 @@ export function createResendSender(): ResendSender {
             'Idempotency-Key': input.idempotencyKey,
           },
           body: JSON.stringify({
-            from: input.from,
+            from: normalizedFrom,
             to: [input.to],
             subject: input.subject,
             html: signed.html,

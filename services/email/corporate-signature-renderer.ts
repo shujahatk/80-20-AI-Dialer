@@ -27,6 +27,29 @@ export interface CorporateSignatureConfig {
 
 export const DEFAULT_PRODUCTION_APP_URL = 'https://80-20-ai-dialer.vercel.app';
 export const DEFAULT_SIGNATURE_BANNER_PATH = '/images/rm-group-signature-banner.jpg';
+export const DEFAULT_EMAIL_SENDER_NAME = 'RM GROUP';
+
+/**
+ * Extracts the bare email address from either "Name <email@domain>" or "email@domain".
+ */
+export function extractEmailAddress(fromOrEmail: string): string {
+  const raw = String(fromOrEmail || '').trim();
+  const match = raw.match(/<([^>]+)>/);
+  return (match ? match[1] : raw).trim();
+}
+
+/**
+ * Formats an RFC-5322 From header with an explicit sender display name (defaults to "RM GROUP").
+ * Always ensures outgoing emails never ship with a bare email address or stale legacy display name.
+ */
+export function formatSenderFromHeader(
+  fromOrEmail: string,
+  senderName?: string | null
+): string {
+  const emailAddr = extractEmailAddress(fromOrEmail) || 'sales@rmrg.be';
+  const cleanName = String(senderName || '').trim() || DEFAULT_EMAIL_SENDER_NAME;
+  return `${cleanName} <${emailAddr}>`;
+}
 
 export const OFFICIAL_RM_LEGAL_DISCLAIMER =
   'The information contained in this electronic communication and any accompanying document is confidential, may be attorney-client privileged, and is intended only for the use of the addressee. It is the property of Raw Materials Recycling BVBA. Any unauthorized use, disclosure or copying of this communication, or any part of it, is strictly prohibited and may be unlawful. If you have received this communication in error, please notify the sender immediately by return email, and destroy this communication and all copies of it, including all attachments. Electronic communication may be susceptible to data corruption, interception and unauthorized tampering disclaims all liability of Raw Materials Recycling BVBA of any kind for such actions or any consequences that may arise directly or indirectly therefrom. Any views expressed in this message are those of the individual sender and may not necessarily reflect the views of Raw Materials Recycling BVBA.';

@@ -108,7 +108,7 @@ export async function GET(request: NextRequest) {
         success: true,
         data: {
           settings: {
-            senderName: row?.sender_name || 'RM Group',
+            senderName: row?.sender_name || 'RM GROUP',
             senderEmail: effectiveFrom,
             replyToEmail: effectiveReplyTo,
             defaultSubject: (row as any)?.default_subject || 'Material Sourcing Inquiry — RM Group',
@@ -200,7 +200,7 @@ export async function PATCH(request: NextRequest) {
       sender_name:
         typeof body.senderName === 'string' && body.senderName.trim()
           ? body.senderName.trim().slice(0, 100)
-          : existing?.sender_name || 'RM Group',
+          : existing?.sender_name || 'RM GROUP',
       sender_email:
         typeof body.senderEmail === 'string'
           ? body.senderEmail.trim().toLowerCase() || null

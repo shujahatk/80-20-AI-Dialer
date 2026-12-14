@@ -96,7 +96,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   // --- Email Templates, Sender Settings & Combined Automation Rules ---
   const [savedTemplates, setSavedTemplates] = useState<Array<{ id: string; name: string; subject: string; body_text: string; is_default: boolean }>>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
-  const [emailSenderName, setEmailSenderName] = useState<string>('RM Group');
+  const [emailSenderName, setEmailSenderName] = useState<string>('RM GROUP');
   const [emailSenderAddress, setEmailSenderAddress] = useState<string>('');
   const [emailReplyTo, setEmailReplyTo] = useState<string>('');
   const [automationRules, setAutomationRules] = useState<Record<AutomationOutcomeKey, OutcomeAutomationRule>>({
@@ -174,7 +174,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
             }
           }
           if (settingsJson.success && settingsJson.data) {
-            setEmailSenderName(settingsJson.data.sender_name || 'RM Group');
+            setEmailSenderName(settingsJson.data.sender_name || 'RM GROUP');
             setEmailSenderAddress(settingsJson.data.sender_email || '');
             setEmailReplyTo(settingsJson.data.reply_to_email || '');
             if (settingsJson.data.company_signature) {

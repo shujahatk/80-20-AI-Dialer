@@ -13,7 +13,11 @@ import { getServerEnv } from '@/lib/env';
 import { formatLeadLocalTime } from '@/lib/telephony/timezone';
 import { getCanonicalOutcomeMeta, type CanonicalOutcomeCode } from '@/lib/telephony/canonical-outcomes';
 import { textToHtml } from '@/services/email/draft';
-import { applyOrgCorporateSignature } from '@/services/email/corporate-signature';
+import {
+  applyOrgCorporateSignature,
+  DEFAULT_EMAIL_SENDER_NAME,
+  formatSenderFromHeader,
+} from '@/services/email/corporate-signature';
 
 export interface NotificationRecord {
   id: string;
@@ -291,7 +295,7 @@ export class NotificationsService {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: env.RESEND_FROM_EMAIL || 'RM Group <sales@rmrg.be>',
+          from: formatSenderFromHeader(env.RESEND_FROM_EMAIL || 'sales@rmrg.be', DEFAULT_EMAIL_SENDER_NAME),
           to: recipients,
           subject,
           html: signedAlert.html,

@@ -256,7 +256,7 @@ export const DEFAULT_AUTOMATION_SETTINGS: AutomationSettings = {
   enabled: false,
   paused: false,
   hourlySendLimit: 30,
-  senderName: 'RM Group',
+  senderName: 'RM GROUP',
   companyBlurb: '',
   inboundConfigured: false,
   senderDomainVerified: false,
