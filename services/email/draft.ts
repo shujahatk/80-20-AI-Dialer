@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import type { EmailCategory, EmailDraft, FollowUpCall, QualificationResult } from './types';
 import { ClaudeResponseError, transcriptText, type ClaudeJsonClient } from './qualification';
+import {
+  applyCorporateSignature,
+  DEFAULT_CORPORATE_SIGNATURE_CONFIG,
+  type CorporateSignatureConfig,
+} from './corporate-signature-renderer';
 
 const draftSchema = z.object({
   subject: z.string().min(8).max(120),
@@ -84,15 +89,28 @@ export function textToHtml(text: string): string {
     .join('');
 }
 
-export function appendFooter(text: string, html: string, senderName: string, unsubscribeUrl: string): { textBody: string; htmlBody: string } {
+export function appendFooter(
+  text: string,
+  html: string,
+  senderName: string,
+  unsubscribeUrl: string,
+  options?: { corporateSignature?: CorporateSignatureConfig | null; appUrl?: string | null }
+): { textBody: string; htmlBody: string } {
   const trimmedText = text.trim();
   const alreadySigned = senderName && trimmedText.toLowerCase().endsWith(senderName.trim().toLowerCase());
-  const textBody = alreadySigned
-    ? `${trimmedText}\n\nIf you no longer want these emails, unsubscribe: ${unsubscribeUrl}`
-    : `${trimmedText}\n\n${senderName}\nIf you no longer want these emails, unsubscribe: ${unsubscribeUrl}`;
-  const htmlBody = alreadySigned
-    ? `${html}<p>If you no longer want these emails, <a href="${escapeHtml(unsubscribeUrl)}">unsubscribe</a>.</p>`
-    : `${html}<p>${escapeHtml(senderName)}</p><p>If you no longer want these emails, <a href="${escapeHtml(unsubscribeUrl)}">unsubscribe</a>.</p>`;
+  const baseText = alreadySigned || !senderName ? trimmedText : `${trimmedText}\n\n${senderName}`;
+  const baseHtml = alreadySigned || !senderName ? html : `${html}<p>${escapeHtml(senderName)}</p>`;
+
+  const sigConfig = options?.corporateSignature !== undefined ? options.corporateSignature : DEFAULT_CORPORATE_SIGNATURE_CONFIG;
+  const withCorpSig = applyCorporateSignature({
+    html: baseHtml,
+    text: baseText,
+    config: sigConfig,
+    appUrl: options?.appUrl,
+  });
+
+  const textBody = `${withCorpSig.text}\n\nIf you no longer want these emails, unsubscribe: ${unsubscribeUrl}`;
+  const htmlBody = `${withCorpSig.html}<p style="margin-top:12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#64748b;">If you no longer want these emails, <a href="${escapeHtml(unsubscribeUrl)}" style="color:#475569;">unsubscribe</a>.</p>`;
   return { textBody, htmlBody };
 }
 

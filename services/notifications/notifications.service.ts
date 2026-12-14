@@ -12,6 +12,8 @@ import type { Database } from '@/lib/supabase/types';
 import { getServerEnv } from '@/lib/env';
 import { formatLeadLocalTime } from '@/lib/telephony/timezone';
 import { getCanonicalOutcomeMeta, type CanonicalOutcomeCode } from '@/lib/telephony/canonical-outcomes';
+import { textToHtml } from '@/services/email/draft';
+import { applyOrgCorporateSignature } from '@/services/email/corporate-signature';
 
 export interface NotificationRecord {
   id: string;
@@ -274,6 +276,14 @@ export class NotificationsService {
     ].filter((l) => l !== null);
 
     try {
+      const baseText = lines.join('\n');
+      const baseHtml = textToHtml(baseText);
+      const signedAlert = await applyOrgCorporateSignature({
+        organizationId: params.organizationId,
+        html: baseHtml,
+        text: baseText,
+      });
+
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -284,7 +294,8 @@ export class NotificationsService {
           from: env.RESEND_FROM_EMAIL || 'RM Group <sales@rmrg.be>',
           to: recipients,
           subject,
-          text: lines.join('\n'),
+          html: signedAlert.html,
+          text: signedAlert.text,
         }),
       });
       return { emailed: res.ok, recipients };

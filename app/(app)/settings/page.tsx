@@ -24,7 +24,9 @@ function SettingsContent() {
       ? 'integrations'
       : t === 'guardrails'
         ? 'working-hours'
-        : t;
+        : t === 'email-settings' || t === 'email' || t === 'signature' || t === 'corporate-signature'
+          ? 'email-automation'
+          : t;
 
   const [activeCategory, setActiveCategory] = useState(() => normalizeTab(tabParam));
 

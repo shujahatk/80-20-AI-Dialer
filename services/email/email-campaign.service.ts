@@ -19,6 +19,10 @@ import { isValidEmail, normalizeEmail } from '@/services/email/eligibility';
 import { appendFooter } from '@/services/email/draft';
 import { createUnsubscribeToken } from '@/services/email/unsubscribe-token';
 import {
+  applyCorporateSignature,
+  getOrgCorporateSignatureConfig,
+} from '@/services/email/corporate-signature';
+import {
   renderTemplateWithVariables,
   type TemplateVariableContext,
 } from '@/services/email/email-templates.service';
@@ -331,8 +335,8 @@ export class EmailCampaignService {
       return { status: 'failed', error: reason };
     }
 
-    // 7. Build unsubscribe URL & footer
-    const appUrl = (env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
+    // 7. Build unsubscribe URL, corporate signature & footer
+    const appUrl = (env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
     const unsubSecret = env.EMAIL_UNSUBSCRIBE_SECRET || env.SUPABASE_SERVICE_ROLE_KEY || 'rm-unsubscribe-secret';
     const token = createUnsubscribeToken(
       { organizationId: input.organizationId, leadId: input.lead.id, email: recipient },
@@ -340,7 +344,11 @@ export class EmailCampaignService {
       now.getTime()
     );
     const unsubscribeUrl = `${appUrl}/api/email/unsubscribe?token=${token}`;
-    const finalBodies = appendFooter(rendered.textBody, rendered.htmlBody, input.senderName, unsubscribeUrl);
+    const corpSigConfig = await getOrgCorporateSignatureConfig(input.organizationId);
+    const finalBodies = appendFooter(rendered.textBody, rendered.htmlBody, input.senderName, unsubscribeUrl, {
+      corporateSignature: corpSigConfig,
+      appUrl,
+    });
     const fromHeader = formatFromHeader(input.senderName, input.senderEmail);
 
     // 8. Mark enrollment as sending
@@ -363,6 +371,7 @@ export class EmailCampaignService {
         : createResendSender();
 
     const sendRes = await sender.send({
+      organizationId: input.organizationId,
       to: recipient,
       from: fromHeader,
       replyTo: input.replyTo || null,
@@ -960,17 +969,25 @@ export class EmailCampaignService {
         : createResendSender();
 
     const env = getServerEnv();
-    const appUrl = (env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
+    const appUrl = (env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
     const normalizedTo = normalizeEmail(input.toEmail);
     const fromHeader = formatFromHeader(senderName, senderEmail);
     const idempotencyKey = `test_email:${orgId}:${Date.now()}`;
+    const corpSigConfig = await getOrgCorporateSignatureConfig(orgId);
+    const signedTest = applyCorporateSignature({
+      html: rendered.htmlBody,
+      text: rendered.textBody,
+      config: corpSigConfig,
+      appUrl,
+    });
     const res = await sender.send({
+      organizationId: orgId,
       to: normalizedTo,
       from: fromHeader,
       replyTo: replyTo || null,
       subject: rendered.subject,
-      html: rendered.htmlBody,
-      text: rendered.textBody,
+      html: signedTest.html,
+      text: signedTest.text,
       idempotencyKey,
       unsubscribeUrl: `${appUrl}/api/email/unsubscribe?preview=1`,
     });
@@ -1008,8 +1025,8 @@ export class EmailCampaignService {
           from_email: fromHeader,
           reply_to: replyTo || null,
           subject: rendered.subject,
-          html_body: rendered.htmlBody,
-          text_body: rendered.textBody,
+          html_body: signedTest.html,
+          text_body: signedTest.text,
           category: 'test_email',
           sender_name: senderName,
           template_name: input.templateName || null,

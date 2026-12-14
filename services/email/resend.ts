@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { getServerEnv } from '@/lib/env';
 import type { ResendSender, ResendSendInput, ResendSendResult } from './engine';
 import type { ResendDeliveryNotice } from './delivery';
+import { applyOrgCorporateSignature } from './corporate-signature';
 
 export function verifyResendWebhook(
   rawBody: string,
@@ -59,6 +60,12 @@ export function createResendSender(): ResendSender {
       if (!apiKey || apiKey.includes('mock') || apiKey.includes('your-')) {
         return { ok: false, retryable: true, error: 'Resend is not configured.' };
       }
+      const signed = await applyOrgCorporateSignature({
+        organizationId: input.organizationId,
+        html: input.html,
+        text: input.text,
+      });
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
       try {
@@ -74,8 +81,8 @@ export function createResendSender(): ResendSender {
             from: input.from,
             to: [input.to],
             subject: input.subject,
-            html: input.html,
-            text: input.text,
+            html: signed.html,
+            text: signed.text,
             reply_to: input.replyTo || undefined,
             attachments: input.attachments && input.attachments.length > 0 ? input.attachments : undefined,
             headers: {

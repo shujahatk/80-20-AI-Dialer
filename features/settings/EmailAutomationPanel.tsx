@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { EmailJob, LawfulBasis } from '@/services/email/types';
+import { CorporateSignaturePanel } from '@/features/settings/CorporateSignaturePanel';
 
 interface CampaignSetting {
   id: string;
@@ -94,6 +95,8 @@ export function EmailAutomationPanel() {
   const timeline = data?.messages.find((item) => item.message.jobId === selectedId);
 
   return (
+    <div className="flex flex-col gap-5">
+    <CorporateSignaturePanel />
     <section className="panel flex flex-col gap-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -318,6 +321,7 @@ export function EmailAutomationPanel() {
         </>
       )}
     </section>
+    </div>
   );
 }
 

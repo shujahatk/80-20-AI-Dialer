@@ -37,6 +37,7 @@ const suites = [
   { name: 'Master Fix Acceptance Suite (Canonical Outcomes, Timezones, Emails, Zero Mock Data)', file: path.join(__dirname, 'test-master-fix-acceptance.cjs') },
   { name: 'Master Retell AI, Email Campaigns & Combined Automation Suite', file: path.join(__dirname, 'test-retell-email-campaigns-master.cjs') },
   { name: 'Two Call Retries (Max 3 Attempts) & Answered-No-Details Email Regression Suite', file: path.join(__dirname, 'test-call-retries-and-answered-no-details.cjs') },
+  { name: 'Global Corporate Email Signature & Outgoing Pathways Suite', file: path.join(__dirname, 'test-corporate-email-signature.cjs') },
 ];
 
 let allPassed = true;

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getServerEnv } from '@/lib/env';
+import { getOrgCorporateSignatureConfig } from '@/services/email/corporate-signature';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -73,13 +74,14 @@ export async function GET(request: NextRequest) {
     const env = getServerEnv();
     const db = createAdminClient();
 
-    const [{ data: row }, resendCheck] = await Promise.all([
+    const [{ data: row }, resendCheck, corporateSignature] = await Promise.all([
       db
         .from('email_automation_settings')
         .select('*')
         .eq('organization_id', auth.organizationId)
         .maybeSingle(),
       fetchVerifiedResendDomains(env.RESEND_API_KEY),
+      getOrgCorporateSignatureConfig(auth.organizationId),
     ]);
 
     const verifiedDomains = resendCheck.domains
@@ -118,6 +120,7 @@ export async function GET(request: NextRequest) {
             enabled: Boolean(row?.enabled),
             paused: Boolean(row?.paused),
           },
+          corporateSignature,
           resend: {
             apiHealthy: resendCheck.apiHealthy,
             error: resendCheck.error,

@@ -11,6 +11,7 @@ import {
 } from './outcome-templates';
 import { type ClaudeJsonClient } from './qualification';
 import { createUnsubscribeToken } from './unsubscribe-token';
+import { getOrgCorporateSignatureConfig } from './corporate-signature';
 import type { EligibilityReason, EmailDraft, FollowUpCall, QualificationResult } from './types';
 
 export type EmailStore = Pick<
@@ -30,6 +31,7 @@ export type EmailStore = Pick<
 >;
 
 export interface ResendSendInput {
+  organizationId?: string;
   to: string;
   from: string;
   replyTo: string | null;
@@ -449,7 +451,14 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
     nowDate.getTime()
   )}`;
   const signature = activeTemplate.signature || (templateKey === 'no_answer' ? 'RM Group' : (call.campaign?.companySignature || fresh.senderName));
-  const rendered = appendFooter(validated.draft.textBody, renderedTemplate.htmlBody || textToHtml(validated.draft.textBody), signature, unsubscribeUrl);
+  const corpSigConfig = await getOrgCorporateSignatureConfig(call.organizationId);
+  const rendered = appendFooter(
+    validated.draft.textBody,
+    renderedTemplate.htmlBody || textToHtml(validated.draft.textBody),
+    signature,
+    unsubscribeUrl,
+    { corporateSignature: corpSigConfig, appUrl: deps.appUrl }
+  );
   let message;
   try {
     message = await store.insertQueuedMessage(
@@ -506,6 +515,7 @@ export async function processFollowUp(store: EmailStore, deps: EngineDeps, call:
   });
 
   const sendResult = await deps.sender.send({
+    organizationId: call.organizationId,
     to: recipient,
     from: formatFrom(fresh.senderName, deps.fromEmail),
     replyTo: deps.replyTo || null,

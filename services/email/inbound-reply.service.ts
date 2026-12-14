@@ -22,6 +22,7 @@ import { sanitizeProspectUtterance } from '@/services/ai/safety-rules';
 import { MaterialOpportunityScoringService, parseMetricTonsFromText } from '@/services/intelligence/opportunity-scoring.service';
 import { createResendSender } from '@/services/email/resend';
 import { isResendError } from '@/services/email/engine';
+import { applyOrgCorporateSignature } from '@/services/email/corporate-signature';
 import { isSafeUuidQueryValue } from '@/lib/validation/uuid';
 
 export const SUPPLIER_REPLY_CLASSIFICATIONS = [
@@ -981,13 +982,20 @@ export class SupplierReplyService {
       .map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br />')}</p>`)
       .join('\n');
 
+    const signedReply = await applyOrgCorporateSignature({
+      organizationId: params.organizationId,
+      html: htmlBody,
+      text: params.textBody.trim(),
+    });
+
     const result = await sender.send({
+      organizationId: params.organizationId,
       to: toEmail,
       from: fromEmail.includes('<') ? fromEmail : `RM Group <${fromEmail}>`,
       replyTo: env.RESEND_REPLY_TO || fromEmail,
       subject: params.subject.trim(),
-      text: params.textBody.trim(),
-      html: htmlBody,
+      text: signedReply.text,
+      html: signedReply.html,
       idempotencyKey,
       unsubscribeUrl: `${(env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '')}/api/email/unsubscribe`,
     });

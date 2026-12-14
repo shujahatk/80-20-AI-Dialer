@@ -10,6 +10,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { authenticatedFetch } from '@/lib/api/client';
+import { CorporateSignaturePanel } from '@/features/settings/CorporateSignaturePanel';
 
 interface EmailSettingsData {
   sender_name: string;
@@ -138,6 +139,7 @@ export function EmailSenderSettingsPanel() {
   }
 
   return (
+    <div className="space-y-5">
     <form onSubmit={handleSave} className="space-y-4">
       <div className="rounded-xl border border-border bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4 mb-4">
@@ -333,5 +335,7 @@ export function EmailSenderSettingsPanel() {
         </div>
       </div>
     </form>
+    <CorporateSignaturePanel />
+    </div>
   );
 }

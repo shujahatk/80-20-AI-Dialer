@@ -14,7 +14,7 @@ export const SETTINGS_CATEGORIES = [
   { id: 'working-hours', label: 'Working Hours', icon: 'schedule' },
   { id: 'users', label: 'Users & Roles', icon: 'group' },
   { id: 'security', label: 'Security / System', icon: 'lock' },
-  { id: 'email-automation', label: 'Email Automation', icon: 'mail' },
+  { id: 'email-automation', label: 'Email Settings', icon: 'mail' },
 ];
 
 interface SettingsCategoryTabsProps {

@@ -5,6 +5,8 @@ import { getServerEnv } from '@/lib/env';
 import { createResendSender } from '@/services/email/resend';
 import { createUnsubscribeToken } from '@/services/email/unsubscribe-token';
 import { validateRenderedEmail } from '@/services/email/outcome-templates';
+import { textToHtml } from '@/services/email/draft';
+import { applyOrgCorporateSignature } from '@/services/email/corporate-signature';
 
 export async function POST(request: NextRequest) {
   const auth = await authenticateRequest(request, {
@@ -43,15 +45,21 @@ export async function POST(request: NextRequest) {
         ? `[TEST] ${sampleEmail.subject}`
         : `[TEST] Commercial Trading Preview from RM Global Materials`;
       const testText = sampleEmail?.textBody || 'This is a test preview from RM 80/20 AI Dialer Email Workspace.';
-      const testHtml = sampleEmail?.htmlBody || `<p>${testText}</p>`;
+      const testHtml = sampleEmail?.htmlBody || textToHtml(testText);
+      const signedTest = await applyOrgCorporateSignature({
+        organizationId: auth.organizationId,
+        html: testHtml,
+        text: testText,
+      });
 
       const sendResult = await sender.send({
+        organizationId: auth.organizationId,
         to: recipient,
         from: env.RESEND_FROM_EMAIL || 'RM Global Materials <sales@rmrg.be>',
         replyTo: env.RESEND_REPLY_TO || 'sales@rmrg.be',
         subject: testSubject,
-        html: testHtml,
-        text: testText,
+        html: signedTest.html,
+        text: signedTest.text,
         idempotencyKey: `test_send:${auth.organizationId}:${Date.now()}`,
         unsubscribeUrl: `${env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL}/api/email/unsubscribe?test=true`,
       });
@@ -149,11 +157,16 @@ export async function POST(request: NextRequest) {
       );
       const unsubUrl = `${env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL}/api/email/unsubscribe?token=${unsubToken}`;
 
-      // Format footer
-      const textWithFooter = `${item.textBody.trim()}\n\n---\nRM Resources Global | Commercial Desk\nIf you prefer not to receive commercial emails: ${unsubUrl}`;
-      const htmlWithFooter = item.htmlBody
-        ? `${item.htmlBody}<hr style="border:none;border-top:1px solid #283B32;margin:24px 0;"/><p style="font-size:11px;color:#8c9792;">RM Resources Global | Commercial Desk<br />To unsubscribe, click <a href="${unsubUrl}">here</a>.</p>`
-        : `<p>${textWithFooter.replace(/\n/g, '<br />')}</p>`;
+      // Apply centralized global corporate signature + unsubscribe footer
+      const baseText = item.textBody.trim();
+      const baseHtml = item.htmlBody ? item.htmlBody : textToHtml(baseText);
+      const signedManual = await applyOrgCorporateSignature({
+        organizationId: auth.organizationId,
+        html: baseHtml,
+        text: baseText,
+      });
+      const textWithFooter = `${signedManual.text}\n\nIf you prefer not to receive commercial emails: ${unsubUrl}`;
+      const htmlWithFooter = `${signedManual.html}<p style="margin-top:12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#64748b;">To unsubscribe from future commercial emails, click <a href="${unsubUrl}" style="color:#475569;">here</a>.</p>`;
 
       const callId = callMap.get(item.leadId);
 
@@ -194,6 +207,7 @@ export async function POST(request: NextRequest) {
 
       // Dispatch through Resend
       const sendRes = await sender.send({
+        organizationId: auth.organizationId,
         to: recipient,
         from: env.RESEND_FROM_EMAIL || 'RM Global Materials <sales@rmrg.be>',
         replyTo: env.RESEND_REPLY_TO || 'sales@rmrg.be',
