@@ -4,9 +4,11 @@ export const campaignTypeSchema = z.enum(['calling', 'email', 'combined']);
 export type CampaignType = z.infer<typeof campaignTypeSchema>;
 
 export const campaignAutomationRuleSchema = z.object({
+  enabled: z.boolean().optional(),
   action: z.enum(['send_template', 'suppress', 'none']).default('none'),
   templateId: z.string().optional().nullable(),
-  templateKey: z.enum(['no_answer', 'qualified', 'rejected']).optional().nullable(),
+  templateKey: z.enum(['no_answer', 'qualified', 'rejected', 'answered_no_details']).optional().nullable(),
+  subjectOverride: z.string().max(200).optional().nullable(),
 });
 
 export const campaignStatusSchema = z.enum([
@@ -48,9 +50,14 @@ export const campaignCreateSchema = z.object({
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format HH:MM (e.g. 17:00)')
     .default('23:59'),
   maxAttemptsPerLead: z.number().int().min(1).max(10).default(3),
+  maxRetries: z.number().int().min(0).max(5).optional().default(2),
+  autoRetryEnabled: z.boolean().optional().default(true),
   retryDelayMinutes: z.number().int().min(5).max(1440).default(60),
   concurrencyLimit: z.number().int().min(1).max(50).default(10),
   dailyAttemptLimit: z.number().int().min(1).max(10000).default(500),
+  answeredNoDetailsEmailEnabled: z.boolean().optional().default(true),
+  answeredNoDetailsTemplateId: z.string().optional().nullable(),
+  answeredNoDetailsSubject: z.string().max(200).optional().nullable(),
   emailFollowupEnabled: z.boolean().default(false),
   emailSubject: z.string().optional().nullable(),
   emailBody: z.string().optional().nullable(),

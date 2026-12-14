@@ -70,7 +70,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         .limit(50),
       supabase
         .from('email_messages')
-        .select('id, campaign_id, call_session_id, to_email, from_email, subject, text_body, category, status, resend_id, sender_name, template_name, last_error, accepted_at, delivered_at, bounced_at, opened_at, clicked_at, complained_at, created_at, updated_at, campaigns(id, name)')
+        .select('id, campaign_id, call_session_id, to_email, from_email, subject, text_body, category, status, resend_id, sender_name, template_name, automation_event_id, last_error, accepted_at, delivered_at, bounced_at, opened_at, clicked_at, complained_at, created_at, updated_at, campaigns(id, name)')
         .eq('organization_id', orgId)
         .eq('lead_id', id)
         .order('created_at', { ascending: false })
@@ -222,9 +222,17 @@ export async function GET(req: NextRequest, context: RouteContext) {
       if (!recordingByCall.has(r.call_session_id)) recordingByCall.set(r.call_session_id, r);
     }
 
+    // Sort calls oldest->newest to compute Attempt #1, #2, #3 accurately
+    const chronologicalCalls = [...calls].sort(
+      (a, b) => new Date(a.started_at || a.created_at).getTime() - new Date(b.started_at || b.created_at).getTime()
+    );
+    const attemptNumberByCallId = new Map<string, number>();
+    chronologicalCalls.forEach((c, idx) => attemptNumberByCallId.set(c.id, idx + 1));
+
     for (const c of calls) {
+      const attemptNum = attemptNumberByCallId.get(c.id) ?? 1;
       const isManual = c.call_type === 'manual_outbound' || !c.campaign_id;
-      const callLabel = isManual ? 'Manual Outbound Call' : 'Campaign Outbound Call';
+      const callLabel = isManual ? `Manual Outbound Call (Attempt #${attemptNum})` : `Campaign Call (Attempt #${attemptNum})`;
       const callSource = isManual ? 'Manual Dialpad' : 'Campaign Dialer';
       const out = outcomeByCall.get(c.id);
       const disp = out?.disposition || c.qualification_status || c.status;
@@ -385,11 +393,15 @@ export async function GET(req: NextRequest, context: RouteContext) {
       const sourceLabel =
         m.category === 'test_email'
           ? 'Test Email'
-          : campRel?.name
-            ? `Campaign: ${campRel.name}`
-            : m.category === 'manual_send'
-              ? 'Manual Email'
-              : 'Email Automation';
+          : m.category === 'answered_no_details'
+            ? campRel?.name
+              ? `Answered (No Details) · ${campRel.name}`
+              : 'Answered (No Details) Auto-Email'
+            : campRel?.name
+              ? `Campaign: ${campRel.name}`
+              : m.category === 'manual_send'
+                ? 'Manual Email'
+                : 'Email Automation';
       const deliveryStatusLabel =
         m.status === 'delivered'
           ? 'Delivered'
@@ -446,6 +458,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
           status: m.status,
           deliveryStatus: deliveryStatusLabel,
           resendId: m.resend_id,
+          automationEventId: m.automation_event_id || null,
           toEmail: m.to_email,
           senderName: parsedSenderName,
           senderEmail: parsedSenderEmail,

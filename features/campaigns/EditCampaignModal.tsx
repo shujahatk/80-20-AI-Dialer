@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import type { Campaign } from '@/types';
 import { Icon } from '@/lib/ui/icons';
+import { authenticatedFetch } from '@/lib/api/client';
 
 interface EditCampaignModalProps {
   isOpen: boolean;
@@ -21,9 +22,17 @@ export const EditCampaignModal: React.FC<EditCampaignModalProps> = ({
   const [description, setDescription] = useState('');
   const [callingWindowStart, setCallingWindowStart] = useState('00:00');
   const [callingWindowEnd, setCallingWindowEnd] = useState('23:59');
-  const [maxAttempts, setMaxAttempts] = useState('4');
+  const [autoRetryEnabled, setAutoRetryEnabled] = useState(true);
+  const [maxRetries, setMaxRetries] = useState('2');
   const [retryDelayMinutes, setRetryDelayMinutes] = useState('60');
   const [concurrencyLimit, setConcurrencyLimit] = useState('10');
+  const [answeredNoDetailsEmailEnabled, setAnsweredNoDetailsEmailEnabled] = useState(true);
+  const [answeredNoDetailsTemplateId, setAnsweredNoDetailsTemplateId] = useState('');
+  const [answeredNoDetailsSubject, setAnsweredNoDetailsSubject] = useState('');
+  const [emailSenderName, setEmailSenderName] = useState('');
+  const [emailSenderAddress, setEmailSenderAddress] = useState('');
+  const [emailReplyTo, setEmailReplyTo] = useState('');
+  const [templates, setTemplates] = useState<Array<{ id: string; name: string; is_default: boolean }>>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -33,12 +42,35 @@ export const EditCampaignModal: React.FC<EditCampaignModalProps> = ({
       setDescription(campaign.description || '');
       setCallingWindowStart(campaign.callingWindowStart || '00:00');
       setCallingWindowEnd(campaign.callingWindowEnd || '23:59');
-      setMaxAttempts(String(campaign.maxAttempts || 4));
+      setAutoRetryEnabled(campaign.autoRetryEnabled !== false);
+      const derivedRetries =
+        typeof campaign.maxRetries === 'number'
+          ? campaign.maxRetries
+          : Math.max(0, (campaign.maxAttempts ?? 3) - 1);
+      setMaxRetries(String(derivedRetries));
       setRetryDelayMinutes(String(campaign.retryDelayMinutes || 60));
       setConcurrencyLimit(String(campaign.concurrentLines || 10));
+      setAnsweredNoDetailsEmailEnabled(campaign.answeredNoDetailsEmailEnabled !== false);
+      setAnsweredNoDetailsTemplateId(campaign.answeredNoDetailsTemplateId || campaign.emailTemplateId || '');
+      setAnsweredNoDetailsSubject(campaign.answeredNoDetailsSubject || '');
+      setEmailSenderName(campaign.emailSenderName || '');
+      setEmailSenderAddress(campaign.emailSenderAddress || '');
+      setEmailReplyTo(campaign.emailReplyTo || '');
       setErrorMessage(null);
     }
   }, [campaign]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    authenticatedFetch('/api/email/templates')
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.success && Array.isArray(json.data)) {
+          setTemplates(json.data);
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
 
   if (!isOpen || !campaign) return null;
 
@@ -56,18 +88,27 @@ export const EditCampaignModal: React.FC<EditCampaignModalProps> = ({
     setErrorMessage(null);
 
     try {
+      const parsedRetries = Math.max(0, Math.min(5, parseInt(maxRetries, 10) || 0));
       const payload: Record<string, any> = {
         name: name.trim(),
         description: description.trim(),
         callingWindowStart,
         callingWindowEnd,
+        autoRetryEnabled,
         retryDelayMinutes: parseInt(retryDelayMinutes, 10) || 60,
         concurrencyLimit: parseInt(concurrencyLimit, 10) || 10,
+        answeredNoDetailsEmailEnabled,
+        answeredNoDetailsTemplateId: answeredNoDetailsTemplateId || null,
+        answeredNoDetailsSubject: answeredNoDetailsSubject.trim() || null,
+        emailSenderName: emailSenderName.trim() || null,
+        emailSenderAddress: emailSenderAddress.trim() || null,
+        emailReplyTo: emailReplyTo.trim() || null,
       };
 
-      // Only allow modifying maxAttempts if NOT running
+      // Only allow modifying retry count if NOT running
       if (!isRunning) {
-        payload.maxAttemptsPerLead = parseInt(maxAttempts, 10) || 4;
+        payload.maxRetries = autoRetryEnabled ? parsedRetries : 0;
+        payload.maxAttemptsPerLead = autoRetryEnabled ? 1 + parsedRetries : 1;
       }
 
       const res = await fetch(`/api/campaigns/${campaign.id}`, {
@@ -187,33 +228,123 @@ export const EditCampaignModal: React.FC<EditCampaignModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label className="font-semibold text-on-surface">
-                Max Attempts {isRunning && '(Locked while running)'}
+          <div className="rounded-lg border border-outline-variant/15 bg-surface-container/40 p-3 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-on-surface">Call Retry Policy</span>
+              <label className="inline-flex items-center gap-1.5 text-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={isTerminal}
+                  checked={autoRetryEnabled}
+                  onChange={(e) => setAutoRetryEnabled(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                <span>Enable automatic retries</span>
               </label>
-              <input
-                type="number"
-                min={1}
-                max={10}
-                disabled={isRunning || isTerminal}
-                value={maxAttempts}
-                onChange={(e) => setMaxAttempts(e.target.value)}
-                className="bg-surface-container text-on-surface rounded-lg px-2.5 py-1.5 border border-outline-variant/10 text-xs disabled:opacity-50"
-              />
             </div>
-            <div className="flex flex-col gap-1">
-              <label className="font-semibold text-on-surface">Retry Delay (Minutes)</label>
-              <input
-                type="number"
-                min={5}
-                max={2880}
-                disabled={isTerminal}
-                value={retryDelayMinutes}
-                onChange={(e) => setRetryDelayMinutes(e.target.value)}
-                className="bg-surface-container text-on-surface rounded-lg px-2.5 py-1.5 border border-outline-variant/10 text-xs disabled:opacity-60"
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="font-semibold text-on-surface">
+                  Max Retries (Total: {autoRetryEnabled ? 1 + (parseInt(maxRetries, 10) || 0) : 1}) {isRunning && '(Locked)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={5}
+                  disabled={isRunning || isTerminal || !autoRetryEnabled}
+                  value={maxRetries}
+                  onChange={(e) => setMaxRetries(e.target.value)}
+                  className="bg-surface-container text-on-surface rounded-lg px-2.5 py-1.5 border border-outline-variant/10 text-xs disabled:opacity-50"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-semibold text-on-surface">Retry Interval (Minutes)</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={1440}
+                  disabled={isTerminal || !autoRetryEnabled}
+                  value={retryDelayMinutes}
+                  onChange={(e) => setRetryDelayMinutes(e.target.value)}
+                  className="bg-surface-container text-on-surface rounded-lg px-2.5 py-1.5 border border-outline-variant/10 text-xs disabled:opacity-60"
+                />
+              </div>
             </div>
+          </div>
+
+          <div className="rounded-lg border border-outline-variant/15 bg-surface-container/40 p-3 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-on-surface">Answered (No Details) Auto-Email</span>
+              <label className="inline-flex items-center gap-1.5 text-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={isTerminal}
+                  checked={answeredNoDetailsEmailEnabled}
+                  onChange={(e) => setAnsweredNoDetailsEmailEnabled(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                <span>Enabled</span>
+              </label>
+            </div>
+            {answeredNoDetailsEmailEnabled && (
+              <>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] text-on-surface-variant">Email Template</label>
+                    <select
+                      disabled={isTerminal}
+                      value={answeredNoDetailsTemplateId}
+                      onChange={(e) => setAnsweredNoDetailsTemplateId(e.target.value)}
+                      className="bg-surface-container text-on-surface rounded-lg px-2 py-1.5 border border-outline-variant/10 text-xs"
+                    >
+                      <option value="">Use Default Template</option>
+                      {templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} {t.is_default ? '(Default)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] text-on-surface-variant">Subject Override</label>
+                    <input
+                      type="text"
+                      disabled={isTerminal}
+                      value={answeredNoDetailsSubject}
+                      onChange={(e) => setAnsweredNoDetailsSubject(e.target.value)}
+                      placeholder="Template default"
+                      className="bg-surface-container text-on-surface rounded-lg px-2.5 py-1.5 border border-outline-variant/10 text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    disabled={isTerminal}
+                    value={emailSenderName}
+                    onChange={(e) => setEmailSenderName(e.target.value)}
+                    placeholder="Sender name"
+                    className="bg-surface-container text-on-surface rounded-lg px-2 py-1.5 border border-outline-variant/10 text-[11px]"
+                  />
+                  <input
+                    type="email"
+                    disabled={isTerminal}
+                    value={emailSenderAddress}
+                    onChange={(e) => setEmailSenderAddress(e.target.value)}
+                    placeholder="Verified sender"
+                    className="bg-surface-container text-on-surface rounded-lg px-2 py-1.5 border border-outline-variant/10 text-[11px]"
+                  />
+                  <input
+                    type="email"
+                    disabled={isTerminal}
+                    value={emailReplyTo}
+                    onChange={(e) => setEmailReplyTo(e.target.value)}
+                    placeholder="Reply-to"
+                    className="bg-surface-container text-on-surface rounded-lg px-2 py-1.5 border border-outline-variant/10 text-[11px]"
+                  />
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-outline-variant/10">

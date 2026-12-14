@@ -130,6 +130,12 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [callingWindowStart, setCallingWindowStart] = useState('09:00');
   const [callingWindowEnd, setCallingWindowEnd] = useState('18:00');
   const [timezone, setTimezone] = useState('recipient_local');
+  const [autoRetryEnabled, setAutoRetryEnabled] = useState(true);
+  const [maxRetries, setMaxRetries] = useState(2); // Default: 1 initial + 2 retries = 3 total attempts
+  const [retryDelayMinutes, setRetryDelayMinutes] = useState(60);
+  const [answeredNoDetailsEmailEnabled, setAnsweredNoDetailsEmailEnabled] = useState(true);
+  const [answeredNoDetailsTemplateId, setAnsweredNoDetailsTemplateId] = useState<string>('');
+  const [answeredNoDetailsSubject, setAnsweredNoDetailsSubject] = useState<string>('');
 
   // Load leads, agents, email templates, and email settings when modal opens
   useEffect(() => {
@@ -307,11 +313,16 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
           callingWindowStart,
           callingWindowEnd,
           timezone,
-          maxAttemptsPerLead: 3,
-          retryDelayMinutes: 60,
+          autoRetryEnabled,
+          maxRetries: autoRetryEnabled ? maxRetries : 0,
+          maxAttemptsPerLead: autoRetryEnabled ? 1 + maxRetries : 1,
+          retryDelayMinutes,
           concurrencyLimit: 10,
           scheduledAt: mode === 'schedule' ? scheduledIso : null,
           desiredOutcome: desiredOutcome.trim() || null,
+          answeredNoDetailsEmailEnabled,
+          answeredNoDetailsTemplateId: answeredNoDetailsTemplateId || selectedTemplateId || null,
+          answeredNoDetailsSubject: answeredNoDetailsSubject.trim() || null,
           emailFollowupEnabled: campaignType === 'email' || campaignType === 'combined' ? true : emailFollowupEnabled,
           emailTemplateId: selectedTemplateId || null,
           emailSenderName: emailSenderName.trim() || null,
@@ -521,11 +532,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                             setEmailFollowupEnabled(true);
                           }
                         }}
-                        className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
-                          active
-                            ? 'border-primary bg-primary/10 ring-1 ring-primary/30'
-                            : 'border-border bg-surface hover:bg-surface-secondary'
-                        }`}
+                        className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${active
+                          ? 'border-primary bg-primary/10 ring-1 ring-primary/30'
+                          : 'border-border bg-surface hover:bg-surface-secondary'
+                          }`}
                       >
                         <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-primary text-white' : 'bg-surface-secondary text-on-surface-variant'}`}>
                           <OptIcon className="h-3.5 w-3.5" />
@@ -953,6 +963,111 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                   })}
                 </div>
               </div>
+
+              {/* Calling Retry Policy */}
+              {campaignType !== 'email' && (
+                <div className="rounded-xl border border-border bg-surface p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-[13px] font-semibold text-on-surface">Calling Retry Policy</div>
+                      <div className="text-[11.5px] text-on-surface-variant">
+                        Retries apply to No Answer, Busy, Rejected, and temporary telephony failures (never DNC or invalid numbers)
+                      </div>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs text-on-surface cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoRetryEnabled}
+                        onChange={(e) => setAutoRetryEnabled(e.target.checked)}
+                        className="h-4 w-4 accent-primary"
+                      />
+                      <span>Automatic retries</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11.5px] font-medium text-on-surface">
+                        Maximum Retries (Default: 2 → {autoRetryEnabled ? 1 + maxRetries : 1} total attempts)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={5}
+                        disabled={!autoRetryEnabled}
+                        value={maxRetries}
+                        onChange={(e) => setMaxRetries(Math.max(0, Math.min(5, Number(e.target.value) || 0)))}
+                        className="h-8 rounded-md border border-border bg-surface-elevated px-2.5 text-[12px] text-on-surface disabled:opacity-50"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[11.5px] font-medium text-on-surface">Retry Interval (Minutes)</label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={1440}
+                        disabled={!autoRetryEnabled}
+                        value={retryDelayMinutes}
+                        onChange={(e) => setRetryDelayMinutes(Math.max(5, Math.min(1440, Number(e.target.value) || 60)))}
+                        className="h-8 rounded-md border border-border bg-surface-elevated px-2.5 text-[12px] text-on-surface disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Answered But No Details Automatic Email */}
+              {campaignType !== 'email' && (
+                <div className="rounded-xl border border-border bg-surface p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[13px] font-semibold text-on-surface">
+                        Answered (No Details) — Automatic Follow-Up Email
+                      </div>
+                      <div className="text-[11.5px] text-on-surface-variant">
+                        Automatically send one personalized RM Group intro email when a lead answers without sharing sourcing details
+                      </div>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs text-on-surface cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={answeredNoDetailsEmailEnabled}
+                        onChange={(e) => setAnsweredNoDetailsEmailEnabled(e.target.checked)}
+                        className="h-4 w-4 accent-primary"
+                      />
+                      <span>Enabled</span>
+                    </label>
+                  </div>
+                  {answeredNoDetailsEmailEnabled && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-border/60">
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[11.5px] font-medium text-on-surface">Email Template</label>
+                        <select
+                          value={answeredNoDetailsTemplateId}
+                          onChange={(e) => setAnsweredNoDetailsTemplateId(e.target.value)}
+                          className="h-8 rounded-md border border-border bg-surface-elevated px-2 text-[12px] text-on-surface"
+                        >
+                          <option value="">Use Default Template</option>
+                          {savedTemplates.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} {t.is_default ? '(Default)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[11.5px] font-medium text-on-surface">Subject Override (Optional)</label>
+                        <input
+                          type="text"
+                          value={answeredNoDetailsSubject}
+                          onChange={(e) => setAnsweredNoDetailsSubject(e.target.value)}
+                          placeholder="Leave blank to use template subject"
+                          className="h-8 rounded-md border border-border bg-surface-elevated px-2.5 text-[12px] text-on-surface"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Email Automation Section */}
               <div className="rounded-xl border border-border bg-surface p-4 flex flex-col gap-3">

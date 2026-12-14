@@ -26,8 +26,10 @@ interface CampaignLeadRow {
   leadId: string;
   state: string;
   callingStatus?: string;
+  retryStatus?: string | null;
   attemptCount: number;
   maxAttempts?: number;
+  attemptLabel?: string;
   outcome?: string | null;
   qualificationOutcome?: string | null;
   lastAttemptAt?: string | null;
@@ -43,6 +45,7 @@ interface CampaignLeadRow {
   emailLastError?: string | null;
   emailAttempts?: number;
   emailResendId?: string | null;
+  emailAutomationEventId?: string | null;
   lead: {
     id: string;
     fullName: string;
@@ -348,97 +351,133 @@ export default function CampaignDetailPage() {
         {/* Lead-Level Independent Calling & Email Tracking Table */}
         {activeTab === 'leads' && (
           <div className="rounded-xl border border-border bg-surface overflow-x-auto">
-            <table className="w-full text-left text-xs min-w-[920px]">
+            <table className="w-full text-left text-xs min-w-[1040px]">
               <thead>
                 <tr className="border-b border-border bg-surface-elevated text-[11px] uppercase tracking-wider text-on-surface-variant">
-                  <th className="py-3 px-4">Lead / Company</th>
-                  <th className="py-3 px-3">Contact</th>
+                  <th className="py-3 px-4">Lead</th>
+                  <th className="py-3 px-3">Phone</th>
+                  <th className="py-3 px-3">Email</th>
+                  {showCalling && <th className="py-3 px-3">Attempts</th>}
+                  {showCalling && <th className="py-3 px-3">Last Outcome</th>}
+                  {showCalling && <th className="py-3 px-3">Next Retry</th>}
                   {showCalling && <th className="py-3 px-3">Calling Status</th>}
-                  {showCalling && <th className="py-3 px-3">Call Outcome / Attempts</th>}
-                  {showEmail && <th className="py-3 px-3">Email Status</th>}
-                  {showEmail && <th className="py-3 px-3">Email Subject / Delivery</th>}
+                  <th className="py-3 px-3">Email Status</th>
+                  <th className="py-3 px-3">Email Sent</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {leads.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-on-surface-variant">
+                    <td colSpan={9} className="py-8 text-center text-on-surface-variant">
                       No leads enrolled in this campaign.
                     </td>
                   </tr>
                 ) : (
-                  leads.map((row) => (
-                    <tr key={row.id} className="hover:bg-surface-elevated/50">
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-on-surface">{row.lead.fullName}</div>
-                        <div className="text-[11px] text-on-surface-variant">{row.lead.companyName}</div>
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="font-mono text-[11.5px] text-on-surface">{row.lead.phone || '—'}</div>
-                        <div className="text-[11px] text-on-surface-muted">{row.lead.email || 'No email'}</div>
-                      </td>
-                      {showCalling && (
-                        <td className="py-3 px-3">
-                          <span className="inline-flex items-center rounded bg-surface-elevated border border-border px-2 py-0.5 text-[11px] font-medium capitalize text-on-surface">
-                            {(row.callingStatus || row.state || 'pending').replace(/_/g, ' ')}
-                          </span>
-                          {row.lastError && (
-                            <div className="mt-1 text-[10.5px] text-error max-w-[200px] truncate" title={row.lastError}>
-                              {row.lastError}
+                  leads.map((row) => {
+                    const maxAtt = row.maxAttempts ?? 3;
+                    const attemptText =
+                      row.attemptLabel ||
+                      (row.attemptCount > 0 ? `Attempt ${Math.min(row.attemptCount, maxAtt)} of ${maxAtt}` : `0 of ${maxAtt}`);
+                    const callStatusKey = row.callingStatus || row.state || 'pending';
+                    const emailStatusKey = row.emailStatus || 'pending';
+                    return (
+                      <tr key={row.id} className="hover:bg-surface-elevated/50">
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-on-surface">{row.lead.fullName}</div>
+                          <div className="text-[11px] text-on-surface-variant">{row.lead.companyName}</div>
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[11.5px] text-on-surface">
+                          {row.lead.phone || '—'}
+                        </td>
+                        <td className="py-3 px-3 text-[11.5px] text-on-surface-variant">
+                          {row.lead.email || <span className="italic text-on-surface-muted">No email</span>}
+                        </td>
+                        {showCalling && (
+                          <td className="py-3 px-3 font-mono text-[11.5px] text-on-surface whitespace-nowrap">
+                            {attemptText}
+                          </td>
+                        )}
+                        {showCalling && (
+                          <td className="py-3 px-3">
+                            <div className="font-medium text-on-surface uppercase text-[11px]">
+                              {(row.qualificationOutcome || row.outcome || '—').replace(/_/g, ' ')}
                             </div>
-                          )}
-                        </td>
-                      )}
-                      {showCalling && (
-                        <td className="py-3 px-3">
-                          <div className="font-medium text-on-surface uppercase text-[11px]">
-                            {row.qualificationOutcome || row.outcome || '—'}
-                          </div>
-                          <div className="text-[10.5px] text-on-surface-muted">
-                            Attempts: {row.attemptCount} / {row.maxAttempts ?? 3}
-                          </div>
-                        </td>
-                      )}
-                      {showEmail && (
+                          </td>
+                        )}
+                        {showCalling && (
+                          <td className="py-3 px-3 text-[11px] text-on-surface-variant whitespace-nowrap">
+                            {row.retryStatus === 'exhausted' || callStatusKey === 'exhausted' ? (
+                              <span className="font-semibold text-warning">Exhausted</span>
+                            ) : row.nextAttemptAt ? (
+                              new Date(row.nextAttemptAt).toLocaleString()
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        )}
+                        {showCalling && (
+                          <td className="py-3 px-3">
+                            <span
+                              className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium capitalize ${
+                                callStatusKey === 'exhausted'
+                                  ? 'bg-warning-surface text-warning border-warning/30'
+                                  : callStatusKey === 'qualified'
+                                    ? 'bg-success-surface text-success border-success/30'
+                                    : callStatusKey === 'answered_no_details'
+                                      ? 'bg-primary/15 text-primary border-primary/30'
+                                      : callStatusKey === 'blocked' || callStatusKey === 'failed'
+                                        ? 'bg-error-surface text-error border-error/30'
+                                        : 'bg-surface-elevated border-border text-on-surface'
+                              }`}
+                            >
+                              {callStatusKey === 'exhausted'
+                                ? 'Calling Exhausted'
+                                : callStatusKey === 'answered_no_details'
+                                  ? 'Answered (No Details)'
+                                  : callStatusKey.replace(/_/g, ' ')}
+                            </span>
+                            {row.lastError && (
+                              <div className="mt-1 text-[10.5px] text-error max-w-[200px] truncate" title={row.lastError}>
+                                {row.lastError}
+                              </div>
+                            )}
+                          </td>
+                        )}
                         <td className="py-3 px-3">
                           <span
                             className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-semibold capitalize ${
-                              ['delivered', 'opened', 'clicked'].includes(String(row.emailStatus))
+                              ['delivered', 'opened', 'clicked'].includes(emailStatusKey)
                                 ? 'bg-success-surface text-success'
-                                : ['sent', 'queued', 'sending'].includes(String(row.emailStatus))
+                                : ['sent', 'queued', 'sending'].includes(emailStatusKey)
                                   ? 'bg-primary/15 text-primary'
-                                  : ['failed', 'bounced', 'complained'].includes(String(row.emailStatus))
+                                  : ['failed', 'bounced', 'complained'].includes(emailStatusKey)
                                     ? 'bg-error-surface text-error'
-                                    : 'bg-surface-secondary text-on-surface-muted'
+                                    : emailStatusKey === 'skipped_no_email'
+                                      ? 'bg-warning-surface text-warning'
+                                      : 'bg-surface-secondary text-on-surface-muted'
                             }`}
                           >
-                            {(row.emailStatus || 'pending').replace(/_/g, ' ')}
+                            {emailStatusKey === 'skipped_no_email'
+                              ? 'Skipped (No Email)'
+                              : emailStatusKey.replace(/_/g, ' ')}
                           </span>
                           {row.emailLastError && (
-                            <div className="mt-1 text-[10.5px] text-error max-w-[240px] truncate" title={row.emailLastError}>
+                            <div className="mt-1 text-[10.5px] text-error max-w-[220px] truncate" title={row.emailLastError}>
                               {row.emailLastError}
                             </div>
                           )}
                         </td>
-                      )}
-                      {showEmail && (
-                        <td className="py-3 px-3">
-                          <div className="text-on-surface truncate max-w-[260px]">{row.emailSubject || '—'}</div>
-                          <div className="text-[10.5px] text-on-surface-muted">
-                            {row.emailClickedAt
-                              ? `Clicked ${new Date(row.emailClickedAt).toLocaleString()}`
-                              : row.emailOpenedAt
-                                ? `Opened ${new Date(row.emailOpenedAt).toLocaleString()}`
-                                : row.emailDeliveredAt
-                                  ? `Delivered ${new Date(row.emailDeliveredAt).toLocaleString()}`
-                                  : row.emailSentAt
-                                    ? `Sent ${new Date(row.emailSentAt).toLocaleString()}`
-                                    : 'Not sent yet'}
-                          </div>
+                        <td className="py-3 px-3 text-[11px] text-on-surface-muted whitespace-nowrap">
+                          {row.emailSentAt ? new Date(row.emailSentAt).toLocaleString() : '—'}
+                          {row.emailSubject && (
+                            <div className="text-[10.5px] text-on-surface truncate max-w-[200px]" title={row.emailSubject}>
+                              {row.emailSubject}
+                            </div>
+                          )}
                         </td>
-                      )}
-                    </tr>
-                  ))
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

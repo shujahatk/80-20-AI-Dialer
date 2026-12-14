@@ -70,8 +70,9 @@ export interface SendSingleEmailInput {
   senderEmail: string;
   replyTo?: string | null;
   signature?: string | null;
-  category?: 'email_campaign' | 'combined_follow_up';
+  category?: 'email_campaign' | 'combined_follow_up' | 'answered_no_details';
   idempotencyKey: string;
+  automationEventId?: string | null;
   callSessionId?: string | null;
   currentAttempts?: number;
   dryRun?: boolean;
@@ -79,9 +80,10 @@ export interface SendSingleEmailInput {
 }
 
 export interface SendSingleEmailResult {
-  status: 'sent' | 'suppressed' | 'retry' | 'failed' | 'duplicate';
+  status: 'sent' | 'suppressed' | 'skipped_no_email' | 'retry' | 'failed' | 'duplicate';
   resendId?: string | null;
   messageId?: string | null;
+  automationEventId?: string | null;
   renderedSubject?: string;
   error?: string | null;
   nextAttemptAt?: string | null;
@@ -220,14 +222,15 @@ export class EmailCampaignService {
       return { status: 'suppressed', error: reason };
     }
 
-    // 2. Validate email address format
+    // 2. Validate email address format -> record explicit `skipped_no_email` when missing/invalid
     if (!isValidEmail(input.lead.email)) {
-      const reason = 'Skipped: Missing or invalid recipient email address.';
+      const reason = 'Skipped: Lead has no valid email address.';
       await this.updateEnrollmentEmailState(input.enrollmentId, {
-        email_status: 'suppressed',
+        email_status: 'skipped_no_email',
         email_last_error: reason,
+        ...(input.automationEventId ? { email_automation_event_id: input.automationEventId } : {}),
       });
-      return { status: 'suppressed', error: reason };
+      return { status: 'skipped_no_email', automationEventId: input.automationEventId || null, error: reason };
     }
     const recipient = normalizeEmail(input.lead.email);
 
@@ -242,17 +245,30 @@ export class EmailCampaignService {
       return { status: 'suppressed', error: reason };
     }
 
-    // 4. Strict idempotency check (prevent duplicate sends for same campaign + lead + category)
-    const { data: existingMsg } = await this.supabase
+    // 4. Strict idempotency check (prevent duplicate sends for same campaign + lead + category or same idempotency_key)
+    const { data: existingByCampLead } = await this.supabase
       .from('email_messages')
-      .select('id, status, resend_id, subject')
+      .select('id, status, resend_id, subject, automation_event_id')
       .eq('organization_id', input.organizationId)
       .eq('campaign_id', input.campaignId)
       .eq('lead_id', input.lead.id)
       .eq('category', category)
-      .in('status', ['sending', 'accepted', 'delivered'])
+      .in('status', ['queued', 'sending', 'accepted', 'delivered'])
       .limit(1)
       .maybeSingle();
+
+    let existingMsg = existingByCampLead;
+    if (!existingMsg && input.idempotencyKey) {
+      const { data: existingByKey } = await this.supabase
+        .from('email_messages')
+        .select('id, status, resend_id, subject, automation_event_id')
+        .eq('organization_id', input.organizationId)
+        .eq('idempotency_key', input.idempotencyKey)
+        .in('status', ['queued', 'sending', 'accepted', 'delivered'])
+        .limit(1)
+        .maybeSingle();
+      existingMsg = existingByKey;
+    }
 
     if (existingMsg) {
       await this.updateEnrollmentEmailState(input.enrollmentId, {
@@ -260,12 +276,14 @@ export class EmailCampaignService {
         email_message_id: existingMsg.id,
         email_resend_id: existingMsg.resend_id,
         email_subject: existingMsg.subject,
+        email_automation_event_id: existingMsg.automation_event_id || input.automationEventId || null,
         email_last_error: null,
       });
       return {
         status: 'duplicate',
         messageId: existingMsg.id,
         resendId: existingMsg.resend_id,
+        automationEventId: existingMsg.automation_event_id || input.automationEventId || null,
         renderedSubject: existingMsg.subject,
       };
     }
@@ -381,6 +399,7 @@ export class EmailCampaignService {
           category,
           sender_name: input.senderName,
           template_name: input.templateName || null,
+          automation_event_id: input.automationEventId || null,
           idempotency_key: `${input.idempotencyKey}:failed:${attempts}`,
           status: 'failed',
           last_error: sendRes.error,
@@ -414,6 +433,7 @@ export class EmailCampaignService {
         category,
         sender_name: input.senderName,
         template_name: input.templateName || null,
+        automation_event_id: input.automationEventId || null,
         resend_id: sendRes.id,
         idempotency_key: input.idempotencyKey,
         status: 'accepted',
@@ -435,6 +455,7 @@ export class EmailCampaignService {
       email_resend_id: sendRes.id,
       email_subject: rendered.subject,
       email_template_id: input.templateId || null,
+      email_automation_event_id: input.automationEventId || null,
       email_sent_at: nowIso,
       email_attempts: attempts,
       email_next_attempt_at: null,
@@ -445,6 +466,7 @@ export class EmailCampaignService {
       status: 'sent',
       resendId: sendRes.id,
       messageId: msgRow?.id || null,
+      automationEventId: input.automationEventId || null,
       renderedSubject: rendered.subject,
     };
   }
@@ -708,7 +730,7 @@ export class EmailCampaignService {
         });
 
         if (outcome.status === 'sent') result.sent += 1;
-        else if (outcome.status === 'suppressed') result.suppressed += 1;
+        else if (outcome.status === 'suppressed' || outcome.status === 'skipped_no_email') result.suppressed += 1;
         else if (outcome.status === 'retry') result.retried += 1;
         else if (outcome.status === 'duplicate') result.skippedDuplicate += 1;
         else {

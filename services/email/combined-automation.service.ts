@@ -48,6 +48,8 @@ export interface CombinedAutomationExecutionResult {
   action: AutomationActionType | 'unhandled';
   emailStatus?: string;
   resendId?: string | null;
+  messageId?: string | null;
+  automationEventId?: string | null;
   reason?: string;
 }
 
@@ -84,13 +86,34 @@ export async function executeCombinedPostCallAutomation(
     typeof campaign.automation_rules === 'object' &&
     Object.keys(campaign.automation_rules).length > 0;
 
-  // Only take over for combined campaigns or campaigns with explicit automation_rules
-  if (campaign.campaign_type !== 'combined' && !hasCustomRules) {
+  const isAnsweredNoDetailsEnabled =
+    outcomeKey === 'answered_no_details' && campaign.answered_no_details_email_enabled !== false;
+
+  // Handle combined campaigns, campaigns with explicit automation_rules, OR answered_no_details email automation on calling campaigns
+  if (campaign.campaign_type !== 'combined' && !hasCustomRules && !isAnsweredNoDetailsEnabled) {
     return { handled: false, outcomeKey, action: 'unhandled', reason: 'Not a combined/rule-based campaign.' };
   }
 
   const rules = mergeAutomationRules(campaign.automation_rules);
-  const rule = rules[outcomeKey];
+  let rule = rules[outcomeKey];
+  if (outcomeKey === 'answered_no_details') {
+    if (campaign.answered_no_details_email_enabled === false) {
+      rule = { ...rule, enabled: false, action: 'none' };
+    } else if (!hasCustomRules) {
+      rule = {
+        enabled: true,
+        action: 'send_template',
+        templateId: campaign.answered_no_details_template_id || campaign.email_template_id || null,
+        subjectOverride: campaign.answered_no_details_subject || null,
+      };
+    } else {
+      rule = {
+        ...rule,
+        templateId: rule.templateId || campaign.answered_no_details_template_id || campaign.email_template_id || null,
+        subjectOverride: rule.subjectOverride || campaign.answered_no_details_subject || null,
+      };
+    }
+  }
 
   const { data: enrollment } = await supabase
     .from('campaign_enrollments')
@@ -209,11 +232,22 @@ export async function executeCombinedPostCallAutomation(
     templateName = 'RM Group Sourcing Follow-Up';
   }
 
+  if (rule.subjectOverride && rule.subjectOverride.trim()) {
+    subjectTemplate = rule.subjectOverride.trim();
+  }
+
   const emailCampaignSvc = new EmailCampaignService(supabase);
   const orgCfg = await emailCampaignSvc.getOrgEmailConfig(input.organizationId);
   const senderName = String(campaign.email_sender_name || orgCfg.senderName || 'RM Group').trim();
   const senderEmail = String(campaign.email_sender_address || orgCfg.senderEmail || '').trim();
   const replyTo = campaign.email_reply_to || orgCfg.replyTo || null;
+
+  const isAnsweredNoDetails = outcomeKey === 'answered_no_details';
+  const emailCategory = isAnsweredNoDetails ? 'answered_no_details' : 'combined_follow_up';
+  const idempotencyKey = isAnsweredNoDetails
+    ? `answered_no_details:${input.campaignId}:${input.leadId}`
+    : `combined:${input.campaignId}:${input.leadId}:${outcomeKey}`;
+  const automationEventId = `auto_evt:${input.campaignId}:${input.leadId}:${outcomeKey}:${input.callId}`;
 
   const sendResult = await emailCampaignSvc.sendSingleCampaignEmail({
     organizationId: input.organizationId,
@@ -228,8 +262,9 @@ export async function executeCombinedPostCallAutomation(
     senderEmail,
     replyTo,
     signature: orgCfg.companySignature || null,
-    category: 'combined_follow_up',
-    idempotencyKey: `combined:${input.campaignId}:${input.leadId}:${outcomeKey}`,
+    category: emailCategory,
+    idempotencyKey,
+    automationEventId,
     callSessionId: input.callId,
     currentAttempts: Number(enrollment?.email_attempts ?? 0),
     dryRun: input.dryRun,
@@ -242,6 +277,8 @@ export async function executeCombinedPostCallAutomation(
     action: 'send_template',
     emailStatus: sendResult.status,
     resendId: sendResult.resendId || null,
+    messageId: sendResult.messageId || null,
+    automationEventId: sendResult.automationEventId || automationEventId,
     reason: sendResult.error || undefined,
   };
 }

@@ -125,11 +125,15 @@ export class CampaignsService {
     }
 
     let maxAttempts = row.max_attempts_per_lead ?? 3;
+    let maxRetries = typeof (row as any).max_retries === 'number' ? (row as any).max_retries : Math.max(0, maxAttempts - 1);
+    let autoRetryEnabled = (row as any).auto_retry_enabled !== false;
     let retryDelay = row.retry_delay_minutes ?? 60;
     let concurrency = row.concurrency_limit ?? 10;
     if (row.retry_policy) {
       try {
         const parsed = JSON.parse(row.retry_policy);
+        if (typeof parsed.maxRetries === 'number') maxRetries = parsed.maxRetries;
+        if (typeof parsed.autoRetryEnabled === 'boolean') autoRetryEnabled = parsed.autoRetryEnabled;
         if (parsed.maxAttempts) maxAttempts = parsed.maxAttempts;
         if (parsed.retryDelayMinutes) retryDelay = parsed.retryDelayMinutes;
         if (parsed.concurrencyLimit) concurrency = parsed.concurrencyLimit;
@@ -137,6 +141,7 @@ export class CampaignsService {
         // Plain string
       }
     }
+    const effectiveMaxAttempts = autoRetryEnabled ? 1 + maxRetries : 1;
 
     return {
       id: row.id,
@@ -188,8 +193,13 @@ export class CampaignsService {
       callingWindowStart: winStart,
       callingWindowEnd: winEnd,
       timezone: tz,
-      maxAttempts,
+      maxAttempts: effectiveMaxAttempts,
+      maxRetries,
+      autoRetryEnabled,
       retryDelayMinutes: retryDelay,
+      answeredNoDetailsEmailEnabled: (row as any).answered_no_details_email_enabled !== false,
+      answeredNoDetailsTemplateId: (row as any).answered_no_details_template_id ?? null,
+      answeredNoDetailsSubject: (row as any).answered_no_details_subject ?? null,
       startDate: row.start_date ?? (row as any).scheduled_at ?? null,
       endDate: row.end_date ?? null,
       scheduledAt: (row as any).scheduled_at ?? row.start_date ?? null,
@@ -506,7 +516,22 @@ export class CampaignsService {
   }
 
   async cancelCampaign(id: string, organizationId?: string, actorId?: string): Promise<Campaign> {
-    return this.transitionState(id, 'cancelled', organizationId, actorId);
+    const orgId = organizationId ?? this.defaultOrgId;
+    const transitioned = await this.transitionState(id, 'cancelled', orgId, actorId);
+    try {
+      await this.supabase
+        .from('campaign_enrollments')
+        .update({
+          next_attempt_at: null,
+          retry_status: 'cancelled',
+          updated_at: new Date().toISOString(),
+        } as any)
+        .eq('campaign_id', id)
+        .eq('state', 'queued');
+    } catch {
+      // Non-blocking cleanup
+    }
+    return transitioned;
   }
 
   async archiveCampaign(id: string, organizationId?: string, actorId?: string): Promise<Campaign> {

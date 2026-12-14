@@ -14,7 +14,7 @@ import { LeadsRepository } from '@/repositories/leads.repository';
 import { CampaignsRepository, unpackCampaignInstructions } from '@/repositories/campaigns.repository';
 import { CallbacksRepository } from '@/repositories/callbacks.repository';
 import { CampaignsService } from '@/services/campaigns/campaigns.service';
-import { evaluateCampaignPostCallQualification } from '@/services/campaigns/campaign-qualification.service';
+import { evaluateCampaignPostCallQualification, isAnsweredNoDetailsCall } from '@/services/campaigns/campaign-qualification.service';
 import { claudeCrmIntelligenceService } from '@/services/ai/claude-crm-intelligence.service';
 import { scheduleFollowUp } from '@/services/email/run-follow-up';
 import { executeCombinedPostCallAutomation } from '@/services/email/combined-automation.service';
@@ -417,6 +417,9 @@ export class RetellWebhookService {
                 } else if (reason.includes('busy') || reason.includes('dial_busy')) {
                   nonConnectedOutcome = 'BUSY';
                   nonConnectedNotes = 'Line was busy.';
+                } else if (reason.includes('rejected') || reason.includes('declined') || reason.includes('call_rejected')) {
+                  nonConnectedOutcome = 'REJECTED';
+                  nonConnectedNotes = 'Call was rejected or declined before connection.';
                 } else if (reason.includes('voicemail') || reason.includes('machine')) {
                   nonConnectedOutcome = 'VOICEMAIL';
                   nonConnectedNotes = 'Voicemail or answering machine reached.';
@@ -496,6 +499,7 @@ export class RetellWebhookService {
               const isInvalidNumber = reason.includes('invalid_number') || reason.includes('dial_invalid') || reason.includes('unallocated');
               const isNoAnswer = reason.includes('no_answer');
               const isBusy = reason.includes('busy');
+              const isRejectedTelephony = reason.includes('rejected') || reason.includes('declined') || reason.includes('call_rejected');
               const isFailed = reason.includes('dial_failed') || reason.includes('failed') || terminalStatus === 'failed';
               const isVoicemail = reason.includes('voicemail') || reason.includes('machine');
 
@@ -508,9 +512,21 @@ export class RetellWebhookService {
                   outcome: 'invalid_number',
                   qualificationOutcome: 'INVALID_NUMBER',
                 });
-              } else if (isNoAnswer || isBusy || isFailed) {
-                const retryOutcome = isBusy ? 'busy' : isFailed ? 'failed' : 'no_answer';
-                const qualOutcome = isBusy ? 'BUSY' : isFailed ? 'FAILED_CALL' : 'NO_ANSWER';
+              } else if (isNoAnswer || isBusy || isRejectedTelephony || isFailed) {
+                const retryOutcome = isBusy
+                  ? 'busy'
+                  : isRejectedTelephony
+                    ? 'rejected'
+                    : isFailed
+                      ? 'failed'
+                      : 'no_answer';
+                const qualOutcome = isBusy
+                  ? 'BUSY'
+                  : isRejectedTelephony
+                    ? 'REJECTED'
+                    : isFailed
+                      ? 'FAILED_CALL'
+                      : 'NO_ANSWER';
                 await this.campaignsRepo.recordAttemptAndScheduleRetry({
                   campaignId: effectiveCampaignIdForEnded,
                   leadId: effectiveLeadIdForEnded,
@@ -1387,11 +1403,29 @@ export class RetellWebhookService {
 
       // 9. Update campaign enrollment state, retry queue & trigger email automation
       if (effectiveCampaignId) {
+        const isAnsweredWithoutDetails = isAnsweredNoDetailsCall({
+          outcome: qualificationEval.outcome,
+          answeredByHuman: canonicalMeta.answeredByHuman,
+          durationSeconds: durationSec,
+          materialInterest: qualificationEval.materialInterest,
+          estimatedVolume: qualificationEval.estimatedVolume,
+          transcriptText,
+          summary: finalSummary,
+        });
+
+        const effectiveOutcome = isAnsweredWithoutDetails
+          ? 'ANSWERED_NO_DETAILS'
+          : qualificationEval.outcome;
+
+        const isUnansweredRejected =
+          effectiveOutcome === 'REJECTED' && (!durationSec || durationSec === 0) && !canonicalMeta.answeredByHuman;
+
         const isRetryableOutcome =
-          qualificationEval.outcome === 'NO_ANSWER' ||
-          qualificationEval.outcome === 'BUSY' ||
-          qualificationEval.outcome === 'FAILED' ||
-          qualificationEval.outcome === 'FAILED_CALL';
+          effectiveOutcome === 'NO_ANSWER' ||
+          effectiveOutcome === 'BUSY' ||
+          effectiveOutcome === 'FAILED' ||
+          effectiveOutcome === 'FAILED_CALL' ||
+          isUnansweredRejected;
 
         if (isRetryableOutcome) {
           await this.campaignsRepo.recordAttemptAndScheduleRetry({
@@ -1399,8 +1433,8 @@ export class RetellWebhookService {
             leadId: effectiveLeadId,
             campaignLeadId: metadata.campaignLeadId,
             callId,
-            outcome: qualificationEval.outcome.toLowerCase(),
-            qualificationOutcome: qualificationEval.outcome,
+            outcome: effectiveOutcome.toLowerCase(),
+            qualificationOutcome: effectiveOutcome,
           });
         } else {
           await this.campaignsRepo.completeLeadByContext({
@@ -1408,9 +1442,20 @@ export class RetellWebhookService {
             leadId: effectiveLeadId,
             campaignLeadId: metadata.campaignLeadId,
             callId,
-            outcome: qualificationEval.outcome.toLowerCase(),
-            qualificationOutcome: qualificationEval.outcome,
+            outcome: effectiveOutcome.toLowerCase(),
+            qualificationOutcome: effectiveOutcome,
           });
+        }
+
+        // Persist explicit answered_no_details classification on call_sessions when detected
+        if (isAnsweredWithoutDetails) {
+          try {
+            await this.callsRepo.update(callId, organizationId, {
+              qualification_status: 'ANSWERED_NO_DETAILS',
+            } as any);
+          } catch {
+            // non-blocking
+          }
         }
 
         // 9b. Autonomous event-driven chained dispatch: if campaign is running, immediately advance queue to next waiting lead
@@ -1427,11 +1472,14 @@ export class RetellWebhookService {
           console.warn('[RetellWebhookService] Chained dispatch non-blocking notice:', chainErr);
         }
 
-        // 10. Trigger Combined Campaign outcome automation rules if configured; otherwise fall back to legacy RM Group follow-up
+        // 10. Trigger Combined / answered_no_details email automation rules if configured; otherwise fall back to legacy follow-up
         let handledByCombined = false;
+        const answeredNoDetailsAutoEnabled =
+          isAnsweredWithoutDetails && (campaignRow as any)?.answered_no_details_email_enabled !== false;
         const hasCombinedAutomation = Boolean(
           (campaignRow as any)?.campaign_type === 'combined' ||
-          ((campaignRow as any)?.automation_rules && Object.keys((campaignRow as any).automation_rules).length > 0)
+          ((campaignRow as any)?.automation_rules && Object.keys((campaignRow as any).automation_rules).length > 0) ||
+          answeredNoDetailsAutoEnabled
         );
         if (hasCombinedAutomation) {
           try {
@@ -1440,18 +1488,18 @@ export class RetellWebhookService {
               campaignId: effectiveCampaignId,
               leadId: effectiveLeadId,
               callId,
-              rawOutcome: qualificationEval.outcome,
+              rawOutcome: effectiveOutcome,
             });
             handledByCombined = combinedRes.handled;
           } catch (combinedErr) {
-            console.error('[RetellWebhookService] Combined post-call email automation failed:', combinedErr);
+            console.error('[RetellWebhookService] Combined / answered_no_details post-call email automation failed:', combinedErr);
           }
         }
 
         const isCampaignEmailEnabled = Boolean(
           campaignRow?.email_followup_enabled || (campaignRow as any)?.emailFollowupEnabled
         );
-        const normOutcome = String(qualificationEval.outcome || '').toUpperCase();
+        const normOutcome = String(effectiveOutcome || '').toUpperCase();
         const isRmFollowUpOutcome =
           normOutcome === 'NO_ANSWER' ||
           normOutcome === 'ANSWERED_INCOMPLETE' ||

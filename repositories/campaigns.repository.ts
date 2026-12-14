@@ -51,16 +51,18 @@ export interface CampaignProgressMetrics {
 
 /**
  * Deterministic outcome-specific retry backoff calculation (in minutes).
- * Returns null for terminal or non-retryable outcomes (INVALID_NUMBER, REJECTED, QUALIFIED, DNC, CALLBACK_REQUESTED).
+ * Supports No Answer, Busy, Failed (temporary telephony error), and telephony Rejected.
+ * Returns null for terminal or non-retryable outcomes (INVALID_NUMBER, NOT_INTERESTED, QUALIFIED, INTERESTED, ANSWERED_NO_DETAILS, DNC, CALLBACK_REQUESTED).
  */
 export function computeRetryDelayMinutes(
   outcome: string,
   attemptCount: number = 1,
-  configuredNoAnswerMinutes?: number | null
+  configuredNoAnswerMinutes?: number | null,
+  options?: { retryOnRejected?: boolean }
 ): number | null {
   const norm = (outcome || '').trim().toLowerCase();
   if (norm === 'no_answer' || norm === 'dial_no_answer') {
-    if (configuredNoAnswerMinutes && configuredNoAnswerMinutes >= 60) {
+    if (configuredNoAnswerMinutes && configuredNoAnswerMinutes >= 5) {
       return configuredNoAnswerMinutes;
     }
     return 240; // 4 hours default for No Answer
@@ -68,7 +70,14 @@ export function computeRetryDelayMinutes(
   if (norm === 'busy' || norm === 'dial_busy') {
     return 45; // 45 minutes (30-60m window) for Busy
   }
-  if (norm === 'failed' || norm === 'failed_call' || norm === 'dial_failed') {
+  if (
+    norm === 'call_rejected' ||
+    norm === 'dial_rejected' ||
+    (norm === 'rejected' && options?.retryOnRejected === true)
+  ) {
+    return configuredNoAnswerMinutes && configuredNoAnswerMinutes >= 5 ? configuredNoAnswerMinutes : 60;
+  }
+  if (norm === 'failed' || norm === 'failed_call' || norm === 'dial_failed' || norm === 'temporary_failure') {
     return 60 * Math.max(1, Math.min(attemptCount, 3)); // 60m backoff for transient provider failures
   }
   return null;
@@ -80,8 +89,10 @@ export interface CampaignLeadMembership {
   leadId: string;
   state: 'queued' | 'calling' | 'completed' | 'abandoned' | string;
   callingStatus?: string;
+  retryStatus?: string | null;
   attemptCount: number;
   maxAttempts?: number;
+  attemptLabel?: string;
   outcome?: string | null;
   qualificationOutcome?: string | null;
   priority?: number;
@@ -98,6 +109,7 @@ export interface CampaignLeadMembership {
   emailLastError?: string | null;
   emailAttempts?: number;
   emailResendId?: string | null;
+  emailAutomationEventId?: string | null;
   lead: {
     id: string;
     fullName: string;
@@ -381,6 +393,18 @@ export class CampaignsRepository {
       emailInstructions: instructions,
     };
 
+    const rawAutoRetry = (input as any).auto_retry_enabled ?? (input as any).autoRetryEnabled;
+    const autoRetryEnabled = rawAutoRetry !== undefined ? Boolean(rawAutoRetry) : true;
+    const rawMaxRetries = (input as any).max_retries ?? (input as any).maxRetries;
+    const rawMaxAttempts = (input as any).max_attempts_per_lead ?? (input as any).maxAttemptsPerLead;
+    const resolvedMaxRetries =
+      typeof rawMaxRetries === 'number'
+        ? Math.max(0, Math.min(5, rawMaxRetries))
+        : typeof rawMaxAttempts === 'number'
+          ? Math.max(0, Math.min(5, rawMaxAttempts - 1))
+          : 2;
+    const resolvedMaxAttempts = autoRetryEnabled ? 1 + resolvedMaxRetries : 1;
+
     const payload: Record<string, unknown> = {
       organization_id: input.organization_id ?? (input as any).organizationId ?? (input as any).orgId,
       name: input.name,
@@ -392,12 +416,22 @@ export class CampaignsRepository {
       email_sender_address: (input as any).email_sender_address ?? (input as any).emailSenderAddress ?? null,
       email_reply_to: (input as any).email_reply_to ?? (input as any).emailReplyTo ?? null,
       automation_rules: (input as any).automation_rules ?? (input as any).automationRules ?? {},
+      auto_retry_enabled: autoRetryEnabled,
+      max_retries: resolvedMaxRetries,
+      answered_no_details_email_enabled:
+        (input as any).answered_no_details_email_enabled ?? (input as any).answeredNoDetailsEmailEnabled ?? true,
+      answered_no_details_template_id:
+        (input as any).answered_no_details_template_id ?? (input as any).answeredNoDetailsTemplateId ?? null,
+      answered_no_details_subject:
+        (input as any).answered_no_details_subject ?? (input as any).answeredNoDetailsSubject ?? null,
       created_by: input.created_by ?? null,
       schedule_window: JSON.stringify(scheduleWindowData),
       retry_policy:
         input.retry_policy ??
         JSON.stringify({
-          maxAttempts: (input as any).max_attempts_per_lead ?? (input as any).maxAttemptsPerLead ?? 3,
+          maxAttempts: resolvedMaxAttempts,
+          maxRetries: resolvedMaxRetries,
+          autoRetryEnabled,
           retryDelayMinutes: (input as any).retry_delay_minutes ?? (input as any).retryDelayMinutes ?? 60,
           concurrencyLimit: (input as any).concurrency_limit ?? (input as any).concurrencyLimit ?? 10,
           dailyAttemptLimit: (input as any).daily_attempt_limit ?? (input as any).dailyAttemptLimit ?? 500,
@@ -437,6 +471,34 @@ export class CampaignsRepository {
     if ((input as any).automation_rules !== undefined || (input as any).automationRules !== undefined) {
       payload.automation_rules = (input as any).automation_rules ?? (input as any).automationRules ?? {};
     }
+    if ((input as any).auto_retry_enabled !== undefined || (input as any).autoRetryEnabled !== undefined) {
+      payload.auto_retry_enabled = Boolean((input as any).auto_retry_enabled ?? (input as any).autoRetryEnabled);
+    }
+    if ((input as any).max_retries !== undefined || (input as any).maxRetries !== undefined) {
+      payload.max_retries = Math.max(0, Math.min(5, Number((input as any).max_retries ?? (input as any).maxRetries)));
+    }
+    if (
+      (input as any).answered_no_details_email_enabled !== undefined ||
+      (input as any).answeredNoDetailsEmailEnabled !== undefined
+    ) {
+      payload.answered_no_details_email_enabled = Boolean(
+        (input as any).answered_no_details_email_enabled ?? (input as any).answeredNoDetailsEmailEnabled
+      );
+    }
+    if (
+      (input as any).answered_no_details_template_id !== undefined ||
+      (input as any).answeredNoDetailsTemplateId !== undefined
+    ) {
+      payload.answered_no_details_template_id =
+        (input as any).answered_no_details_template_id ?? (input as any).answeredNoDetailsTemplateId ?? null;
+    }
+    if (
+      (input as any).answered_no_details_subject !== undefined ||
+      (input as any).answeredNoDetailsSubject !== undefined
+    ) {
+      payload.answered_no_details_subject =
+        (input as any).answered_no_details_subject ?? (input as any).answeredNoDetailsSubject ?? null;
+    }
     if ((input as any).email_campaign_status !== undefined) {
       payload.email_campaign_status = (input as any).email_campaign_status;
     }
@@ -460,14 +522,29 @@ export class CampaignsRepository {
     } else if (
       (input as any).maxAttemptsPerLead !== undefined ||
       (input as any).max_attempts_per_lead !== undefined ||
+      (input as any).maxRetries !== undefined ||
+      (input as any).max_retries !== undefined ||
+      (input as any).autoRetryEnabled !== undefined ||
+      (input as any).auto_retry_enabled !== undefined ||
       (input as any).retryDelayMinutes !== undefined ||
       (input as any).retry_delay_minutes !== undefined ||
       (input as any).concurrencyLimit !== undefined ||
       (input as any).concurrency_limit !== undefined
     ) {
+      const nextAutoRetry =
+        (input as any).autoRetryEnabled ?? (input as any).auto_retry_enabled ?? existingRetry.autoRetryEnabled ?? true;
+      const nextMaxRetries =
+        (input as any).maxRetries ??
+        (input as any).max_retries ??
+        (typeof ((input as any).maxAttemptsPerLead ?? (input as any).max_attempts_per_lead) === 'number'
+          ? Math.max(0, Number((input as any).maxAttemptsPerLead ?? (input as any).max_attempts_per_lead) - 1)
+          : existingRetry.maxRetries ?? 2);
+      const nextMaxAttempts = nextAutoRetry ? 1 + Number(nextMaxRetries) : 1;
       payload.retry_policy = JSON.stringify({
         ...existingRetry,
-        maxAttempts: (input as any).maxAttemptsPerLead ?? (input as any).max_attempts_per_lead ?? existingRetry.maxAttempts ?? 3,
+        maxAttempts: nextMaxAttempts,
+        maxRetries: Number(nextMaxRetries),
+        autoRetryEnabled: Boolean(nextAutoRetry),
         retryDelayMinutes: (input as any).retryDelayMinutes ?? (input as any).retry_delay_minutes ?? existingRetry.retryDelayMinutes ?? 60,
         concurrencyLimit: (input as any).concurrencyLimit ?? (input as any).concurrency_limit ?? existingRetry.concurrencyLimit ?? 10,
       });
@@ -1211,17 +1288,28 @@ export class CampaignsRepository {
               : r.state || 'queued'
             : 'queued';
 
+      const maxAtt = Number(r.max_attempts ?? 3);
+      const isExhausted =
+        r.retry_status === 'exhausted' ||
+        (state === 'completed' &&
+          attempts >= maxAtt &&
+          ['no_answer', 'busy', 'rejected', 'call_rejected', 'dial_rejected', 'failed', 'failed_call', 'temporary_failure'].includes(
+            String(r.outcome || '').toLowerCase()
+          ));
+
       let callingStatus = 'pending';
       if (latestCallSt === 'ringing') callingStatus = 'ringing';
       else if (latestCallSt === 'in_progress') callingStatus = 'connected';
       else if (latestCallSt === 'registered' || latestCallSt === 'queued' || latestCallSt === 'initiated') callingStatus = 'dialing';
       else if (state === 'calling') callingStatus = 'dispatching';
       else if (['canary_filtered', 'dnc', 'invalid_number', 'outside_local_hours'].includes(String(r.outcome || '')) || state === 'dnc') callingStatus = 'blocked';
+      else if (isExhausted) callingStatus = 'exhausted';
       else if (state === 'queued' && attempts > 0) callingStatus = 'retry_pending';
+      else if (r.qualification_outcome === 'ANSWERED_NO_DETAILS' || String(r.outcome || '').toLowerCase() === 'answered_no_details') callingStatus = 'answered_no_details';
       else if (r.qualification_outcome === 'QUALIFIED') callingStatus = 'qualified';
-      else if (['NOT_QUALIFIED', 'NOT_INTERESTED', 'REJECTED'].includes(String(r.qualification_outcome || '').toUpperCase())) callingStatus = 'rejected';
+      else if (['NOT_QUALIFIED', 'NOT_INTERESTED'].includes(String(r.qualification_outcome || '').toUpperCase())) callingStatus = 'rejected';
       else if (latestCallSt === 'no_answer' || r.outcome === 'no_answer') callingStatus = 'no_answer';
-      else if (latestCallSt === 'failed' || r.outcome === 'provider_failed') callingStatus = 'failed';
+      else if (latestCallSt === 'failed' || r.outcome === 'provider_failed' || r.outcome === 'failed') callingStatus = 'failed';
       else if (state === 'completed') callingStatus = 'completed';
 
       return {
@@ -1230,8 +1318,10 @@ export class CampaignsRepository {
         leadId: r.lead_id,
         state,
         callingStatus,
+        retryStatus: r.retry_status ?? (isExhausted ? 'exhausted' : state === 'queued' && attempts > 0 ? 'retry_scheduled' : state === 'completed' ? 'completed' : 'pending'),
         attemptCount: attempts,
-        maxAttempts: Number(r.max_attempts ?? 3),
+        maxAttempts: maxAtt,
+        attemptLabel: attempts > 0 ? `Attempt ${Math.min(attempts, maxAtt)} of ${maxAtt}` : `0 of ${maxAtt}`,
         outcome: status ?? null,
         qualificationOutcome: r.qualification_outcome ?? null,
         nextAttemptAt: r.next_attempt_at ?? null,
@@ -1247,6 +1337,7 @@ export class CampaignsRepository {
         emailLastError: r.email_last_error ?? null,
         emailAttempts: Number(r.email_attempts ?? 0),
         emailResendId: r.email_resend_id ?? null,
+        emailAutomationEventId: r.email_automation_event_id ?? null,
         lead: {
           id: r.lead_id,
           fullName: lead?.name || 'Unknown Contact',
@@ -1307,7 +1398,15 @@ export class CampaignsRepository {
     }
 
     const campaign = await this.getById(campaignId).catch(() => null);
-    const campaignMaxAttempts = Number((campaign as any)?.max_attempts_per_lead ?? 3);
+    if (campaign && campaign.status !== 'running') {
+      return null;
+    }
+    const autoRetryEnabled = (campaign as any)?.auto_retry_enabled !== false;
+    const configuredMaxRetries =
+      typeof (campaign as any)?.max_retries === 'number'
+        ? Math.max(0, Math.min(5, (campaign as any).max_retries))
+        : Math.max(0, Number((campaign as any)?.max_attempts_per_lead ?? 3) - 1);
+    const campaignMaxAttempts = autoRetryEnabled ? 1 + configuredMaxRetries : 1;
 
     const { data: enrollments, error: enrollError } = await this.supabase
       .from('campaign_enrollments')
@@ -1340,6 +1439,12 @@ export class CampaignsRepository {
     const retryableOutcomes = new Set([
       'no_answer',
       'busy',
+      'rejected',
+      'call_rejected',
+      'dial_rejected',
+      'failed',
+      'failed_call',
+      'temporary_failure',
       'outside_local_hours',
       'already_in_call',
       'canary_filtered',
@@ -1348,12 +1453,16 @@ export class CampaignsRepository {
 
     const terminalQualificationOutcomes = new Set([
       'QUALIFIED',
+      'INTERESTED',
+      'TECHNICAL_EVALUATION',
+      'COMMERCIAL_DISCUSSION',
+      'ANSWERED_NO_DETAILS',
       'DO_NOT_CALL',
       'DNC',
+      'INVALID_NUMBER',
       'CALLBACK_REQUESTED',
       'NOT_INTERESTED',
       'NOT_QUALIFIED',
-      'REJECTED',
       'VOICEMAIL',
     ]);
 
@@ -1362,7 +1471,7 @@ export class CampaignsRepository {
       if (!leadId || activeLeadIds.has(leadId)) continue;
 
       const state = String(rawEnrollment.state || 'queued');
-      if (state === 'completed' || state === 'dnc' || state === 'abandoned') continue;
+      if (state === 'completed' || state === 'dnc' || state === 'abandoned' || rawEnrollment.retry_status === 'exhausted') continue;
 
       if (state === 'calling' && rawEnrollment.claimed_at) {
         const claimedAgeMs = nowMs - new Date(rawEnrollment.claimed_at).getTime();
@@ -1378,13 +1487,24 @@ export class CampaignsRepository {
 
       const leadCalls = callsByLead.get(leadId) ?? [];
       const attemptCount = Math.max(Number(rawEnrollment.attempt_count ?? 0), leadCalls.length);
-      const maxAttempts = Number(rawEnrollment.max_attempts ?? campaignMaxAttempts ?? 3);
+      const enrollmentMax = Number(rawEnrollment.max_attempts ?? campaignMaxAttempts ?? 3);
+      const maxAttempts = autoRetryEnabled ? Math.min(enrollmentMax, campaignMaxAttempts) : 1;
 
       if (attemptCount >= maxAttempts) {
         continue;
       }
 
+      // Per-attempt idempotency check prevents duplicate dispatch for the same attempt slot
+      const nextAttemptNumber = attemptCount + 1;
+      const attemptIdempotencyKey = `camp:${campaignId}:lead:${leadId}:attempt:${nextAttemptNumber}`;
+      if (rawEnrollment.last_attempt_idempotency_key === attemptIdempotencyKey && leadCalls.length >= nextAttemptNumber) {
+        continue;
+      }
+
       if (attemptCount > 0) {
+        if (!autoRetryEnabled) {
+          continue;
+        }
         const lastCall = leadCalls[leadCalls.length - 1];
         const lastOutcome = String(
           rawEnrollment.outcome ||
@@ -1396,7 +1516,9 @@ export class CampaignsRepository {
         const isRetryable =
           retryableOutcomes.has(lastOutcome) ||
           lastOutcome.includes('no_answer') ||
-          lastOutcome.includes('busy');
+          lastOutcome.includes('busy') ||
+          lastOutcome.includes('rejected') ||
+          lastOutcome.includes('failed');
 
         if (!isRetryable) {
           continue;
@@ -1424,7 +1546,7 @@ export class CampaignsRepository {
         try {
           await this.supabase
             .from('campaign_enrollments')
-            .update({ state: 'completed', outcome: 'dnc', updated_at: nowIso } as any)
+            .update({ state: 'completed', retry_status: 'dnc', outcome: 'dnc', next_attempt_at: null, updated_at: nowIso } as any)
             .eq('id', rawEnrollment.id);
         } catch { }
         continue;
@@ -1438,6 +1560,7 @@ export class CampaignsRepository {
             state: 'calling',
             claimed_by: workerId,
             claimed_at: nowIso,
+            last_attempt_idempotency_key: attemptIdempotencyKey,
             updated_at: nowIso,
           } as any)
           .eq('id', rawEnrollment.id)
@@ -1590,10 +1713,15 @@ export class CampaignsRepository {
     callId?: string | null;
     outcome: string;
     qualificationOutcome?: string | null;
-  }): Promise<{ state: string; attemptCount: number; maxAttempts: number; nextAttemptAt: string | null }> {
+  }): Promise<{ state: string; retryStatus: string; attemptCount: number; maxAttempts: number; nextAttemptAt: string | null }> {
     const nowIso = new Date().toISOString();
     const campaign = await this.getById(params.campaignId).catch(() => null);
-    const maxAttempts = Number((campaign as any)?.max_attempts_per_lead ?? 3);
+    const autoRetryEnabled = (campaign as any)?.auto_retry_enabled !== false;
+    const configuredMaxRetries =
+      typeof (campaign as any)?.max_retries === 'number'
+        ? Math.max(0, Math.min(5, (campaign as any).max_retries))
+        : Math.max(0, Number((campaign as any)?.max_attempts_per_lead ?? 3) - 1);
+    const maxAttempts = autoRetryEnabled ? 1 + configuredMaxRetries : 1;
     const retryDelayMinutes = Number((campaign as any)?.retry_delay_minutes ?? 60);
 
     let enrollmentRow: any = null;
@@ -1631,15 +1759,24 @@ export class CampaignsRepository {
 
     const prevAttempts = Number(enrollmentRow?.attempt_count ?? 0);
     const newAttemptCount = Math.max(prevAttempts + 1, callCount || 1);
-    const effectiveMax = Number(enrollmentRow?.max_attempts ?? maxAttempts);
+    const enrollmentMax = Number(enrollmentRow?.max_attempts ?? maxAttempts);
+    const effectiveMax = autoRetryEnabled ? Math.min(enrollmentMax, maxAttempts) : 1;
 
     const normalizedOutcome = params.outcome.toLowerCase();
-    const delayMinutes = computeRetryDelayMinutes(normalizedOutcome, newAttemptCount, retryDelayMinutes);
-    const shouldRetry = delayMinutes !== null && newAttemptCount < effectiveMax;
+    const delayMinutes = computeRetryDelayMinutes(normalizedOutcome, newAttemptCount, retryDelayMinutes, {
+      retryOnRejected: true,
+    });
+    const isCampaignStillRunning = !campaign || campaign.status === 'running';
+    const shouldRetry = isCampaignStillRunning && autoRetryEnabled && delayMinutes !== null && newAttemptCount < effectiveMax;
     const nextAttemptAt = shouldRetry
       ? new Date(Date.now() + delayMinutes * 60 * 1000).toISOString()
       : null;
     const nextState = shouldRetry ? 'queued' : 'completed';
+    const retryStatus = shouldRetry
+      ? 'retry_scheduled'
+      : delayMinutes !== null && newAttemptCount >= effectiveMax
+        ? 'exhausted'
+        : 'completed';
 
     if (enrollmentRow?.id) {
       try {
@@ -1647,6 +1784,7 @@ export class CampaignsRepository {
           .from('campaign_enrollments')
           .update({
             state: nextState,
+            retry_status: retryStatus,
             attempt_count: newAttemptCount,
             max_attempts: effectiveMax,
             outcome: normalizedOutcome,
@@ -1664,6 +1802,7 @@ export class CampaignsRepository {
 
     return {
       state: nextState,
+      retryStatus,
       attemptCount: newAttemptCount,
       maxAttempts: effectiveMax,
       nextAttemptAt,
@@ -1714,13 +1853,16 @@ export class CampaignsRepository {
 
     if (enrollmentRow?.id) {
       const attemptCount = Math.max(Number(enrollmentRow.attempt_count ?? 0) + 1, callCount || 1);
+      const normOut = params.outcome.toLowerCase();
+      const retryStatus = normOut === 'dnc' || normOut === 'do_not_call' ? 'dnc' : 'completed';
       try {
         await this.supabase
           .from('campaign_enrollments')
           .update({
             state: 'completed',
+            retry_status: retryStatus,
             attempt_count: attemptCount,
-            outcome: params.outcome.toLowerCase(),
+            outcome: normOut,
             qualification_outcome: params.qualificationOutcome ?? params.outcome.toUpperCase(),
             last_call_id: params.callId ?? enrollmentRow.last_call_id ?? null,
             last_attempt_at: nowIso,

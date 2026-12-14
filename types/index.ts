@@ -309,9 +309,11 @@ export interface CampaignProgressMetrics {
 export type CampaignType = 'calling' | 'email' | 'combined';
 
 export interface CampaignAutomationRule {
+  enabled?: boolean;
   action: 'send_template' | 'suppress' | 'none';
   templateId?: string | null;
-  templateKey?: 'no_answer' | 'qualified' | 'rejected' | null;
+  templateKey?: 'no_answer' | 'qualified' | 'rejected' | 'answered_no_details' | null;
+  subjectOverride?: string | null;
 }
 
 export interface Campaign {
@@ -360,7 +362,12 @@ export interface Campaign {
   callingWindowEnd?: string;
   timezone?: string;
   maxAttempts?: number;
+  maxRetries?: number;
+  autoRetryEnabled?: boolean;
   retryDelayMinutes?: number;
+  answeredNoDetailsEmailEnabled?: boolean;
+  answeredNoDetailsTemplateId?: string | null;
+  answeredNoDetailsSubject?: string | null;
   startDate?: string | null;
   endDate?: string | null;
   scheduledAt?: string | null;

@@ -7,6 +7,7 @@ export type AutomationOutcomeKey =
   | 'no_answer'
   | 'busy'
   | 'rejected'
+  | 'answered_no_details'
   | 'no_useful_info'
   | 'qualified'
   | 'interested'
@@ -20,6 +21,7 @@ export interface OutcomeAutomationRule {
   enabled: boolean;
   action: AutomationActionType;
   templateId?: string | null;
+  subjectOverride?: string | null;
 }
 
 export type CampaignAutomationRules = Partial<Record<AutomationOutcomeKey, OutcomeAutomationRule>>;
@@ -46,9 +48,9 @@ export const AUTOMATION_OUTCOME_META: Array<{
     defaultEnabled: false,
   },
   {
-    key: 'no_useful_info',
-    label: 'Connected — No Useful Info / Early Hangup',
-    description: 'Call connected briefly or ended before qualification.',
+    key: 'answered_no_details',
+    label: 'Answered — No Details',
+    description: 'Lead answered but shared no sourcing details, was busy, or asked for info by email.',
     defaultAction: 'send_template',
     defaultEnabled: true,
   },
@@ -116,8 +118,13 @@ export function mergeAutomationRules(
     ...DEFAULT_COMBINED_AUTOMATION_RULES,
   };
   if (custom && typeof custom === 'object') {
+    // Backward compatibility: map legacy no_useful_info key into answered_no_details if answered_no_details wasn't set
+    const normalizedCustom: Record<string, any> = { ...custom };
+    if (normalizedCustom.no_useful_info && !normalizedCustom.answered_no_details) {
+      normalizedCustom.answered_no_details = normalizedCustom.no_useful_info;
+    }
     for (const key of Object.keys(DEFAULT_COMBINED_AUTOMATION_RULES) as AutomationOutcomeKey[]) {
-      const override = custom[key];
+      const override = normalizedCustom[key];
       if (override && typeof override === 'object') {
         merged[key] = {
           enabled: override.enabled !== undefined ? Boolean(override.enabled) : merged[key].enabled,
@@ -126,6 +133,7 @@ export function mergeAutomationRules(
               ? override.action
               : merged[key].action,
           templateId: override.templateId || null,
+          subjectOverride: override.subjectOverride || null,
         };
       }
     }
@@ -139,11 +147,17 @@ export function normalizeOutcomeToAutomationKey(rawOutcome: string | null | unde
   if (!u) return null;
   if (u === 'DO_NOT_CALL' || u === 'DO_NOT_CONTACT' || u === 'DNC') return 'do_not_call';
   if (u === 'NOT_INTERESTED' || u === 'NOT_QUALIFIED') return 'not_interested';
-  if (u === 'REJECTED') return 'rejected';
+  if (u === 'REJECTED' || u === 'CALL_REJECTED' || u === 'DIAL_REJECTED') return 'rejected';
   if (u === 'NO_ANSWER' || u === 'DIAL_NO_ANSWER' || u === 'VOICEMAIL' || u === 'UNREACHABLE') return 'no_answer';
   if (u === 'BUSY' || u === 'DIAL_BUSY') return 'busy';
-  if (u === 'ANSWERED_INCOMPLETE' || u === 'HUNG_UP_EARLY' || u === 'NEEDS_REVIEW' || u === 'NO_USEFUL_INFO') {
-    return 'no_useful_info';
+  if (
+    u === 'ANSWERED_NO_DETAILS' ||
+    u === 'ANSWERED_INCOMPLETE' ||
+    u === 'HUNG_UP_EARLY' ||
+    u === 'NEEDS_REVIEW' ||
+    u === 'NO_USEFUL_INFO'
+  ) {
+    return 'answered_no_details';
   }
   if (u === 'QUALIFIED' || u === 'TECHNICAL_EVALUATION' || u === 'COMMERCIAL_DISCUSSION') return 'qualified';
   if (u === 'INTERESTED' || u === 'FOLLOW_UP_REQUIRED') return 'interested';

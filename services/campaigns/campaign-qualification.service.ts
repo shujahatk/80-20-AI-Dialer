@@ -8,6 +8,7 @@ export type CanonicalQualificationOutcome =
   | 'NEEDS_REVIEW'
   | 'FOLLOW_UP_REQUIRED'
   | 'CALLBACK_REQUESTED'
+  | 'ANSWERED_NO_DETAILS'
   | 'ANSWERED_INCOMPLETE'
   | 'HUNG_UP_EARLY'
   | 'INTERESTED'
@@ -299,7 +300,13 @@ export function evaluateCampaignPostCallQualification(
     return buildResult('HUNG_UP_EARLY', false, 'Prospect hung up early before qualification completed.', 'CONTACTED', 'contacted');
   }
 
-  // 4d. ANSWERED INCOMPLETE
+  // 4d. ANSWERED NO DETAILS / ANSWERED INCOMPLETE
+  if (analysis.callOutcome === 'ANSWERED_NO_DETAILS') {
+    evidence.push('Lead answered the call but did not provide material or sourcing details.');
+    commercialRequirements.push('Send automated RM Group intro & sourcing follow-up email.');
+    return buildResult('ANSWERED_NO_DETAILS', false, 'Lead answered the call without providing sourcing details.', 'ENGAGED', 'needs-review');
+  }
+
   const isAnsweredIncomplete = analysis.callOutcome === 'ANSWERED_INCOMPLETE';
   if (isAnsweredIncomplete) {
     evidence.push('Call was answered but commercial qualification remained incomplete.');
@@ -451,4 +458,78 @@ export function evaluateCampaignPostCallQualification(
     'ENGAGED',
     'needs-review'
   );
+}
+
+/**
+ * Determines whether a completed, human-answered call should be classified as `answered_no_details`.
+ * Distinct from no_answer, busy, rejected, qualified, interested, not_interested, and do_not_call.
+ */
+export function isAnsweredNoDetailsCall(input: {
+  outcome?: string | null;
+  answeredByHuman?: boolean;
+  durationSeconds?: number | null;
+  materialInterest?: string | null;
+  estimatedVolume?: string | null;
+  transcriptText?: string | null;
+  summary?: string | null;
+}): boolean {
+  const norm = String(input.outcome || '').trim().toUpperCase();
+  if (norm === 'ANSWERED_NO_DETAILS') return true;
+
+  // Never classify non-answered, qualified, interested, not_interested, or DNC calls as answered_no_details
+  const excludedOutcomes = new Set([
+    'NO_ANSWER',
+    'BUSY',
+    'VOICEMAIL',
+    'INVALID_NUMBER',
+    'FAILED',
+    'FAILED_CALL',
+    'REJECTED',
+    'CALL_REJECTED',
+    'DIAL_REJECTED',
+    'QUALIFIED',
+    'TECHNICAL_EVALUATION',
+    'COMMERCIAL_DISCUSSION',
+    'INTERESTED',
+    'NOT_INTERESTED',
+    'NOT_QUALIFIED',
+    'DO_NOT_CALL',
+    'DO_NOT_CONTACT',
+    'DNC',
+  ]);
+  if (excludedOutcomes.has(norm)) return false;
+
+  const hasAnsweredEvidence = Boolean(
+    input.answeredByHuman ||
+    (typeof input.durationSeconds === 'number' && input.durationSeconds > 0) ||
+    (input.transcriptText && input.transcriptText.trim().length > 15)
+  );
+  if (!hasAnsweredEvidence) return false;
+
+  // Direct incomplete/early hangup outcomes on answered calls
+  if (norm === 'ANSWERED_INCOMPLETE' || norm === 'HUNG_UP_EARLY') {
+    return true;
+  }
+
+  const hasUsefulDetails = Boolean(
+    (input.materialInterest && input.materialInterest.trim().length > 1) ||
+    (input.estimatedVolume && input.estimatedVolume.trim().length > 1)
+  );
+  if (hasUsefulDetails) return false;
+
+  // Answered calls with no material/volume info that ended in NEEDS_REVIEW, COMPLETED, or explicit email/busy request
+  if (norm === 'NEEDS_REVIEW' || norm === 'COMPLETED' || norm === 'FOLLOW_UP_REQUIRED') {
+    return true;
+  }
+
+  const blob = `${input.summary || ''} ${input.transcriptText || ''}`.toLowerCase();
+  if (
+    /\b(send (me |us )?(an )?email|email (me|us|it)|busy right now|in a meeting|can'?t talk|no details|refuse[ds]? to share)\b/i.test(
+      blob
+    )
+  ) {
+    return true;
+  }
+
+  return false;
 }

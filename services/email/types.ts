@@ -38,7 +38,10 @@ export type EmailCategory =
   | 'requested_information'
   | 'general_follow_up'
   | 'email_campaign'
-  | 'combined_follow_up';
+  | 'combined_follow_up'
+  | 'answered_no_details'
+  | 'test_email'
+  | 'manual_send';
 
 export type JobStatus =
   | 'pending'
