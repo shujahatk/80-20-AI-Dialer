@@ -338,18 +338,18 @@ test('CampaignEnrollmentResult interface includes skippedCapacity', () => {
   );
 });
 
-test('CampaignsService enforces single active campaign on creation and state transition', () => {
+test('CampaignsService enforces verified Retell concurrency limit & shared multi-campaign pool', () => {
   assert(
-    serviceContent.includes('findActiveCampaign(orgId)'),
-    'CampaignsService createCampaign missing findActiveCampaign check'
+    serviceContent.includes('fetchRetellLiveConcurrency'),
+    'CampaignsService missing live Retell concurrency verification'
   );
   assert(
-    serviceContent.includes('findActiveCampaign(orgId, id)'),
-    'CampaignsService transitionState missing findActiveCampaign check'
+    serviceContent.includes('exceeds the verified Retell account limit'),
+    'CampaignsService missing clear concurrency limit error message'
   );
   assert(
-    serviceContent.includes('Only one active campaign is permitted at a time'),
-    'Missing user-facing error message for active campaign conflicts'
+    serviceContent.includes('acquire_call_concurrency_slot'),
+    'CampaignsService missing reference to shared account-wide concurrency pool'
   );
 });
 

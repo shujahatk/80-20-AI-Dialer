@@ -597,6 +597,64 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
             )}
           </div>
 
+          {/* Live Manual Lead Eligibility & Validation Statistics */}
+          <div className="rounded-lg border border-border bg-surface-elevated p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11.5px]">
+              <span className="font-semibold text-on-surface">Lead Readiness &amp; Calling Eligibility</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                  phonePreview?.isValid && formData.status !== 'dnc'
+                    ? 'bg-success-surface text-success'
+                    : 'bg-warning-surface text-warning'
+                }`}
+              >
+                {phonePreview?.isValid && formData.status !== 'dnc'
+                  ? 'Eligible for Calling'
+                  : 'Excluded from Calling'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <div className="rounded border border-border bg-surface px-2.5 py-1.5">
+                <div className="text-on-surface-muted">Valid Phone</div>
+                <div className={`font-semibold ${phonePreview?.isValid ? 'text-success' : 'text-error'}`}>
+                  {phonePreview?.isValid ? `Yes (${phonePreview.e164})` : formData.phone.trim() ? 'Invalid' : 'Missing'}
+                </div>
+              </div>
+              <div className="rounded border border-border bg-surface px-2.5 py-1.5">
+                <div className="text-on-surface-muted">Valid Email</div>
+                <div
+                  className={`font-semibold ${
+                    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())
+                      ? 'text-success'
+                      : 'text-on-surface-variant'
+                  }`}
+                >
+                  {/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())
+                    ? 'Yes'
+                    : formData.email.trim()
+                      ? 'Invalid'
+                      : 'None'}
+                </div>
+              </div>
+              <div className="rounded border border-border bg-surface px-2.5 py-1.5">
+                <div className="text-on-surface-muted">Calling Status</div>
+                <div className="font-semibold text-on-surface">
+                  {formData.status === 'dnc'
+                    ? 'Excluded (DNC)'
+                    : phonePreview?.isValid
+                      ? '1 Eligible'
+                      : '1 Excluded (No Phone)'}
+                </div>
+              </div>
+              <div className="rounded border border-border bg-surface px-2.5 py-1.5">
+                <div className="text-on-surface-muted">Duplicate Check</div>
+                <div className={`font-semibold ${duplicateLead ? 'text-warning' : 'text-on-surface'}`}>
+                  {duplicateLead ? '1 Duplicate Found' : '0 Duplicates'}
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Footer */}
           <div className="flex justify-end gap-2.5 pt-4 border-t border-border">
             <button

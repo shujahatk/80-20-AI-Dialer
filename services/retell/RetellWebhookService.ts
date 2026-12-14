@@ -20,6 +20,7 @@ import { scheduleFollowUp } from '@/services/email/run-follow-up';
 import { executeCombinedPostCallAutomation } from '@/services/email/combined-automation.service';
 import { MaterialOpportunityScoringService } from '@/services/intelligence/opportunity-scoring.service';
 import { NotificationsService } from '@/services/notifications/notifications.service';
+import { CallConcurrencyLockManager } from '@/services/telephony/capacity.service';
 import { toCanonicalOutcome, CANONICAL_OUTCOMES } from '@/lib/telephony/canonical-outcomes';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json, LeadStatusDb } from '@/lib/supabase/types';
@@ -212,6 +213,17 @@ export class RetellWebhookService {
                 ...(call.from_number && !rmCall?.from_number ? { from_number: call.from_number } : {}),
                 ...(call.to_number && !rmCall?.to_number ? { to_number: call.to_number } : {}),
               } as any);
+
+              // Update active concurrency slot state to ringing (not connected)
+              try {
+                await (this.supabase.from('call_concurrency_slots' as any) as any)
+                  .update({ state: 'ringing', updated_at: new Date().toISOString() })
+                  .eq('organization_id', organizationId)
+                  .is('released_at', null)
+                  .or(`call_session_id.eq.${callId},provider_call_id.eq.${retellCallId}`);
+              } catch {
+                // Non-blocking
+              }
             }
 
             await this.callsRepo.logEvent({
@@ -253,6 +265,17 @@ export class RetellWebhookService {
                 answered_by_human: true,
                 ...(ringingDurationSec !== null ? { ringing_duration_seconds: ringingDurationSec } : {}),
               } as any);
+
+              // Update active concurrency slot state to connected
+              try {
+                await (this.supabase.from('call_concurrency_slots' as any) as any)
+                  .update({ state: 'connected', updated_at: new Date().toISOString() })
+                  .eq('organization_id', organizationId)
+                  .is('released_at', null)
+                  .or(`call_session_id.eq.${callId},provider_call_id.eq.${retellCallId}`);
+              } catch {
+                // Non-blocking
+              }
 
               // Immediate live pickup in-app notification (Section 5.7 #1)
               try {
@@ -326,6 +349,20 @@ export class RetellWebhookService {
               ...(isNonConnected ? { connected_at: null, ai_analysis_status: 'skipped' } : {}),
               ...(computedRingingSec !== undefined ? { ringing_duration_seconds: computedRingingSec } : {}),
             } as any);
+
+            // Immediately release the account-wide concurrency slot now that the call has ended
+            try {
+              const lockMgr = new CallConcurrencyLockManager(this.supabase);
+              await lockMgr.releaseSlot({
+                organizationId,
+                callSessionId: callId,
+                providerCallId: retellCallId,
+                enrollmentId: (metadata.campaignLeadId as string) || null,
+                reason: terminalStatus || 'call_ended',
+              });
+            } catch {
+              // Non-blocking release
+            }
 
             // If recording URL is available, save recording entry matching remote schema
             if (call.recording_url) {

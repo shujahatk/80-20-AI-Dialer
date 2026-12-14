@@ -20,6 +20,10 @@ import { isWithinCallingWindow } from '@/lib/telephony/schedule';
 import { deriveTimezoneFromPhone } from '@/lib/telephony/timezone';
 import { getRetellCampaignMode, getCanaryAllowlist, getServerEnv, isMockDevMode } from '@/lib/env';
 import { getDevStore } from '@/lib/dev/dev-store';
+import {
+  CallConcurrencyLockManager,
+  fetchRetellLiveConcurrency,
+} from '@/services/telephony/capacity.service';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json } from '@/lib/supabase/types';
 
@@ -365,6 +369,91 @@ export class CampaignRetellDispatcher {
     );
 
     // 10. LIVE / CANARY-APPROVED EXECUTION PATH
+    // Acquire shared database-backed account-wide + per-campaign concurrency slot BEFORE dialing.
+    const lockManager = new CallConcurrencyLockManager(this.supabase);
+    let acquiredSlotId: string | undefined;
+
+    if (!this.isMockDevMode) {
+      const hasRealRetellKey = Boolean(
+        env.RETELL_API_KEY &&
+          !env.RETELL_API_KEY.includes('mock') &&
+          !env.RETELL_API_KEY.includes('your-') &&
+          !env.RETELL_API_KEY.includes('test')
+      );
+      const isInjectedMockCallService = this.callService !== retellCallService;
+      const shouldVerifyLiveRetell =
+        (process.env.NODE_ENV === 'production' || hasRealRetellKey) && !isInjectedMockCallService;
+
+      let effectiveAccountLimit = Math.max(1, Number(campaign.concurrency_limit ?? 10));
+
+      if (shouldVerifyLiveRetell) {
+        const retellCap = await fetchRetellLiveConcurrency();
+        const orgCapSetting = Number((campaign as any).account_concurrency_limit ?? 0);
+        effectiveAccountLimit =
+          retellCap.verified && retellCap.concurrencyLimit > 0
+            ? orgCapSetting > 0
+              ? Math.min(retellCap.concurrencyLimit, orgCapSetting)
+              : retellCap.concurrencyLimit
+            : 0;
+
+        if (effectiveAccountLimit <= 0) {
+          await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
+          return {
+            mode,
+            dispatched: false,
+            simulated: false,
+            candidate: null,
+            reason:
+              retellCap.error ||
+              'Retell live concurrency limit could not be verified. Pausing dispatch for safety.',
+          };
+        }
+
+        // Also enforce live Retell provider current_concurrency ceiling
+        if (retellCap.currentConcurrency >= effectiveAccountLimit) {
+          await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
+          return {
+            mode,
+            dispatched: false,
+            simulated: false,
+            candidate: null,
+            reason: `Account Retell concurrency limit reached (${retellCap.currentConcurrency}/${effectiveAccountLimit} active calls).`,
+          };
+        }
+      }
+
+      const effectiveCampaignLimit = Math.min(
+        effectiveAccountLimit,
+        Math.max(1, Number(campaign.concurrency_limit ?? effectiveAccountLimit))
+      );
+
+      const slotResult = await lockManager.acquireSlot({
+        organizationId,
+        campaignId: campaign.id,
+        enrollmentId: candidate.campaignLeadId,
+        workerId,
+        maxAccountConcurrency: effectiveAccountLimit,
+        maxCampaignConcurrency: effectiveCampaignLimit,
+      });
+
+      if (!slotResult.acquired) {
+        await this.campaignsRepo.releaseClaim(candidate.campaignLeadId);
+        const limitReason =
+          slotResult.reason === 'campaign_concurrency_limit_reached'
+            ? `Campaign concurrency limit reached (${slotResult.campaignActive}/${slotResult.campaignLimit} active calls).`
+            : `Account Retell concurrency limit reached (${slotResult.accountActive}/${slotResult.accountLimit} active calls across all campaigns).`;
+        return {
+          mode,
+          dispatched: false,
+          simulated: false,
+          candidate: null,
+          reason: limitReason,
+        };
+      }
+
+      acquiredSlotId = slotResult.slotId;
+    }
+
     let rmCall: CallRow | null = null;
     try {
       // Step A: Create RM Call Record with campaign launch authorization:
@@ -382,6 +471,14 @@ export class CampaignRetellDispatcher {
         approved_at: now,
         started_at: now,
       });
+
+      if (acquiredSlotId && rmCall?.id) {
+        await lockManager.attachCall({
+          slotId: acquiredSlotId,
+          callSessionId: rmCall.id,
+          state: 'dialing',
+        });
+      }
 
       // Step B: Verify persisted authorization before provider dispatch
       if (!rmCall.approved_at || (!rmCall.created_by && !(rmCall as any).operator_id)) {
@@ -430,6 +527,15 @@ export class CampaignRetellDispatcher {
         status: 'queued',
       });
 
+      if (acquiredSlotId) {
+        await lockManager.attachCall({
+          slotId: acquiredSlotId,
+          callSessionId: rmCall.id,
+          providerCallId: retellCallId,
+          state: 'dialing',
+        });
+      }
+
       // Step E: Update Campaign Lead attempt status
       await this.campaignsRepo.updateAttempt(
         candidate.campaignLeadId,
@@ -448,6 +554,15 @@ export class CampaignRetellDispatcher {
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'Retell dispatch execution failed';
       console.error('[RetellCampaignDispatcher] Live dispatch error:', errorMsg);
+
+      // Immediately release concurrency slot on dispatch failure
+      await lockManager.releaseSlot({
+        organizationId,
+        slotId: acquiredSlotId,
+        callSessionId: (rmCall as any)?.id || null,
+        enrollmentId: candidate.campaignLeadId,
+        reason: 'dispatch_failed',
+      });
 
       // Self-heal RM call record if created so it never remains stuck in registered/queued
       if (rmCall && (rmCall as any).id) {

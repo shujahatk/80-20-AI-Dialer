@@ -56,6 +56,23 @@ export interface ImportProblemRow {
   matchedLeadId?: string;
 }
 
+export interface LeadUploadStatistics {
+  totalUploaded: number;
+  validLeads: number;
+  invalidLeads: number;
+  duplicateLeads: number;
+  validPhoneLeads: number;
+  validEmailLeads: number;
+  eligibleForCalling: number;
+  excludedFromCalling: number;
+  excludedReasons: {
+    invalidData: number;
+    duplicate: number;
+    dnc: number;
+    missingPhone: number;
+  };
+}
+
 export interface CsvPreviewSummary {
   totalRows: number;
   readyRows: number;
@@ -66,9 +83,81 @@ export interface CsvPreviewSummary {
   intraFileDuplicates: number;
   existingDuplicates: number;
   dncCount: number;
+  validPhoneCount: number;
+  validEmailCount: number;
+  eligibleForCallingCount: number;
+  excludedFromCallingCount: number;
+  uploadStatistics: LeadUploadStatistics;
   warnings: string[];
   sampleRows: NormalizedImportRow[];
   problemRows: ImportProblemRow[];
+}
+
+/**
+ * Computes comprehensive Lead Upload Statistics (Requirement 1) for any normalized + annotated rows.
+ */
+export function computeLeadUploadStatistics(annotatedRows: NormalizedImportRow[]): LeadUploadStatistics {
+  let validLeads = 0;
+  let invalidLeads = 0;
+  let duplicateLeads = 0;
+  let validPhoneLeads = 0;
+  let validEmailLeads = 0;
+  let eligibleForCalling = 0;
+  let invalidData = 0;
+  let duplicate = 0;
+  let dnc = 0;
+  let missingPhone = 0;
+
+  for (const row of annotatedRows) {
+    if (row.phoneE164) validPhoneLeads++;
+    if (row.email) validEmailLeads++;
+
+    if (!row.isValid) {
+      invalidLeads++;
+      invalidData++;
+      continue;
+    }
+
+    validLeads++;
+
+    if (row.isDuplicate) {
+      duplicateLeads++;
+      duplicate++;
+      continue;
+    }
+
+    if (row.isExistingDnc) {
+      dnc++;
+      continue;
+    }
+
+    if (!row.phoneE164) {
+      missingPhone++;
+      continue;
+    }
+
+    eligibleForCalling++;
+  }
+
+  const totalUploaded = annotatedRows.length;
+  const excludedFromCalling = Math.max(0, totalUploaded - eligibleForCalling);
+
+  return {
+    totalUploaded,
+    validLeads,
+    invalidLeads,
+    duplicateLeads,
+    validPhoneLeads,
+    validEmailLeads,
+    eligibleForCalling,
+    excludedFromCalling,
+    excludedReasons: {
+      invalidData,
+      duplicate,
+      dnc,
+      missingPhone,
+    },
+  };
 }
 
 const DIRTY_PLACEHOLDERS = new Set([

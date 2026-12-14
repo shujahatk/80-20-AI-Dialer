@@ -22,6 +22,7 @@ import { isWithinCallingWindow } from '@/lib/telephony/schedule';
 import { getClientEnv, getServerEnv, isMockDevMode } from '@/lib/env';
 import { getDevStore } from '@/lib/dev/dev-store';
 import { CampaignRetellDispatcher, type CampaignDispatchResult } from './campaign-retell-dispatcher.service';
+import { fetchRetellLiveConcurrency } from '@/services/telephony/capacity.service';
 import type { Campaign, CampaignStatus } from '@/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database, Json } from '@/lib/supabase/types';
@@ -327,12 +328,20 @@ export class CampaignsService {
       await this.assertAgentEligibleForCampaign(validated.aiAgentId, orgId);
     }
 
-    if (validated.status === 'running') {
-      const activeCampaign = await this.repo.findActiveCampaign(orgId);
-      if (activeCampaign) {
-        throw new Error(
-          `Cannot create active campaign "${validated.name}": Another campaign ("${activeCampaign.name}", ID: ${activeCampaign.id}) is already active. Only one active campaign is permitted at a time.`
-        );
+    // Enforce campaign concurrency <= live verified Retell account concurrency limit
+    let effectiveConcurrencyLimit = validated.concurrencyLimit;
+    if ((validated.campaignType || 'calling') !== 'email' && effectiveConcurrencyLimit) {
+      try {
+        const retellCap = await fetchRetellLiveConcurrency();
+        if (retellCap.verified && retellCap.concurrencyLimit > 0 && effectiveConcurrencyLimit > retellCap.concurrencyLimit) {
+          throw new Error(
+            `Campaign concurrency (${effectiveConcurrencyLimit}) exceeds the verified Retell account limit (${retellCap.concurrencyLimit}). Please select a value up to ${retellCap.concurrencyLimit}.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('exceeds the verified Retell account limit')) {
+          throw err;
+        }
       }
     }
 
@@ -409,6 +418,15 @@ export class CampaignsService {
       }
     }
 
+    if (validated.concurrencyLimit !== undefined && validated.concurrencyLimit > 0) {
+      const retellCap = await fetchRetellLiveConcurrency().catch(() => null);
+      if (retellCap?.verified && retellCap.concurrencyLimit > 0 && validated.concurrencyLimit > retellCap.concurrencyLimit) {
+        throw new Error(
+          `Campaign concurrency (${validated.concurrencyLimit}) exceeds the verified Retell account limit (${retellCap.concurrencyLimit}).`
+        );
+      }
+    }
+
     const row = await this.repo.update(id, orgId, validated as CampaignUpdate);
 
     await this.logEvent(id, orgId, 'campaign.updated', { changedFields: Object.keys(validated) }, actorId);
@@ -452,12 +470,8 @@ export class CampaignsService {
     }
 
     if (targetStatus === 'running') {
-      const activeCampaign = await this.repo.findActiveCampaign(orgId, id);
-      if (activeCampaign) {
-        throw new Error(
-          `Cannot start campaign "${campaign.name}": Another campaign ("${activeCampaign.name}", ID: ${activeCampaign.id}) is already active. Only one active campaign is permitted at a time.`
-        );
-      }
+      // Multiple campaigns are permitted to run concurrently and share the database-backed
+      // account-wide Retell concurrency pool enforced by acquire_call_concurrency_slot().
       const progress = await this.repo.getProgress(id);
       if (progress.totalLeads === 0) {
         throw new Error('Cannot start campaign: No leads have been enrolled. Please assign leads first.');

@@ -33,6 +33,10 @@ const CampaignIntelligencePanel = dynamic(
   () => import('@/features/analytics/CampaignIntelligencePanel').then((m) => m.CampaignIntelligencePanel),
   { ssr: false }
 );
+const CampaignCapacitySection = dynamic(
+  () => import('@/features/dashboard/CampaignCapacitySection').then((m) => m.CampaignCapacitySection),
+  { ssr: false }
+);
 
 interface DashboardData {
   kpis: {
@@ -383,6 +387,9 @@ export default function DashboardPage() {
           );
         })}
       </div>
+
+      {/* Live Campaign Capacity & Retell Call Concurrency Section */}
+      <CampaignCapacitySection />
 
       {/* Hot Leads Today (Section 4) */}
       {hotLeadsToday.length > 0 && (

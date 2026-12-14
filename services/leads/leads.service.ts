@@ -29,11 +29,13 @@ import { parseCsv } from '@/lib/csv/parser';
 import {
   normalizeCsvRows,
   detectDuplicatesAndDnc,
+  computeLeadUploadStatistics,
   buildDatabaseOperations,
   generateErrorCsv,
   type ColumnMappingConfig,
   type DuplicateStrategy,
   type CsvPreviewSummary,
+  type LeadUploadStatistics,
   type ImportProblemRow,
 } from '@/lib/csv/importer';
 import { getDevStore } from '@/lib/dev/dev-store';
@@ -1132,6 +1134,7 @@ export class LeadsService {
     const parsed = parseCsv(rawCsvText);
 
     if (parsed.errors.length > 0 && parsed.rows.length === 0) {
+      const emptyStats = computeLeadUploadStatistics([]);
       return {
         totalRows: 0,
         readyRows: 0,
@@ -1142,6 +1145,11 @@ export class LeadsService {
         intraFileDuplicates: 0,
         existingDuplicates: 0,
         dncCount: 0,
+        validPhoneCount: 0,
+        validEmailCount: 0,
+        eligibleForCallingCount: 0,
+        excludedFromCallingCount: 0,
+        uploadStatistics: emptyStats,
         warnings: parsed.errors,
         sampleRows: [],
         problemRows: [],
@@ -1170,6 +1178,7 @@ export class LeadsService {
     const invalidRows = annotatedRows.length - validRows;
     const readyRows = Math.max(0, annotatedRows.length - duplicateCount - dncCount - invalidRows);
     const newRows = readyRows;
+    const uploadStatistics = computeLeadUploadStatistics(annotatedRows);
 
     return {
       totalRows: annotatedRows.length,
@@ -1181,6 +1190,11 @@ export class LeadsService {
       intraFileDuplicates,
       existingDuplicates,
       dncCount,
+      validPhoneCount: uploadStatistics.validPhoneLeads,
+      validEmailCount: uploadStatistics.validEmailLeads,
+      eligibleForCallingCount: uploadStatistics.eligibleForCalling,
+      excludedFromCallingCount: uploadStatistics.excludedFromCalling,
+      uploadStatistics,
       warnings: parsed.errors,
       sampleRows: annotatedRows.slice(0, 5),
       problemRows: problemRows,
@@ -1225,6 +1239,7 @@ export class LeadsService {
     };
     importedLeadIds?: string[];
     recoveryGuidance?: string | null;
+    uploadStatistics?: LeadUploadStatistics;
     matchedExistingLeads?: Array<{
       id: string;
       name: string;
@@ -1459,6 +1474,7 @@ export class LeadsService {
 
       const invalidCount = annotatedRows.filter((r) => !r.isValid).length;
       const allDuplicates = duplicateCount > 0 && invalidCount === 0;
+      const uploadStatistics = computeLeadUploadStatistics(annotatedRows);
 
       await this.logAudit(orgId, actorId, 'leads.csv_imported', 'lead_import_jobs', jobId, {
         filename,
@@ -1488,6 +1504,7 @@ export class LeadsService {
         status: allDuplicates ? 'all_duplicates_skipped' : 'no_records_imported',
         leadImportStatus: allDuplicates ? 'existing_duplicates_skipped' : 'empty',
         campaignEnrollmentStatus: 'not_requested',
+        uploadStatistics,
         matchedExistingLeads,
       };
     }
@@ -1716,6 +1733,8 @@ export class LeadsService {
         matchReason: r.duplicateReason || 'Existing lead in database',
       }));
 
+    const uploadStatistics = computeLeadUploadStatistics(annotatedRows);
+
     return {
       inserted,
       updated,
@@ -1736,6 +1755,7 @@ export class LeadsService {
       recoveryGuidance: isPartial
         ? `Leads were successfully imported into CRM (${inserted} inserted, ${updated} updated), but could not be enrolled into campaign "${targetCampaign?.name || targetCampaignId}": ${enrollmentError}. Leads are safely stored and can be assigned directly from the Campaigns tab without re-importing.`
         : null,
+      uploadStatistics,
       matchedExistingLeads,
     };
   }

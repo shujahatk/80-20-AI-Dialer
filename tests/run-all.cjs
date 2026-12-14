@@ -38,6 +38,7 @@ const suites = [
   { name: 'Master Retell AI, Email Campaigns & Combined Automation Suite', file: path.join(__dirname, 'test-retell-email-campaigns-master.cjs') },
   { name: 'Two Call Retries (Max 3 Attempts) & Answered-No-Details Email Regression Suite', file: path.join(__dirname, 'test-call-retries-and-answered-no-details.cjs') },
   { name: 'Global Corporate Email Signature & Outgoing Pathways Suite', file: path.join(__dirname, 'test-corporate-email-signature.cjs') },
+  { name: 'Live Campaign Capacity & Multi-Campaign Call Concurrency Suite', file: path.join(__dirname, 'test-live-campaign-capacity-concurrency.cjs') },
 ];
 
 let allPassed = true;

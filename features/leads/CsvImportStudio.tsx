@@ -443,31 +443,55 @@ export const CsvImportStudio: React.FC = () => {
               </div>
             </div>
 
-            {/* Metric Boxes */}
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+            {/* Lead Upload Statistics (All 8 Pre-Campaign Readiness Counters) */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="p-3.5 rounded-lg bg-surface-elevated border border-border flex flex-col">
-                <span className="text-xs text-on-surface-variant uppercase font-mono">Total Rows</span>
-                <span className="text-2xl font-bold text-on-surface mt-1">{previewSummary.totalRows}</span>
+                <span className="text-[11px] text-on-surface-variant uppercase font-mono">Total Leads Uploaded</span>
+                <span className="text-2xl font-bold text-on-surface mt-1">
+                  {previewSummary.uploadStatistics?.totalUploaded ?? previewSummary.totalRows}
+                </span>
               </div>
-              <div className="p-3.5 rounded-lg bg-success/10 border border-success/30 flex flex-col">
-                <span className="text-xs text-success uppercase font-mono">Valid &amp; Ready</span>
-                <span className="text-2xl font-bold text-success mt-1">{previewSummary.readyRows}</span>
+              <div className="p-3.5 rounded-lg bg-surface-elevated border border-border flex flex-col">
+                <span className="text-[11px] text-primary uppercase font-mono">Valid Leads</span>
+                <span className="text-2xl font-bold text-primary mt-1">
+                  {previewSummary.uploadStatistics?.validLeads ?? previewSummary.validRows}
+                </span>
+              </div>
+              <div className="p-3.5 rounded-lg bg-error/10 border border-error/30 flex flex-col">
+                <span className="text-[11px] text-error uppercase font-mono">Invalid Leads</span>
+                <span className="text-2xl font-bold text-error mt-1">
+                  {previewSummary.uploadStatistics?.invalidLeads ?? previewSummary.invalidRows}
+                </span>
               </div>
               <div className="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 flex flex-col">
-                <span className="text-xs text-amber-600 dark:text-amber-400 uppercase font-mono">File Duplicates</span>
-                <span className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">{previewSummary.intraFileDuplicates ?? 0}</span>
+                <span className="text-[11px] text-amber-600 dark:text-amber-400 uppercase font-mono">Duplicate Leads</span>
+                <span className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">
+                  {previewSummary.uploadStatistics?.duplicateLeads ?? previewSummary.duplicateCount}
+                </span>
               </div>
               <div className="p-3.5 rounded-lg bg-surface-elevated border border-border flex flex-col">
-                <span className="text-xs text-on-surface-variant uppercase font-mono">DB Existing</span>
-                <span className="text-2xl font-bold text-on-surface mt-1">{previewSummary.existingDuplicates ?? 0}</span>
+                <span className="text-[11px] text-on-surface-variant uppercase font-mono">Valid Phone Numbers</span>
+                <span className="text-2xl font-bold text-on-surface mt-1">
+                  {previewSummary.uploadStatistics?.validPhoneLeads ?? previewSummary.validPhoneCount ?? 0}
+                </span>
+              </div>
+              <div className="p-3.5 rounded-lg bg-surface-elevated border border-border flex flex-col">
+                <span className="text-[11px] text-on-surface-variant uppercase font-mono">Valid Email Addresses</span>
+                <span className="text-2xl font-bold text-on-surface mt-1">
+                  {previewSummary.uploadStatistics?.validEmailLeads ?? previewSummary.validEmailCount ?? 0}
+                </span>
+              </div>
+              <div className="p-3.5 rounded-lg bg-success/10 border border-success/30 flex flex-col">
+                <span className="text-[11px] text-success uppercase font-mono">Eligible for Calling</span>
+                <span className="text-2xl font-bold text-success mt-1">
+                  {previewSummary.uploadStatistics?.eligibleForCalling ?? previewSummary.eligibleForCallingCount ?? previewSummary.readyRows}
+                </span>
               </div>
               <div className="p-3.5 rounded-lg bg-error/10 border border-error/30 flex flex-col">
-                <span className="text-xs text-error uppercase font-mono">Invalid Data</span>
-                <span className="text-2xl font-bold text-error mt-1">{previewSummary.invalidRows}</span>
-              </div>
-              <div className="p-3.5 rounded-lg bg-error/10 border border-error/30 flex flex-col">
-                <span className="text-xs text-error uppercase font-mono">DNC Protected</span>
-                <span className="text-2xl font-bold text-error mt-1">{previewSummary.dncCount}</span>
+                <span className="text-[11px] text-error uppercase font-mono">Excluded from Calling</span>
+                <span className="text-2xl font-bold text-error mt-1">
+                  {previewSummary.uploadStatistics?.excludedFromCalling ?? previewSummary.excludedFromCallingCount ?? Math.max(0, previewSummary.totalRows - previewSummary.readyRows)}
+                </span>
               </div>
             </div>
 

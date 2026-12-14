@@ -136,6 +136,14 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [answeredNoDetailsEmailEnabled, setAnsweredNoDetailsEmailEnabled] = useState(true);
   const [answeredNoDetailsTemplateId, setAnsweredNoDetailsTemplateId] = useState<string>('');
   const [answeredNoDetailsSubject, setAnsweredNoDetailsSubject] = useState<string>('');
+  const [concurrencyLimit, setConcurrencyLimit] = useState<number>(5);
+  const [liveCapacity, setLiveCapacity] = useState<{
+    verified: boolean;
+    maxConcurrentCalls: number;
+    activeCalls: number;
+    availableSlots: number;
+    error: string | null;
+  } | null>(null);
 
   // Load leads, agents, email templates, and email settings when modal opens
   useEffect(() => {
@@ -149,8 +157,23 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         authenticatedFetch('/api/agents').then((res) => res.json()).catch(() => ({})),
         authenticatedFetch('/api/email/templates').then((res) => res.json()).catch(() => ({})),
         authenticatedFetch('/api/email/settings').then((res) => res.json()).catch(() => ({})),
+        authenticatedFetch('/api/capacity').then((res) => res.json()).catch(() => ({})),
       ])
-        .then(([data, agentsJson, templatesJson, settingsJson]) => {
+        .then(([data, agentsJson, templatesJson, settingsJson, capacityJson]) => {
+          if (capacityJson?.success && capacityJson?.data) {
+            const cap = capacityJson.data;
+            const verifiedLimit = Number(cap.maxConcurrentCalls || 0);
+            setLiveCapacity({
+              verified: Boolean(cap.retell?.verified),
+              maxConcurrentCalls: verifiedLimit,
+              activeCalls: Number(cap.activeCalls || 0),
+              availableSlots: Number(cap.availableSlots || 0),
+              error: cap.retell?.error || null,
+            });
+            if (verifiedLimit > 0) {
+              setConcurrencyLimit((prev) => Math.max(1, Math.min(prev || 5, verifiedLimit)));
+            }
+          }
           if (data.success && Array.isArray(data.data)) {
             const list: LeadSummary[] = data.data.map((l: any) => ({
               id: l.id,
@@ -207,22 +230,60 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     }
   }, [isOpen, defaultType]);
 
-  // Lead metrics
+  // Lead metrics & Pre-Launch Call Capacity Estimates
   const leadStats = useMemo(() => {
     const selected = availableLeads.filter((l) => selectedLeadIds.includes(l.id));
-    const dncCount = selected.filter((l) => l.isDnc).length;
-    const callableCount = selected.filter((l) => !l.isDnc && l.phone && l.phone.length >= 7).length;
+    let dncCount = 0;
+    let missingOrInvalidPhoneCount = 0;
+    let archivedOrInactiveCount = 0;
+    let callableCount = 0;
+
+    for (const l of selected) {
+      if (l.isDnc) {
+        dncCount++;
+        continue;
+      }
+      if (['archived', 'deleted', 'suppressed'].includes(String(l.status || '').toLowerCase())) {
+        archivedOrInactiveCount++;
+        continue;
+      }
+      const digits = String(l.phone || '').replace(/\D/g, '');
+      if (digits.length < 7) {
+        missingOrInvalidPhoneCount++;
+        continue;
+      }
+      callableCount++;
+    }
+
+    const excludedCount = selected.length - callableCount;
+    const attemptsPerLead = autoRetryEnabled ? 1 + maxRetries : 1;
+    const estimatedTotalAttempts = callableCount * attemptsPerLead;
+    const verifiedAccountCap = liveCapacity?.verified && liveCapacity.maxConcurrentCalls > 0
+      ? liveCapacity.maxConcurrentCalls
+      : null;
+    const effectiveCampaignConcurrency = verifiedAccountCap
+      ? Math.max(1, Math.min(concurrencyLimit, verifiedAccountCap))
+      : Math.max(1, concurrencyLimit);
+    const expectedQueueSize = Math.max(0, callableCount - effectiveCampaignConcurrency);
     const capacityLimit = 10000;
 
     return {
       totalSelected: selected.length,
       callableCount,
+      excludedCount,
       dncCount,
+      missingOrInvalidPhoneCount,
+      archivedOrInactiveCount,
+      attemptsPerLead,
+      estimatedTotalAttempts,
+      verifiedAccountCap,
+      effectiveCampaignConcurrency,
+      expectedQueueSize,
       capacityLimit,
       isOverCapacity: selected.length > capacityLimit,
-      availableCallableTotal: availableLeads.filter((l) => !l.isDnc && l.phone && l.phone.length >= 7).length,
+      availableCallableTotal: availableLeads.filter((l) => !l.isDnc && l.phone && l.phone.replace(/\D/g, '').length >= 7).length,
     };
-  }, [availableLeads, selectedLeadIds]);
+  }, [availableLeads, selectedLeadIds, autoRetryEnabled, maxRetries, concurrencyLimit, liveCapacity]);
 
   // Filtered leads in table
   const displayedLeads = useMemo(() => {
@@ -317,7 +378,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
           maxRetries: autoRetryEnabled ? maxRetries : 0,
           maxAttemptsPerLead: autoRetryEnabled ? 1 + maxRetries : 1,
           retryDelayMinutes,
-          concurrencyLimit: 10,
+          concurrencyLimit: leadStats.effectiveCampaignConcurrency,
           scheduledAt: mode === 'schedule' ? scheduledIso : null,
           desiredOutcome: desiredOutcome.trim() || null,
           answeredNoDetailsEmailEnabled,
@@ -1012,6 +1073,45 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                       />
                     </div>
                   </div>
+
+                  {/* Campaign Simultaneous Call Concurrency Control (capped at verified Retell account limit) */}
+                  <div className="pt-3 border-t border-border/60 flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[11.5px] font-semibold text-on-surface">
+                        Campaign Max Simultaneous Calls
+                      </label>
+                      <span className="text-[11px] font-mono text-primary">
+                        {liveCapacity?.verified
+                          ? `Retell Account Limit: ${liveCapacity.maxConcurrentCalls} (${liveCapacity.availableSlots} slots available now)`
+                          : liveCapacity?.error || 'Checking Retell account limit...'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="range"
+                        min={1}
+                        max={leadStats.verifiedAccountCap ?? 20}
+                        value={leadStats.effectiveCampaignConcurrency}
+                        onChange={(e) => setConcurrencyLimit(Math.max(1, Number(e.target.value) || 1))}
+                        className="flex-1 accent-primary"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={leadStats.verifiedAccountCap ?? 20}
+                        value={leadStats.effectiveCampaignConcurrency}
+                        onChange={(e) => {
+                          const maxAllowed = leadStats.verifiedAccountCap ?? 20;
+                          const val = Math.max(1, Math.min(maxAllowed, Number(e.target.value) || 1));
+                          setConcurrencyLimit(val);
+                        }}
+                        className="h-8 w-20 rounded-md border border-border bg-surface-elevated px-2.5 text-center font-mono text-[12px] font-semibold text-on-surface"
+                      />
+                    </div>
+                    <p className="text-[10.5px] text-on-surface-muted">
+                      Multiple running campaigns share the same Retell account concurrency pool and will never exceed the verified limit.
+                    </p>
+                  </div>
                 </div>
               )}
 
@@ -1308,18 +1408,32 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 <div className="rounded-xl border border-border bg-surface p-4 flex flex-col gap-1.5">
                   <div className="flex items-center gap-2 text-primary text-[12px] font-semibold">
                     <Users className="h-3.5 w-3.5" />
-                    <span>Enrolled Audience</span>
+                    <span>Enrolled Audience &amp; Pre-Launch Capacity</span>
                   </div>
                   <div className="text-[13.5px] font-semibold text-on-surface">
-                    {leadStats.totalSelected} Prospects Selected
+                    {leadStats.totalSelected} Selected · {leadStats.callableCount} Eligible for Calling
                   </div>
                   <div className="text-[12px] text-on-surface-variant">
-                    {leadStats.callableCount} Callable · {leadStats.dncCount} DNC Excluded
+                    Est. Total Attempts: <strong>{leadStats.estimatedTotalAttempts.toLocaleString()}</strong> ({leadStats.attemptsPerLead}x incl. retries)
                   </div>
-                  <div className="flex items-center gap-1.5 text-[11.5px] text-success mt-1">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Within 100-lead safe batch capacity</span>
+                  <div className="text-[11.5px] text-on-surface-variant">
+                    Max Simultaneous Calls: <strong className="font-mono">{leadStats.effectiveCampaignConcurrency}</strong>
+                    {leadStats.verifiedAccountCap ? ` / ${leadStats.verifiedAccountCap} Retell Limit` : ''} · Expected Queue: <strong className="font-mono">{leadStats.expectedQueueSize}</strong>
                   </div>
+                  {leadStats.excludedCount > 0 ? (
+                    <div className="text-[11px] text-warning mt-0.5">
+                      Excluded ({leadStats.excludedCount}): {[
+                        leadStats.dncCount > 0 ? `${leadStats.dncCount} DNC` : null,
+                        leadStats.missingOrInvalidPhoneCount > 0 ? `${leadStats.missingOrInvalidPhoneCount} Missing/Invalid Phone` : null,
+                        leadStats.archivedOrInactiveCount > 0 ? `${leadStats.archivedOrInactiveCount} Archived/Suppressed` : null,
+                      ].filter(Boolean).join(' · ')}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-[11.5px] text-success mt-0.5">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>All selected leads are eligible for calling (0 excluded)</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* 3. Schedule & Dispatch */}
@@ -1335,7 +1449,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     Days: {callingDays.length} active business days · {callingWindowStart} to {callingWindowEnd}
                   </div>
                   <div className="text-[11.5px] text-on-surface-muted mt-1">
-                    Max 3 retry attempts for unreached prospects
+                    {autoRetryEnabled
+                      ? `Up to ${maxRetries} retries (${leadStats.attemptsPerLead} total attempts/lead · ${retryDelayMinutes}m interval)`
+                      : 'Single call attempt (auto-retries disabled)'}
                   </div>
                 </div>
 
@@ -1361,7 +1477,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
               <div className="flex items-center gap-2.5 rounded-lg border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-[12px] text-on-surface">
                 <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />
                 <span>
-                  Concurrency safeguards active: Single-active-call locks prevent duplicate dialing. Autonomous retry engine handles busy/no-answer.
+                  Shared Retell Concurrency Lock Active: Up to {leadStats.effectiveCampaignConcurrency} simultaneous calls
+                  {liveCapacity?.verified
+                    ? ` within your verified ${liveCapacity.maxConcurrentCalls}-call Retell account capacity (${liveCapacity.activeCalls} active, ${liveCapacity.availableSlots} available across all campaigns).`
+                    : ' — verified live against Retell before every dispatch.'}
                 </span>
               </div>
             </div>

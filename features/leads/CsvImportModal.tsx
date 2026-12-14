@@ -9,7 +9,7 @@ import {
   type RmSystemField,
   type ColumnMappingResult,
 } from '@/lib/csv/mapping';
-import type { CsvPreviewSummary, DuplicateStrategy, ImportProblemRow } from '@/lib/csv/importer';
+import type { CsvPreviewSummary, DuplicateStrategy, ImportProblemRow, LeadUploadStatistics } from '@/lib/csv/importer';
 import { generateErrorCsv } from '@/lib/csv/importer';
 
 interface CsvImportModalProps {
@@ -40,6 +40,7 @@ interface ImportResultData {
   problemRows?: ImportProblemRow[];
   errorCsv?: string | null;
   matchedExistingLeads?: MatchedExistingLead[];
+  uploadStatistics?: LeadUploadStatistics;
 }
 
 const CSV_TEMPLATE_HEADERS =
@@ -483,54 +484,65 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
           {/* STEP 3: REVIEW ISSUES & PREVIEW */}
           {step === 3 && previewSummary && (
             <div className="flex flex-col gap-4">
-              {/* Clean KPI Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
-                {/* Total Rows */}
-                <div className="p-3 rounded-xl bg-surface-elevated border border-border flex flex-col">
-                  <span className="text-[18px] font-bold text-on-surface">
-                    {previewSummary.totalRows.toLocaleString()}
+              {/* Lead Upload Statistics (All 8 Pre-Campaign Readiness Counters) */}
+              <div className="rounded-xl border border-border bg-surface-elevated p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-semibold text-on-surface">
+                    Lead Upload Statistics (Before Campaign Launch)
                   </span>
-                  <span className="text-[11px] text-on-surface-variant font-medium">Total Rows</span>
+                  <span className="text-[11px] text-on-surface-variant">
+                    {previewSummary.intraFileDuplicates ?? 0} file dup · {previewSummary.existingDuplicates ?? 0} CRM dup · {previewSummary.dncCount} DNC
+                  </span>
                 </div>
-
-                {/* Ready to Import */}
-                <div className="p-3 rounded-xl bg-accent-surface border border-secondary/30 flex flex-col">
-                  <span className="text-[18px] font-bold text-primary">
-                    {previewSummary.readyRows.toLocaleString()}
-                  </span>
-                  <span className="text-[11px] text-success font-medium">Valid &amp; Ready</span>
-                </div>
-
-                {/* Intra-file Duplicates */}
-                <div className="p-3 rounded-xl bg-surface-elevated border border-amber-500/30 flex flex-col">
-                  <span className="text-[18px] font-bold text-amber-600 dark:text-amber-400">
-                    {(previewSummary.intraFileDuplicates ?? 0).toLocaleString()}
-                  </span>
-                  <span className="text-[11px] text-on-surface-variant font-medium">File Duplicates</span>
-                </div>
-
-                {/* Database Duplicates */}
-                <div className="p-3 rounded-xl bg-surface-elevated border border-border flex flex-col">
-                  <span className="text-[18px] font-bold text-on-surface">
-                    {(previewSummary.existingDuplicates ?? 0).toLocaleString()}
-                  </span>
-                  <span className="text-[11px] text-on-surface-variant font-medium">DB Existing</span>
-                </div>
-
-                {/* Invalid */}
-                <div className="p-3 rounded-xl bg-surface-elevated border border-error/30 flex flex-col">
-                  <span className="text-[18px] font-bold text-error">
-                    {previewSummary.invalidRows.toLocaleString()}
-                  </span>
-                  <span className="text-[11px] text-error font-medium">Invalid</span>
-                </div>
-
-                {/* DNC Protected */}
-                <div className="p-3 rounded-xl bg-surface-elevated border border-error/30 flex flex-col">
-                  <span className="text-[18px] font-bold text-error">
-                    {previewSummary.dncCount.toLocaleString()}
-                  </span>
-                  <span className="text-[11px] text-error font-medium">DNC Blocked</span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="p-2.5 rounded-lg bg-surface border border-border flex flex-col">
+                    <span className="text-[17px] font-bold font-mono text-on-surface">
+                      {(previewSummary.uploadStatistics?.totalUploaded ?? previewSummary.totalRows).toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-on-surface-variant font-medium">Total Leads Uploaded</span>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-surface border border-border flex flex-col">
+                    <span className="text-[17px] font-bold font-mono text-primary">
+                      {(previewSummary.uploadStatistics?.validLeads ?? previewSummary.validRows).toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-on-surface-variant font-medium">Valid Leads</span>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-surface border border-error/30 flex flex-col">
+                    <span className="text-[17px] font-bold font-mono text-error">
+                      {(previewSummary.uploadStatistics?.invalidLeads ?? previewSummary.invalidRows).toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-error font-medium">Invalid Leads</span>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-surface border border-amber-500/30 flex flex-col">
+                    <span className="text-[17px] font-bold font-mono text-amber-600 dark:text-amber-400">
+                      {(previewSummary.uploadStatistics?.duplicateLeads ?? previewSummary.duplicateCount).toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-on-surface-variant font-medium">Duplicate Leads</span>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-surface border border-border flex flex-col">
+                    <span className="text-[17px] font-bold font-mono text-on-surface">
+                      {(previewSummary.uploadStatistics?.validPhoneLeads ?? previewSummary.validPhoneCount ?? 0).toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-on-surface-variant font-medium">Valid Phone Numbers</span>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-surface border border-border flex flex-col">
+                    <span className="text-[17px] font-bold font-mono text-on-surface">
+                      {(previewSummary.uploadStatistics?.validEmailLeads ?? previewSummary.validEmailCount ?? 0).toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-on-surface-variant font-medium">Valid Email Addresses</span>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-accent-surface border border-secondary/30 flex flex-col">
+                    <span className="text-[17px] font-bold font-mono text-primary">
+                      {(previewSummary.uploadStatistics?.eligibleForCalling ?? previewSummary.eligibleForCallingCount ?? previewSummary.readyRows).toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-success font-semibold">Eligible for Calling</span>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-surface border border-error/30 flex flex-col">
+                    <span className="text-[17px] font-bold font-mono text-error">
+                      {(previewSummary.uploadStatistics?.excludedFromCalling ?? previewSummary.excludedFromCallingCount ?? Math.max(0, previewSummary.totalRows - previewSummary.readyRows)).toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-error font-medium">Excluded from Calling</span>
+                  </div>
                 </div>
               </div>
 
@@ -785,6 +797,35 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                   <span className="text-[12px] text-error">DNC Protected</span>
                 </div>
               </div>
+
+              {importResult.uploadStatistics && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full max-w-2xl text-left">
+                  <div className="p-2.5 rounded-lg bg-surface-elevated border border-border">
+                    <div className="text-[15px] font-bold font-mono text-on-surface">
+                      {importResult.uploadStatistics.validPhoneLeads.toLocaleString()}
+                    </div>
+                    <div className="text-[11px] text-on-surface-variant">Valid Phone Numbers</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-surface-elevated border border-border">
+                    <div className="text-[15px] font-bold font-mono text-on-surface">
+                      {importResult.uploadStatistics.validEmailLeads.toLocaleString()}
+                    </div>
+                    <div className="text-[11px] text-on-surface-variant">Valid Email Addresses</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-accent-surface border border-secondary/30">
+                    <div className="text-[15px] font-bold font-mono text-primary">
+                      {importResult.uploadStatistics.eligibleForCalling.toLocaleString()}
+                    </div>
+                    <div className="text-[11px] text-success font-medium">Eligible for Calling</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-surface-elevated border border-error/30">
+                    <div className="text-[15px] font-bold font-mono text-error">
+                      {importResult.uploadStatistics.excludedFromCalling.toLocaleString()}
+                    </div>
+                    <div className="text-[11px] text-error font-medium">Excluded from Calling</div>
+                  </div>
+                </div>
+              )}
 
               {importResult.skipped > 0 && (
                 <div className="w-full max-w-2xl rounded-lg bg-surface-elevated border border-border overflow-hidden text-left shadow-sm">

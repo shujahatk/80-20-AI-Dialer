@@ -13,6 +13,10 @@ import { CampaignsRepository } from '@/repositories/campaigns.repository';
 import { CampaignsService } from './campaigns.service';
 import { CallsRepository } from '@/repositories/calls.repository';
 import { RetellWebhookService } from '@/services/retell/RetellWebhookService';
+import {
+  CallConcurrencyLockManager,
+  fetchRetellLiveConcurrency,
+} from '@/services/telephony/capacity.service';
 
 export interface SchedulerCycleSummary {
   timestamp: string;
@@ -62,8 +66,12 @@ export class CampaignSchedulerService {
       reconciledStaleCalls: 0,
     };
 
-    // 1. Reconcile any stale active call locks (> 5 minutes old) so retry queues are never blocked
+    // 1. Reconcile any stale active call locks (> 5 minutes old) & stale concurrency leases
+    const lockManager = new CallConcurrencyLockManager(this.supabase);
     try {
+      if (options.organizationId) {
+        await lockManager.reclaimStaleSlots(options.organizationId);
+      }
       const cutoffIso = new Date(nowMs - 5 * 60 * 1000).toISOString();
       const { data: staleCalls } = await this.supabase
         .from('call_sessions')
@@ -74,12 +82,25 @@ export class CampaignSchedulerService {
       for (const stale of (staleCalls ?? []) as any[]) {
         if (stale.retell_call_id) {
           const res = await this.webhookService.reconcileCallAnalysis(stale.retell_call_id, stale.organization_id);
-          if (res.reconciled) summary.reconciledStaleCalls++;
+          if (res.reconciled) {
+            summary.reconciledStaleCalls++;
+            await lockManager.releaseSlot({
+              organizationId: stale.organization_id,
+              callSessionId: stale.id,
+              providerCallId: stale.retell_call_id,
+              reason: 'stale_reconciled',
+            });
+          }
         } else {
           await this.callsRepo.update(stale.id, stale.organization_id, {
             status: 'failed',
             failure_reason: 'Stale pre-provider session timed out',
             ended_at: now.toISOString(),
+          });
+          await lockManager.releaseSlot({
+            organizationId: stale.organization_id,
+            callSessionId: stale.id,
+            reason: 'stale_timeout',
           });
           summary.reconciledStaleCalls++;
         }
@@ -101,102 +122,146 @@ export class CampaignSchedulerService {
     const { data: rawCampaigns } = await query;
     const campaigns = (rawCampaigns ?? []) as any[];
 
+    const runningCampaigns: Array<{ orgId: string; campaign: any }> = [];
+    const seenOrgs = new Set<string>();
+
     for (const raw of campaigns) {
       const orgId = raw.organization_id;
+      if (!seenOrgs.has(orgId)) {
+        seenOrgs.add(orgId);
+        await lockManager.reclaimStaleSlots(orgId).catch(() => 0);
+      }
+
       const campaign = await this.campaignsRepo.getById(raw.id, orgId);
       if (!campaign) continue;
 
       const scheduledAt = (campaign as any).scheduled_at || (campaign as any).scheduledAt || campaign.start_date;
 
-      // 2a. Check if a scheduled campaign is due to start
+      // 2a. Activate scheduled campaigns when due (multiple campaigns may run concurrently)
       if (campaign.status === 'scheduled' || (campaign.status === 'ready' && scheduledAt)) {
         const scheduledMs = scheduledAt ? Date.parse(scheduledAt) : NaN;
         if (!Number.isNaN(scheduledMs) && scheduledMs <= nowMs) {
           try {
-            const active = await this.campaignsRepo.findActiveCampaign(orgId, campaign.id);
-            if (!active) {
-              await this.campaignsService.startCampaign(
-                campaign.id,
-                orgId,
-                options.operatorId || campaign.created_by || undefined
-              );
-              summary.activatedCampaignIds.push(campaign.id);
-              campaign.status = 'running' as any;
-            }
+            await this.campaignsService.startCampaign(
+              campaign.id,
+              orgId,
+              options.operatorId || campaign.created_by || undefined
+            );
+            summary.activatedCampaignIds.push(campaign.id);
+            campaign.status = 'running' as any;
           } catch {
-            // If campaign has 0 leads or another campaign is active, skip activation this tick
+            // Skip activation if campaign has 0 eligible leads
           }
         }
       }
 
-      // 2b. Process running campaigns
       if (campaign.status === 'running') {
-        const maxBatch = options.maxDispatchesPerCampaign ?? Math.min(Number(campaign.concurrency_limit ?? 3), 5);
+        runningCampaigns.push({ orgId, campaign });
+      }
+    }
+
+    // 2b. Fair round-robin dispatch across all running campaigns sharing the account-wide Retell concurrency pool
+    const retellSnapshot = await fetchRetellLiveConcurrency().catch(() => null);
+    const maxAccountRounds =
+      options.maxDispatchesPerCampaign !== undefined
+        ? Math.max(1, options.maxDispatchesPerCampaign)
+        : Math.max(1, Math.min(retellSnapshot?.verified ? retellSnapshot.concurrencyLimit : 10, 20));
+
+    const exhaustedCampaigns = new Set<string>();
+    const orgLimitReached = new Set<string>();
+    const campaignDispatchedCount = new Map<string, number>();
+
+    for (let round = 0; round < maxAccountRounds; round++) {
+      let dispatchedAnyThisRound = false;
+
+      for (const { orgId, campaign } of runningCampaigns) {
+        const campaignBatchCap =
+          options.maxDispatchesPerCampaign ?? Math.max(1, Math.min(Number(campaign.concurrency_limit ?? 3), maxAccountRounds));
+        if (
+          exhaustedCampaigns.has(campaign.id) ||
+          orgLimitReached.has(orgId) ||
+          (campaignDispatchedCount.get(campaign.id) ?? 0) >= campaignBatchCap
+        ) {
+          continue;
+        }
         const effectiveOperator =
           options.operatorId ||
           campaign.created_by ||
           'admin_scheduler';
 
-        for (let i = 0; i < maxBatch; i++) {
-          const dispatchRes = await this.campaignsService.dispatchCampaignLead(
-            campaign.id,
-            `scheduler_${campaign.id}`,
-            orgId,
-            effectiveOperator
-          );
+        const dispatchRes = await this.campaignsService.dispatchCampaignLead(
+          campaign.id,
+          `scheduler_${campaign.id}`,
+          orgId,
+          effectiveOperator
+        );
 
-          if ('dispatched' in dispatchRes) {
-            summary.dispatchedCalls.push({
-              campaignId: campaign.id,
-              leadId: dispatchRes.candidate?.leadId,
-              rmCallId: dispatchRes.rmCallId,
-              retellCallId: dispatchRes.retellCallId,
-              mode: dispatchRes.mode,
-              dispatched: dispatchRes.dispatched,
-              reason: dispatchRes.reason,
-              error: dispatchRes.error,
-            });
-            if (!dispatchRes.dispatched) {
-              break;
-            }
+        if ('dispatched' in dispatchRes) {
+          summary.dispatchedCalls.push({
+            campaignId: campaign.id,
+            leadId: dispatchRes.candidate?.leadId,
+            rmCallId: dispatchRes.rmCallId,
+            retellCallId: dispatchRes.retellCallId,
+            mode: dispatchRes.mode,
+            dispatched: dispatchRes.dispatched,
+            reason: dispatchRes.reason,
+            error: dispatchRes.error,
+          });
+          if (dispatchRes.dispatched) {
+            dispatchedAnyThisRound = true;
+            campaignDispatchedCount.set(campaign.id, (campaignDispatchedCount.get(campaign.id) ?? 0) + 1);
           } else {
-            summary.dispatchedCalls.push({
-              campaignId: campaign.id,
-              leadId: dispatchRes.candidate?.leadId,
-              mode: dispatchRes.mode,
-              dispatched: Boolean(dispatchRes.candidate),
-              reason: dispatchRes.reason,
-            });
-            if (!dispatchRes.candidate) {
-              break;
+            if (dispatchRes.reason && dispatchRes.reason.toLowerCase().includes('account')) {
+              orgLimitReached.add(orgId);
+            } else {
+              exhaustedCampaigns.add(campaign.id);
             }
           }
-        }
-
-        // 2c. Check if campaign has finished all leads and retries
-        try {
-          const progress = await this.campaignsRepo.getProgress(campaign.id);
-          if (progress.totalLeads > 0 && progress.remaining === 0 && (progress.pendingRetries ?? 0) === 0) {
-            // Verify no active calls are still in progress for this campaign
-            const { data: activeCalls } = await this.supabase
-              .from('call_sessions')
-              .select('id')
-              .eq('campaign_id', campaign.id)
-              .in('status', ['queued', 'in_progress', 'ringing', 'initiated', 'registered'] as any)
-              .limit(1);
-
-            if (!activeCalls || activeCalls.length === 0) {
-              await this.campaignsService.completeCampaign(
-                campaign.id,
-                orgId,
-                options.operatorId || campaign.created_by || undefined
-              );
-              summary.completedCampaignIds.push(campaign.id);
-            }
+        } else {
+          summary.dispatchedCalls.push({
+            campaignId: campaign.id,
+            leadId: dispatchRes.candidate?.leadId,
+            mode: dispatchRes.mode,
+            dispatched: Boolean(dispatchRes.candidate),
+            reason: dispatchRes.reason,
+          });
+          if (dispatchRes.candidate) {
+            dispatchedAnyThisRound = true;
+            campaignDispatchedCount.set(campaign.id, (campaignDispatchedCount.get(campaign.id) ?? 0) + 1);
+          } else {
+            exhaustedCampaigns.add(campaign.id);
           }
-        } catch {
-          // Non-fatal completion check
         }
+      }
+
+      if (!dispatchedAnyThisRound) {
+        break;
+      }
+    }
+
+    // 2c. Check campaign completion for each running campaign
+    for (const { orgId, campaign } of runningCampaigns) {
+      try {
+        const progress = await this.campaignsRepo.getProgress(campaign.id);
+        if (progress.totalLeads > 0 && progress.remaining === 0 && (progress.pendingRetries ?? 0) === 0) {
+          const { data: activeCalls } = await this.supabase
+            .from('call_sessions')
+            .select('id')
+            .eq('campaign_id', campaign.id)
+            .in('status', ['queued', 'in_progress', 'ringing', 'initiated', 'registered'] as any)
+            .limit(1);
+
+          if (!activeCalls || activeCalls.length === 0) {
+            await this.campaignsService.completeCampaign(
+              campaign.id,
+              orgId,
+              options.operatorId || campaign.created_by || undefined
+            );
+            summary.completedCampaignIds.push(campaign.id);
+          }
+        }
+      } catch {
+        // Non-fatal completion check
       }
     }
 
