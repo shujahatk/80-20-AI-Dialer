@@ -209,6 +209,20 @@ export default function CampaignDetailPage() {
     loadCampaignAndLeads();
   }, [campaignId, page, debouncedSearch, emailStatusFilter]);
 
+  // Live auto-refresh without manual page reload while campaign is running or emails are queued/processing/retrying
+  const shouldAutoRefresh = Boolean(
+    campaign?.status === 'running' || (emailStats && emailStats.remaining > 0)
+  );
+  useEffect(() => {
+    if (!shouldAutoRefresh) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadCampaignAndLeads({ silent: true });
+      }
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [shouldAutoRefresh, loadCampaignAndLeads]);
+
   useEffect(() => {
     if (activeTab === 'history' && !historyLoaded) {
       loadHistory();

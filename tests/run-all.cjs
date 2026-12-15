@@ -41,6 +41,7 @@ const suites = [
   { name: 'Live Campaign Capacity & Multi-Campaign Call Concurrency Suite', file: path.join(__dirname, 'test-live-campaign-capacity-concurrency.cjs') },
   { name: 'Continuous Campaign Execution, Timezone, DST & Destination Compliance Suite', file: path.join(__dirname, 'test-continuous-execution-and-calling-hours.cjs') },
   { name: 'Complete Email Delivery, Campaign Reliability & Performance Suite (14 Scenarios)', file: path.join(__dirname, 'test-email-delivery-reliability-performance.cjs') },
+  { name: 'Immediate Event-Driven Post-Call Follow-Up Email Suite (14 Scenarios)', file: path.join(__dirname, 'test-immediate-post-call-followup.cjs') },
 ];
 
 let allPassed = true;

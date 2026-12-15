@@ -7,6 +7,7 @@ export type AutomationOutcomeKey =
   | 'no_answer'
   | 'busy'
   | 'rejected'
+  | 'failed'
   | 'answered_no_details'
   | 'no_useful_info'
   | 'qualified'
@@ -43,22 +44,22 @@ export const AUTOMATION_OUTCOME_META: Array<{
   {
     key: 'busy',
     label: 'Busy',
-    description: 'Recipient line was busy.',
+    description: 'Recipient line was busy — send immediate follow-up email.',
     defaultAction: 'send_template',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     key: 'answered_no_details',
     label: 'Answered — No Details',
-    description: 'Lead answered but shared no sourcing details, was busy, or asked for info by email.',
+    description: 'Lead answered or disconnected before sharing sourcing details — send immediate follow-up email.',
     defaultAction: 'send_template',
     defaultEnabled: true,
   },
   {
     key: 'qualified',
     label: 'Qualified',
-    description: 'Supplier confirmed relevant plastic stock or commercial opportunity.',
-    defaultAction: 'send_template',
+    description: 'Supplier confirmed relevant plastic stock or commercial opportunity (uses separate qualified-lead workflow).',
+    defaultAction: 'none',
     defaultEnabled: false,
   },
   {
@@ -78,9 +79,16 @@ export const AUTOMATION_OUTCOME_META: Array<{
   {
     key: 'rejected',
     label: 'Rejected / Declined',
-    description: 'Call was rejected or declined.',
-    defaultAction: 'none',
-    defaultEnabled: false,
+    description: 'Call was rejected or declined on the line — send immediate follow-up email.',
+    defaultAction: 'send_template',
+    defaultEnabled: true,
+  },
+  {
+    key: 'failed',
+    label: 'Temporary Call Failure',
+    description: 'Call failed due to an eligible temporary telephony error — send immediate follow-up email.',
+    defaultAction: 'send_template',
+    defaultEnabled: true,
   },
   {
     key: 'not_interested',
@@ -148,10 +156,12 @@ export function normalizeOutcomeToAutomationKey(rawOutcome: string | null | unde
   if (u === 'DO_NOT_CALL' || u === 'DO_NOT_CONTACT' || u === 'DNC') return 'do_not_call';
   if (u === 'NOT_INTERESTED' || u === 'NOT_QUALIFIED') return 'not_interested';
   if (u === 'REJECTED' || u === 'CALL_REJECTED' || u === 'DIAL_REJECTED') return 'rejected';
+  if (u === 'FAILED' || u === 'FAILED_CALL' || u === 'TEMPORARY_FAILURE' || u === 'TELEPHONY_FAILED' || u === 'DIAL_FAILED') return 'failed';
   if (u === 'NO_ANSWER' || u === 'DIAL_NO_ANSWER' || u === 'VOICEMAIL' || u === 'UNREACHABLE') return 'no_answer';
   if (u === 'BUSY' || u === 'DIAL_BUSY') return 'busy';
   if (
     u === 'ANSWERED_NO_DETAILS' ||
+    u === 'DISCONNECTED_NO_DETAILS' ||
     u === 'ANSWERED_INCOMPLETE' ||
     u === 'HUNG_UP_EARLY' ||
     u === 'NEEDS_REVIEW' ||

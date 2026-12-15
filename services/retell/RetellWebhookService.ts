@@ -572,17 +572,19 @@ export class RetellWebhookService {
                   outcome: retryOutcome,
                   qualificationOutcome: qualOutcome,
                 });
-                if (isNoAnswer || isBusy) {
+                // Immediately trigger follow-up email on NO_ANSWER, BUSY, REJECTED, or eligible temporary FAILED call
+                // without waiting for remaining campaign leads or next scheduler run!
+                if (effectiveLeadIdForEnded && (isNoAnswer || isBusy || isRejectedTelephony || isFailed)) {
                   try {
                     const camp = await this.campaignsRepo.getById(effectiveCampaignIdForEnded, organizationId);
                     let handledByCombined = false;
-                    if (effectiveLeadIdForEnded && camp && ((camp as any).campaign_type === 'combined' || ((camp as any).automation_rules && Object.keys((camp as any).automation_rules).length > 0))) {
+                    if (camp) {
                       const combinedRes = await executeCombinedPostCallAutomation(this.supabase, {
                         organizationId,
                         campaignId: effectiveCampaignIdForEnded,
                         leadId: effectiveLeadIdForEnded,
                         callId,
-                        rawOutcome: isBusy ? 'BUSY' : 'NO_ANSWER',
+                        rawOutcome: qualOutcome,
                       });
                       handledByCombined = combinedRes.handled;
                     }
@@ -590,7 +592,7 @@ export class RetellWebhookService {
                       await scheduleFollowUp(callId, 'analyzed');
                     }
                   } catch (e) {
-                    console.warn('[RetellWebhookService] NO_ANSWER/BUSY follow-up notice:', e);
+                    console.warn('[RetellWebhookService] Immediate post-call follow-up email notice:', e);
                   }
                 }
               } else if (isVoicemail) {
@@ -1509,14 +1511,33 @@ export class RetellWebhookService {
           console.warn('[RetellWebhookService] Chained dispatch non-blocking notice:', chainErr);
         }
 
-        // 10. Trigger Combined / answered_no_details email automation rules if configured; otherwise fall back to legacy follow-up
+        // 10. Event-driven immediate follow-up email trigger for finalized call outcome
+        // Fires immediately for NO_ANSWER, BUSY, REJECTED, ANSWERED_NO_DETAILS, DISCONNECTED_NO_DETAILS, FAILED, VOICEMAIL, and DNC suppression
+        // without waiting for remaining campaign leads or future scheduler runs.
         let handledByCombined = false;
-        const answeredNoDetailsAutoEnabled =
-          isAnsweredWithoutDetails && (campaignRow as any)?.answered_no_details_email_enabled !== false;
+        const normOutcome = String(effectiveOutcome || '').toUpperCase();
+        const isImmediatePostCallOutcome =
+          isAnsweredWithoutDetails ||
+          [
+            'NO_ANSWER',
+            'BUSY',
+            'REJECTED',
+            'FAILED',
+            'FAILED_CALL',
+            'VOICEMAIL',
+            'ANSWERED_NO_DETAILS',
+            'DISCONNECTED_NO_DETAILS',
+            'ANSWERED_INCOMPLETE',
+            'HUNG_UP_EARLY',
+            'DO_NOT_CALL',
+            'DO_NOT_CONTACT',
+            'QUALIFIED',
+            'NOT_INTERESTED',
+          ].includes(normOutcome);
         const hasCombinedAutomation = Boolean(
           (campaignRow as any)?.campaign_type === 'combined' ||
           ((campaignRow as any)?.automation_rules && Object.keys((campaignRow as any).automation_rules).length > 0) ||
-          answeredNoDetailsAutoEnabled
+          isImmediatePostCallOutcome
         );
         if (hasCombinedAutomation) {
           try {
@@ -1529,14 +1550,13 @@ export class RetellWebhookService {
             });
             handledByCombined = combinedRes.handled;
           } catch (combinedErr) {
-            console.error('[RetellWebhookService] Combined / answered_no_details post-call email automation failed:', combinedErr);
+            console.error('[RetellWebhookService] Combined / immediate post-call email automation failed:', combinedErr);
           }
         }
 
         const isCampaignEmailEnabled = Boolean(
           campaignRow?.email_followup_enabled || (campaignRow as any)?.emailFollowupEnabled
         );
-        const normOutcome = String(effectiveOutcome || '').toUpperCase();
         const isRmFollowUpOutcome =
           normOutcome === 'NO_ANSWER' ||
           normOutcome === 'ANSWERED_INCOMPLETE' ||

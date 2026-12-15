@@ -94,6 +94,7 @@ export interface SendSingleEmailInput {
     email?: string | null;
     phone?: string | null;
     do_not_call?: boolean | null;
+    unsubscribed?: boolean | null;
     notes?: string | null;
     custom_fields?: Record<string, unknown> | null;
   };
@@ -239,6 +240,7 @@ export class EmailCampaignService {
     // 1. Validate DNC & unsubscribed flags on lead
     const customFields = (input.lead.custom_fields || {}) as Record<string, unknown>;
     const isUnsubscribed = Boolean(
+      input.lead.unsubscribed ||
       customFields.unsubscribed ||
       (input.lead.notes && String(input.lead.notes).toLowerCase().includes('unsubscribed'))
     );
@@ -711,17 +713,20 @@ export class EmailCampaignService {
 
     const nowIso = new Date().toISOString();
 
-    // Update campaign to running
-    await this.supabase
+    // Update campaign to running (never write non-existent started_at column; verify DB update succeeds)
+    const { error: campUpdErr } = await this.supabase
       .from('campaigns')
       .update({
         status: 'running',
         email_campaign_status: 'running',
-        started_at: campaign.started_at || nowIso,
         updated_at: nowIso,
       })
       .eq('id', campaignId)
       .eq('organization_id', orgId);
+
+    if (campUpdErr) {
+      throw new Error(`Failed to transition campaign email status to running: ${campUpdErr.message}`);
+    }
 
     // Atomically enqueue every assigned lead for THIS campaign (no cross-campaign dedup!)
     const enqueueRes = await this.enqueueCampaignJobs(campaignId, orgId, 'campaign_send');
@@ -827,7 +832,12 @@ export class EmailCampaignService {
       .eq('organization_id', orgId)
       .maybeSingle();
 
-    if (!campaign || campaign.status !== 'running' || campaign.email_campaign_status === 'paused' || campaign.email_campaign_status === 'cancelled') {
+    if (
+      !campaign ||
+      ['paused', 'cancelled', 'archived', 'draft'].includes(String(campaign.status || '')) ||
+      campaign.email_campaign_status === 'paused' ||
+      campaign.email_campaign_status === 'cancelled'
+    ) {
       return result;
     }
 
@@ -859,8 +869,11 @@ export class EmailCampaignService {
     const recentCount = await this.getRecentSendCount(orgId, now);
     let remainingHourlyBudget = Math.max(0, orgCfg.hourlySendLimit - recentCount);
 
-    // Ensure campaign_email_jobs are populated for all assigned leads (idempotent, campaign-scoped)
-    await this.enqueueCampaignJobs(campaignId, orgId, 'campaign_send');
+    // Only auto-enqueue bulk campaign_send jobs for standalone email campaigns
+    // (combined & calling campaigns enqueue post-call follow-ups immediately per finalized call outcome)
+    if (campaign.campaign_type === 'email') {
+      await this.enqueueCampaignJobs(campaignId, orgId, 'campaign_send');
+    }
 
     // Attempt atomic FOR UPDATE SKIP LOCKED claim via campaign_email_jobs RPC
     let claimedJobs: any[] | null = null;
@@ -890,13 +903,29 @@ export class EmailCampaignService {
         return result;
       }
 
-      // Fetch lead records for this claimed batch only (chunked & bounded to <= 200 IDs)
+      // Fetch lead records for this claimed batch only (strictly existing production columns — never select non-existent custom_fields!)
       const leadIds = Array.from(new Set(claimedJobs.map((j) => j.lead_id).filter(Boolean)));
-      const { data: leadRows } = await this.supabase
+      const { data: leadRows, error: leadQueryErr } = await this.supabase
         .from('leads')
-        .select('id, name, first_name, last_name, company, email, phone, do_not_call, notes, custom_fields')
+        .select('id, name, first_name, last_name, company, email, phone, do_not_call, unsubscribed, notes')
         .eq('organization_id', orgId)
         .in('id', leadIds);
+      if (leadQueryErr) {
+        result.errors.push(`Failed to load leads for email batch: ${leadQueryErr.message}`);
+        // Release claimed jobs back to queued so they are not stuck in processing
+        await this.supabase
+          .from('campaign_email_jobs')
+          .update({
+            status: 'queued',
+            locked_by: null,
+            locked_at: null,
+            lock_expires_at: null,
+            last_error: leadQueryErr.message,
+            updated_at: new Date().toISOString(),
+          })
+          .in('id', claimedJobs.map((j) => j.id));
+        return result;
+      }
       const leadMap = new Map<string, any>(((leadRows || []) as any[]).map((l) => [l.id, l]));
 
       for (let i = 0; i < claimedJobs.length; i += concurrency) {
@@ -1095,7 +1124,7 @@ export class EmailCampaignService {
     // Legacy / mock-DB fallback when campaign_email_jobs RPC is unavailable
     const { data: enrollments, error: enrollErr } = await this.supabase
       .from('campaign_enrollments')
-      .select('id, lead_id, email_status, email_attempts, email_next_attempt_at, leads:lead_id(id, name, first_name, last_name, company, email, phone, do_not_call, notes, custom_fields)')
+      .select('id, lead_id, email_status, email_attempts, email_next_attempt_at, leads:lead_id(id, name, first_name, last_name, company, email, phone, do_not_call, unsubscribed, notes)')
       .eq('campaign_id', campaignId)
       .eq('organization_id', orgId)
       .in('email_status', ['queued', 'retry', 'retrying'])
@@ -1224,7 +1253,6 @@ export class EmailCampaignService {
           .update({
             status: 'completed',
             email_campaign_status: 'completed',
-            completed_at: nowIso,
             updated_at: nowIso,
           })
           .eq('id', campaign.id)
@@ -1555,7 +1583,8 @@ export class EmailCampaignService {
   }
 
   /**
-   * Processes due batches for all running email & combined campaigns (invoked by cron & tick).
+   * Processes due batches for all running email & combined campaigns, PLUS any pending
+   * post-call follow-up retries across non-paused/non-cancelled campaigns (invoked by cron & tick).
    * Reclaims expired worker locks first so crashed jobs recover automatically.
    */
   async processAllRunningEmailCampaigns(opts?: {
@@ -1576,6 +1605,7 @@ export class EmailCampaignService {
   }> {
     const reclaimedStale = await this.reclaimStaleJobs(opts?.organizationId);
 
+    // 1. Running standalone email / combined campaigns
     let query = this.supabase
       .from('campaigns')
       .select('id, organization_id, campaign_type, status, email_campaign_status')
@@ -1588,7 +1618,32 @@ export class EmailCampaignService {
     }
 
     const { data: running } = await query.limit(50);
-    const list = (running || []) as any[];
+    const campMap = new Map<string, { id: string; organization_id: string }>();
+    for (const c of (running || []) as any[]) {
+      campMap.set(c.id, { id: c.id, organization_id: c.organization_id });
+    }
+
+    // 2. Also discover any non-paused/non-cancelled campaign with due queued/retrying jobs in campaign_email_jobs
+    try {
+      let dueJobsQuery = this.supabase
+        .from('campaign_email_jobs')
+        .select('campaign_id, organization_id')
+        .in('status', ['queued', 'retrying'])
+        .limit(100);
+      if (opts?.organizationId) {
+        dueJobsQuery = dueJobsQuery.eq('organization_id', opts.organizationId);
+      }
+      const { data: dueJobCamps } = await dueJobsQuery;
+      for (const row of (dueJobCamps || []) as any[]) {
+        if (row.campaign_id && !campMap.has(row.campaign_id)) {
+          campMap.set(row.campaign_id, { id: row.campaign_id, organization_id: row.organization_id });
+        }
+      }
+    } catch {
+      // Non-fatal in mock environments
+    }
+
+    const list = Array.from(campMap.values());
 
     let totalProcessed = 0;
     let totalSent = 0;

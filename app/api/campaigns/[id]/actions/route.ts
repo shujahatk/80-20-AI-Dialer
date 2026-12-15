@@ -55,12 +55,10 @@ export async function POST(
       });
     }
 
-    // Helper: determines if a combined campaign should run an independent upfront email workflow alongside calling
-    const shouldRunCombinedEmailWorkflow = Boolean(
-      isCombined &&
-      (existingCampaign?.emailTemplateId ||
-        (existingCampaign as any)?.emailInstructions ||
-        (existingCampaign?.automationRules as any)?.sendImmediateEmail)
+    // For combined campaigns, emails are event-driven per finalized call outcome (never prematurely bulk-enqueued before calls happen)
+    // unless the administrator explicitly enabled upfront bulk sending via automationRules.sendImmediateEmail === true.
+    const shouldRunUpfrontCombinedEmailBlast = Boolean(
+      isCombined && Boolean((existingCampaign?.automationRules as any)?.sendImmediateEmail)
     );
 
     let updated;
@@ -69,9 +67,16 @@ export async function POST(
     switch (action) {
       case 'start': {
         updated = await service.startCampaign(id, auth.organizationId, auth.user.id);
+        if (isCombined && !shouldRunUpfrontCombinedEmailBlast) {
+          await (adminSupabase as any)
+            .from('campaigns')
+            .update({ email_campaign_status: 'running', updated_at: new Date().toISOString() })
+            .eq('id', id)
+            .eq('organization_id', auth.organizationId);
+        }
         const [callRes, emailRes] = await Promise.allSettled([
           service.dispatchCampaignBatch(id, `start_${auth.user.id}`, auth.organizationId, auth.user.id),
-          shouldRunCombinedEmailWorkflow
+          shouldRunUpfrontCombinedEmailBlast
             ? emailService.launchCampaign(id, auth.organizationId, auth.user.id, { batchSize: 50, concurrency: 8 })
             : Promise.resolve(null),
         ]);
@@ -106,11 +111,20 @@ export async function POST(
         break;
       case 'resume': {
         updated = await service.resumeCampaign(id, auth.organizationId, auth.user.id);
+        if (isCombined && !shouldRunUpfrontCombinedEmailBlast) {
+          await (adminSupabase as any)
+            .from('campaigns')
+            .update({ email_campaign_status: 'running', updated_at: new Date().toISOString() })
+            .eq('id', id)
+            .eq('organization_id', auth.organizationId);
+        }
         const [callRes, emailRes] = await Promise.allSettled([
           service.dispatchCampaignBatch(id, `resume_${auth.user.id}`, auth.organizationId, auth.user.id),
-          shouldRunCombinedEmailWorkflow
+          shouldRunUpfrontCombinedEmailBlast
             ? emailService.resumeCampaign(id, auth.organizationId, auth.user.id)
-            : Promise.resolve(null),
+            : isCombined
+              ? emailService.processBatch(id, auth.organizationId, { batchSize: 50, concurrency: 8 })
+              : Promise.resolve(null),
         ]);
         dispatchResult =
           callRes.status === 'fulfilled'
