@@ -27,7 +27,11 @@ export interface CorporateSignatureConfig {
 
 export const DEFAULT_PRODUCTION_APP_URL = 'https://80-20-ai-dialer.vercel.app';
 export const DEFAULT_SIGNATURE_BANNER_PATH = '/images/rm-group-signature-banner.jpg';
-export const DEFAULT_EMAIL_SENDER_NAME = 'RM GROUP';
+export const DEFAULT_EMAIL_SENDER_NAME = 'RM Group';
+export const DEFAULT_EMAIL_FROM_ADDRESS = 'ubaid@rmrg.be';
+export const DEFAULT_EMAIL_REPLY_TO = 'ubaid@rmrg.be';
+
+const DEPRECATED_EMAIL_ADDRESSES = new Set(['sales@rmrg.be', 'support@rmrg.be']);
 
 /**
  * Extracts the bare email address from either "Name <email@domain>" or "email@domain".
@@ -39,15 +43,56 @@ export function extractEmailAddress(fromOrEmail: string): string {
 }
 
 /**
- * Formats an RFC-5322 From header with an explicit sender display name (defaults to "RM GROUP").
- * Always ensures outgoing emails never ship with a bare email address or stale legacy display name.
+ * Resolves the authoritative global RM Group sender display name.
+ * Prevents individual modules from reverting to legacy display names.
+ */
+export function resolveAuthoritativeSenderName(candidate?: string | null): string {
+  const trimmed = String(candidate || '').trim();
+  if (
+    !trimmed ||
+    trimmed.toLowerCase() === 'rm global materials' ||
+    trimmed.toLowerCase() === 'rm group (raw materials recycling bvba)' ||
+    trimmed.toLowerCase() === 'rm group'
+  ) {
+    return DEFAULT_EMAIL_SENDER_NAME;
+  }
+  return trimmed;
+}
+
+/**
+ * Resolves the authoritative global From email address (ubaid@rmrg.be).
+ * Never silently falls back to deprecated sales@rmrg.be or support@rmrg.be.
+ */
+export function resolveAuthoritativeSenderEmail(candidate?: string | null): string {
+  const extracted = extractEmailAddress(String(candidate || '')).toLowerCase();
+  if (!extracted || !extracted.includes('@') || DEPRECATED_EMAIL_ADDRESSES.has(extracted)) {
+    return DEFAULT_EMAIL_FROM_ADDRESS;
+  }
+  return extracted;
+}
+
+/**
+ * Resolves the authoritative global Reply-To email address (ubaid@rmrg.be).
+ * Ensures every outgoing email carries Reply-To: ubaid@rmrg.be consistently.
+ */
+export function resolveAuthoritativeReplyTo(candidate?: string | null): string {
+  const extracted = extractEmailAddress(String(candidate || '')).toLowerCase();
+  if (!extracted || !extracted.includes('@') || DEPRECATED_EMAIL_ADDRESSES.has(extracted)) {
+    return DEFAULT_EMAIL_REPLY_TO;
+  }
+  return extracted;
+}
+
+/**
+ * Formats an RFC-5322 From header with an explicit sender display name (defaults to "RM Group").
+ * Always ensures outgoing emails never ship with a bare email address or deprecated sales@rmrg.be fallback.
  */
 export function formatSenderFromHeader(
   fromOrEmail: string,
   senderName?: string | null
 ): string {
-  const emailAddr = extractEmailAddress(fromOrEmail) || 'sales@rmrg.be';
-  const cleanName = String(senderName || '').trim() || DEFAULT_EMAIL_SENDER_NAME;
+  const emailAddr = resolveAuthoritativeSenderEmail(fromOrEmail);
+  const cleanName = resolveAuthoritativeSenderName(senderName);
   return `${cleanName} <${emailAddr}>`;
 }
 

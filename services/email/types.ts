@@ -255,8 +255,8 @@ export interface Suppression {
 export const DEFAULT_AUTOMATION_SETTINGS: AutomationSettings = {
   enabled: false,
   paused: false,
-  hourlySendLimit: 30,
-  senderName: 'RM GROUP',
+  hourlySendLimit: 1000,
+  senderName: 'RM Group',
   companyBlurb: '',
   inboundConfigured: false,
   senderDomainVerified: false,

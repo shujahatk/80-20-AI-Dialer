@@ -3,6 +3,7 @@ import { getServerEnv } from '@/lib/env';
 import { hasDocumentedLawfulBasis } from '@/services/email/eligibility';
 import { assessAutomationReadiness, campaignCanAuthorizeFollowUp, lookupVerifiedResendDomain } from '@/services/email/readiness';
 import { SupabaseEmailStore } from '@/services/email/supabase-store';
+import { resolveAuthoritativeReplyTo, resolveAuthoritativeSenderEmail } from '@/services/email/corporate-signature';
 import type { LawfulBasis } from '@/services/email/types';
 import { isEmailAdmin, requireEmailAdmin } from '../access';
 
@@ -38,10 +39,12 @@ export async function GET() {
     const campaignAuthorized = campaigns.some(
       (campaign) => campaign.emailFollowupEnabled && hasDocumentedLawfulBasis(campaign.lawfulBasis, campaign.lawfulBasisNote)
     );
+    const effectiveFrom = resolveAuthoritativeSenderEmail(env.RESEND_FROM_EMAIL);
+    const effectiveReplyTo = resolveAuthoritativeReplyTo(env.RESEND_REPLY_TO);
     const readiness = assessAutomationReadiness({
       resendApiKey: env.RESEND_API_KEY,
-      fromEmail: env.RESEND_FROM_EMAIL,
-      replyTo: env.RESEND_REPLY_TO,
+      fromEmail: effectiveFrom,
+      replyTo: effectiveReplyTo,
       webhookSecret: env.RESEND_WEBHOOK_SECRET,
       senderDomainVerified: settings.senderDomainVerified,
       campaignAuthorized,
@@ -50,8 +53,8 @@ export async function GET() {
     return NextResponse.json({
       settings,
       sender: {
-        fromEmail: env.RESEND_FROM_EMAIL || null,
-        replyTo: env.RESEND_REPLY_TO || null,
+        fromEmail: effectiveFrom,
+        replyTo: effectiveReplyTo,
         status: senderStatus(counts.delivered),
       },
       readiness,
@@ -83,17 +86,19 @@ export async function POST(request: NextRequest) {
     else if (body.action === 'resume') await store.saveSettings(access.organizationId, { ...current, paused: false });
     else if (body.action === 'enable') {
       const env = getServerEnv();
+      const effectiveFrom = resolveAuthoritativeSenderEmail(env.RESEND_FROM_EMAIL);
+      const effectiveReplyTo = resolveAuthoritativeReplyTo(env.RESEND_REPLY_TO);
       let senderDomainVerified = false;
       try {
-        senderDomainVerified = await lookupVerifiedResendDomain(env.RESEND_API_KEY, env.RESEND_FROM_EMAIL);
+        senderDomainVerified = await lookupVerifiedResendDomain(env.RESEND_API_KEY, effectiveFrom);
       } catch {
         senderDomainVerified = false;
       }
       const campaigns = await store.listCampaigns(access.organizationId);
       const readiness = assessAutomationReadiness({
         resendApiKey: env.RESEND_API_KEY,
-        fromEmail: env.RESEND_FROM_EMAIL,
-        replyTo: env.RESEND_REPLY_TO,
+        fromEmail: effectiveFrom,
+        replyTo: effectiveReplyTo,
         webhookSecret: env.RESEND_WEBHOOK_SECRET,
         senderDomainVerified,
         campaignAuthorized: campaigns.some(

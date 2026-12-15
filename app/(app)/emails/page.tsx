@@ -139,9 +139,9 @@ export default function EmailWorkspacePage() {
   );
 
   // Common Settings
-  const [senderName, setSenderName] = useState<string>('RM Commercial Desk');
+  const [senderName, setSenderName] = useState<string>('RM Group');
   const [companySignature, setCompanySignature] = useState<string>(
-    'Best regards,\nCommercial Trading Team\nRM Resources Global\nsales@rmrg.be'
+    'Best regards,\nRM Group — Raw Materials Recycling BVBA\nubaid@rmrg.be'
   );
   const [attachments, setAttachments] = useState<Array<{ filename: string; path?: string }>>([]);
   const [newAttachmentName, setNewAttachmentName] = useState<string>('');

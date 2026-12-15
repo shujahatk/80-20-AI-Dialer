@@ -5,7 +5,11 @@ import type { ResendDeliveryNotice } from './delivery';
 import {
   applyOrgCorporateSignature,
   DEFAULT_EMAIL_SENDER_NAME,
+  extractEmailAddress,
   formatSenderFromHeader,
+  resolveAuthoritativeReplyTo,
+  resolveAuthoritativeSenderEmail,
+  resolveAuthoritativeSenderName,
 } from './corporate-signature';
 
 export function verifyResendWebhook(
@@ -70,9 +74,16 @@ export function createResendSender(): ResendSender {
         text: input.text,
       });
 
-      const normalizedFrom = input.from.includes('<')
-        ? input.from.trim()
-        : formatSenderFromHeader(input.from, DEFAULT_EMAIL_SENDER_NAME);
+      const rawFromMatch = input.from.match(/^([^<]+)<[^>]+>$/);
+      const rawDisplayName = rawFromMatch ? rawFromMatch[1].trim() : DEFAULT_EMAIL_SENDER_NAME;
+      const authoritativeEmail = resolveAuthoritativeSenderEmail(
+        extractEmailAddress(input.from) || env.RESEND_FROM_EMAIL
+      );
+      const normalizedFrom = formatSenderFromHeader(
+        authoritativeEmail,
+        resolveAuthoritativeSenderName(rawDisplayName)
+      );
+      const authoritativeReplyTo = resolveAuthoritativeReplyTo(input.replyTo || env.RESEND_REPLY_TO);
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
@@ -91,7 +102,7 @@ export function createResendSender(): ResendSender {
             subject: input.subject,
             html: signed.html,
             text: signed.text,
-            reply_to: input.replyTo || undefined,
+            reply_to: authoritativeReplyTo,
             attachments: input.attachments && input.attachments.length > 0 ? input.attachments : undefined,
             headers: {
               'List-Unsubscribe': `<${input.unsubscribeUrl}>`,

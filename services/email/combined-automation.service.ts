@@ -238,9 +238,14 @@ export async function executeCombinedPostCallAutomation(
 
   const emailCampaignSvc = new EmailCampaignService(supabase);
   const orgCfg = await emailCampaignSvc.getOrgEmailConfig(input.organizationId);
-  const senderName = String(campaign.email_sender_name || orgCfg.senderName || 'RM GROUP').trim();
-  const senderEmail = String(campaign.email_sender_address || orgCfg.senderEmail || '').trim();
-  const replyTo = campaign.email_reply_to || orgCfg.replyTo || null;
+  const {
+    resolveAuthoritativeSenderName,
+    resolveAuthoritativeSenderEmail,
+    resolveAuthoritativeReplyTo,
+  } = await import('@/services/email/corporate-signature');
+  const senderName = resolveAuthoritativeSenderName(campaign.email_sender_name || orgCfg.senderName);
+  const senderEmail = resolveAuthoritativeSenderEmail(campaign.email_sender_address || orgCfg.senderEmail);
+  const replyTo = resolveAuthoritativeReplyTo(campaign.email_reply_to || orgCfg.replyTo);
 
   const isAnsweredNoDetails = outcomeKey === 'answered_no_details';
   const emailCategory = isAnsweredNoDetails ? 'answered_no_details' : 'combined_follow_up';

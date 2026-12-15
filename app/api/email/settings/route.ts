@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getServerEnv } from '@/lib/env';
-import { getOrgCorporateSignatureConfig } from '@/services/email/corporate-signature';
+import {
+  getOrgCorporateSignatureConfig,
+  resolveAuthoritativeReplyTo,
+  resolveAuthoritativeSenderEmail,
+  resolveAuthoritativeSenderName,
+} from '@/services/email/corporate-signature';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -89,16 +94,16 @@ export async function GET(request: NextRequest) {
       .map((d) => d.name);
 
     const envFrom = (env.RESEND_FROM_EMAIL || '').trim();
-    const effectiveFrom = (row as any)?.sender_email || envFrom || (verifiedDomains[0] ? `sales@${verifiedDomains[0]}` : '');
-    const effectiveReplyTo = (row as any)?.reply_to_email || env.RESEND_REPLY_TO || effectiveFrom;
+    const effectiveFrom = resolveAuthoritativeSenderEmail((row as any)?.sender_email || envFrom);
+    const effectiveReplyTo = resolveAuthoritativeReplyTo((row as any)?.reply_to_email || env.RESEND_REPLY_TO);
 
-    // Suggested verified sender addresses based on verified domains + env default
+    // Suggested verified sender addresses based on verified domains + authoritative default
     const suggestedSenders = Array.from(
       new Set(
         [
           effectiveFrom,
-          envFrom,
-          ...verifiedDomains.flatMap((d) => [`sales@${d}`, `commercial@${d}`, `sourcing@${d}`, `info@${d}`]),
+          'ubaid@rmrg.be',
+          ...verifiedDomains.flatMap((d) => [`ubaid@${d}`, `commercial@${d}`, `sourcing@${d}`, `info@${d}`]),
         ].filter(Boolean)
       )
     );
@@ -108,7 +113,7 @@ export async function GET(request: NextRequest) {
         success: true,
         data: {
           settings: {
-            senderName: row?.sender_name || 'RM GROUP',
+            senderName: resolveAuthoritativeSenderName(row?.sender_name),
             senderEmail: effectiveFrom,
             replyToEmail: effectiveReplyTo,
             defaultSubject: (row as any)?.default_subject || 'Material Sourcing Inquiry — RM Group',
@@ -116,7 +121,7 @@ export async function GET(request: NextRequest) {
             companySignature:
               (row as any)?.company_signature ||
               'Kind regards,\nRM Group (Raw Materials Recycling BVBA)',
-            hourlySendLimit: row?.hourly_send_limit ?? 30,
+            hourlySendLimit: row?.hourly_send_limit ?? 1000,
             enabled: Boolean(row?.enabled),
             paused: Boolean(row?.paused),
           },
@@ -199,16 +204,16 @@ export async function PATCH(request: NextRequest) {
       organization_id: auth.organizationId,
       sender_name:
         typeof body.senderName === 'string' && body.senderName.trim()
-          ? body.senderName.trim().slice(0, 100)
-          : existing?.sender_name || 'RM GROUP',
+          ? resolveAuthoritativeSenderName(body.senderName.trim().slice(0, 100))
+          : resolveAuthoritativeSenderName(existing?.sender_name),
       sender_email:
-        typeof body.senderEmail === 'string'
-          ? body.senderEmail.trim().toLowerCase() || null
-          : (existing as any)?.sender_email || env.RESEND_FROM_EMAIL || null,
+        typeof body.senderEmail === 'string' && body.senderEmail.trim()
+          ? body.senderEmail.trim().toLowerCase()
+          : resolveAuthoritativeSenderEmail((existing as any)?.sender_email || env.RESEND_FROM_EMAIL),
       reply_to_email:
-        typeof body.replyToEmail === 'string'
-          ? body.replyToEmail.trim().toLowerCase() || null
-          : (existing as any)?.reply_to_email || env.RESEND_REPLY_TO || null,
+        typeof body.replyToEmail === 'string' && body.replyToEmail.trim()
+          ? body.replyToEmail.trim().toLowerCase()
+          : resolveAuthoritativeReplyTo((existing as any)?.reply_to_email || env.RESEND_REPLY_TO),
       default_subject:
         typeof body.defaultSubject === 'string'
           ? body.defaultSubject.trim().slice(0, 200)

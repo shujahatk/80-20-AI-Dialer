@@ -17,6 +17,8 @@ import {
   applyOrgCorporateSignature,
   DEFAULT_EMAIL_SENDER_NAME,
   formatSenderFromHeader,
+  resolveAuthoritativeReplyTo,
+  resolveAuthoritativeSenderEmail,
 } from '@/services/email/corporate-signature';
 
 export interface NotificationRecord {
@@ -295,7 +297,8 @@ export class NotificationsService {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: formatSenderFromHeader(env.RESEND_FROM_EMAIL || 'sales@rmrg.be', DEFAULT_EMAIL_SENDER_NAME),
+          from: formatSenderFromHeader(resolveAuthoritativeSenderEmail(env.RESEND_FROM_EMAIL), DEFAULT_EMAIL_SENDER_NAME),
+          reply_to: resolveAuthoritativeReplyTo(env.RESEND_REPLY_TO),
           to: recipients,
           subject,
           html: signedAlert.html,

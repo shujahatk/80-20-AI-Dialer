@@ -235,7 +235,7 @@ export function EmailSenderSettingsPanel() {
               required
               value={settings.sender_email}
               onChange={(e) => setSettings({ ...settings, sender_email: e.target.value })}
-              placeholder={verifiedDomains[0] ? `sales@${verifiedDomains[0].name}` : 'sales@rmrg.be'}
+              placeholder={verifiedDomains[0] ? `ubaid@${verifiedDomains[0].name}` : 'ubaid@rmrg.be'}
               className="w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
             />
             <p className="mt-1 text-[11px] text-on-surface-muted">
@@ -251,7 +251,7 @@ export function EmailSenderSettingsPanel() {
               type="email"
               value={settings.reply_to_email || ''}
               onChange={(e) => setSettings({ ...settings, reply_to_email: e.target.value })}
-              placeholder="trading@rmrg.be"
+              placeholder="ubaid@rmrg.be"
               className="w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
             />
           </div>
@@ -310,7 +310,7 @@ export function EmailSenderSettingsPanel() {
             rows={3}
             value={settings.company_signature || ''}
             onChange={(e) => setSettings({ ...settings, company_signature: e.target.value })}
-            placeholder={'Best regards,\nRM Group — Raw Materials Recycling BVBA\nsales@rmrg.be'}
+            placeholder={'Best regards,\nRM Group — Raw Materials Recycling BVBA\nubaid@rmrg.be'}
             className="w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
           />
         </div>

@@ -4,6 +4,7 @@ import { processFollowUp, type EngineDeps } from './engine';
 import { assessAutomationReadiness } from './readiness';
 import { createResendSender } from './resend';
 import { SupabaseEmailStore } from './supabase-store';
+import { resolveAuthoritativeReplyTo, resolveAuthoritativeSenderEmail } from './corporate-signature';
 
 function productionDeps(): EngineDeps {
   const env = getServerEnv();
@@ -11,8 +12,8 @@ function productionDeps(): EngineDeps {
     sender: createResendSender(),
     now: () => new Date(),
     appUrl: env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL,
-    fromEmail: env.RESEND_FROM_EMAIL,
-    replyTo: env.RESEND_REPLY_TO,
+    fromEmail: resolveAuthoritativeSenderEmail(env.RESEND_FROM_EMAIL),
+    replyTo: resolveAuthoritativeReplyTo(env.RESEND_REPLY_TO),
     unsubscribeSecret: env.EMAIL_UNSUBSCRIBE_SECRET || env.SUPABASE_SERVICE_ROLE_KEY,
   };
 }
@@ -24,11 +25,13 @@ export async function scheduleFollowUp(callId: string, trigger: 'analyzed' | 'co
   const call = await store.loadCall(callId, trigger === 'analyzed');
   if (!call || !call.analyzed) return;
   const env = getServerEnv();
+  const effectiveFrom = resolveAuthoritativeSenderEmail(env.RESEND_FROM_EMAIL);
+  const effectiveReplyTo = resolveAuthoritativeReplyTo(env.RESEND_REPLY_TO);
   const settings = await store.getSettings(call.organizationId);
   const readiness = assessAutomationReadiness({
     resendApiKey: env.RESEND_API_KEY,
-    fromEmail: env.RESEND_FROM_EMAIL,
-    replyTo: env.RESEND_REPLY_TO,
+    fromEmail: effectiveFrom,
+    replyTo: effectiveReplyTo,
     webhookSecret: env.RESEND_WEBHOOK_SECRET,
     senderDomainVerified: settings.senderDomainVerified,
     campaignAuthorized: Boolean(
@@ -46,8 +49,8 @@ export async function scheduleFollowUp(callId: string, trigger: 'analyzed' | 'co
     if (!dueCall?.analyzed) continue;
     const dueReadiness = assessAutomationReadiness({
       resendApiKey: env.RESEND_API_KEY,
-      fromEmail: env.RESEND_FROM_EMAIL,
-      replyTo: env.RESEND_REPLY_TO,
+      fromEmail: effectiveFrom,
+      replyTo: effectiveReplyTo,
       webhookSecret: env.RESEND_WEBHOOK_SECRET,
       senderDomainVerified: settings.senderDomainVerified,
       campaignAuthorized: Boolean(

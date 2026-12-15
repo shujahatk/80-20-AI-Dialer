@@ -58,7 +58,8 @@ function loadTs(relPath) {
 }
 
 process.env.NEXT_PUBLIC_APP_URL = 'https://80-20-ai-dialer.vercel.app';
-process.env.RESEND_FROM_EMAIL = 'sales@rm-group.be';
+process.env.RESEND_FROM_EMAIL = 'ubaid@rmrg.be';
+process.env.RESEND_REPLY_TO = 'ubaid@rmrg.be';
 process.env.EMAIL_UNSUBSCRIBE_SECRET = 'test-secret-key';
 
 const { EmailCampaignService } = loadTs('services/email/email-campaign.service.ts');
@@ -85,9 +86,9 @@ function createInMemorySupabase() {
     email_automation_settings: [
       {
         organization_id: 'org_1',
-        sender_name: 'RM GROUP',
-        sender_email: 'sales@rm-group.be',
-        reply_to_email: 'sales@rm-group.be',
+        sender_name: 'RM Group',
+        sender_email: 'ubaid@rmrg.be',
+        reply_to_email: 'ubaid@rmrg.be',
         company_signature: '',
         hourly_send_limit: 100000,
         paused: false,
@@ -513,9 +514,9 @@ function seedCampaign(sb, { id, name, type = 'email', leadIds = [] }) {
     status: 'draft',
     email_campaign_status: 'draft',
     email_template_id: 'tpl_1',
-    email_sender_name: 'RM GROUP',
-    email_sender_address: 'sales@rm-group.be',
-    email_reply_to: 'sales@rm-group.be',
+    email_sender_name: 'RM Group',
+    email_sender_address: 'ubaid@rmrg.be',
+    email_reply_to: 'ubaid@rmrg.be',
     deleted_at: null,
     created_at: new Date().toISOString(),
   });
@@ -586,7 +587,8 @@ async function runTest(name, fn) {
     assert.equal(batch.sent, 1);
     assert.equal(sentPayloads.length, 1);
     assert.equal(sentPayloads[0].to, 'sophie@beneluxpolymers.be');
-    assert.equal(sentPayloads[0].from, 'RM GROUP <sales@rm-group.be>');
+    assert.equal(sentPayloads[0].from, 'RM Group <ubaid@rmrg.be>');
+    assert.equal(sentPayloads[0].replyTo, 'ubaid@rmrg.be');
     assert.ok(sentPayloads[0].subject.includes('Benelux Polymers NV'));
 
     // Immediately after Resend accept: status MUST be 'sent' (NOT 'delivered')

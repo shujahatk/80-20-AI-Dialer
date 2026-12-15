@@ -203,10 +203,15 @@ async function run() {
     assert.equal(cfg.usPhone, '+1 302 786 0788');
     assert.equal(cfg.website, 'http://www.rm-group.be');
     assert.equal(cfg.disclaimer, EXACT_DISCLAIMER);
-    assert.equal(renderer.DEFAULT_EMAIL_SENDER_NAME, 'RM GROUP');
-    assert.equal(renderer.formatSenderFromHeader('sales@rmrg.be'), 'RM GROUP <sales@rmrg.be>');
-    assert.equal(renderer.formatSenderFromHeader('RM Global Materials <sales@rmrg.be>'), 'RM GROUP <sales@rmrg.be>');
-    assert.equal(renderer.formatSenderFromHeader('sales@rmrg.be', 'RM GROUP'), 'RM GROUP <sales@rmrg.be>');
+    assert.equal(renderer.DEFAULT_EMAIL_SENDER_NAME, 'RM Group');
+    assert.equal(renderer.DEFAULT_EMAIL_FROM_ADDRESS, 'ubaid@rmrg.be');
+    assert.equal(renderer.DEFAULT_EMAIL_REPLY_TO, 'ubaid@rmrg.be');
+    assert.equal(renderer.formatSenderFromHeader('ubaid@rmrg.be'), 'RM Group <ubaid@rmrg.be>');
+    assert.equal(renderer.formatSenderFromHeader('sales@rmrg.be'), 'RM Group <ubaid@rmrg.be>');
+    assert.equal(renderer.formatSenderFromHeader('RM Global Materials <sales@rmrg.be>'), 'RM Group <ubaid@rmrg.be>');
+    assert.equal(renderer.formatSenderFromHeader('ubaid@rmrg.be', 'RM Group'), 'RM Group <ubaid@rmrg.be>');
+    assert.equal(renderer.resolveAuthoritativeReplyTo('support@rmrg.be'), 'ubaid@rmrg.be');
+    assert.equal(renderer.resolveAuthoritativeReplyTo(null), 'ubaid@rmrg.be');
   });
 
   await test('3. HTML signature includes responsive banner, clickable tel:/website links, and verbatim disclaimer', () => {

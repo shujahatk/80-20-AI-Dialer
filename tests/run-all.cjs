@@ -55,6 +55,7 @@ for (const suite of suites) {
     env: {
       ...process.env,
       NODE_PATH: path.join(projectRoot, 'node_modules'),
+      RESEND_API_KEY: 're_mock_test_disabled',
     },
     stdio: 'inherit',
   });

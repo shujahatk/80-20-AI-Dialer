@@ -26,6 +26,9 @@ import {
   applyOrgCorporateSignature,
   DEFAULT_EMAIL_SENDER_NAME,
   formatSenderFromHeader,
+  resolveAuthoritativeReplyTo,
+  resolveAuthoritativeSenderEmail,
+  resolveAuthoritativeSenderName,
 } from '@/services/email/corporate-signature';
 import { isSafeUuidQueryValue } from '@/lib/validation/uuid';
 
@@ -974,10 +977,15 @@ export class SupplierReplyService {
     }
 
     const env = getServerEnv();
-    const fromEmail = env.RESEND_FROM_EMAIL;
-    if (!fromEmail) {
-      throw new Error('RESEND_FROM_EMAIL is not configured.');
-    }
+    const { data: orgSettings } = await this.supabase
+      .from('email_automation_settings')
+      .select('sender_name, sender_email, reply_to_email')
+      .eq('organization_id', params.organizationId)
+      .maybeSingle();
+
+    const fromEmail = resolveAuthoritativeSenderEmail((orgSettings as any)?.sender_email || env.RESEND_FROM_EMAIL);
+    const replyToEmail = resolveAuthoritativeReplyTo((orgSettings as any)?.reply_to_email || env.RESEND_REPLY_TO);
+    const senderDisplayName = resolveAuthoritativeSenderName((orgSettings as any)?.sender_name);
 
     const sender = createResendSender();
     const idempotencyKey = `manual_reply:${params.replyId}:${Date.now()}`;
@@ -992,24 +1000,13 @@ export class SupplierReplyService {
       text: params.textBody.trim(),
     });
 
-    const { data: orgSettings } = await this.supabase
-      .from('email_automation_settings')
-      .select('sender_name, sender_email, reply_to_email')
-      .eq('organization_id', params.organizationId)
-      .maybeSingle();
-
-    const senderDisplayName =
-      String((orgSettings as any)?.sender_name || '').trim() || DEFAULT_EMAIL_SENDER_NAME;
-    const effectiveFrom = formatSenderFromHeader(
-      String((orgSettings as any)?.sender_email || fromEmail),
-      senderDisplayName
-    );
+    const effectiveFrom = formatSenderFromHeader(fromEmail, senderDisplayName);
 
     const result = await sender.send({
       organizationId: params.organizationId,
       to: toEmail,
       from: effectiveFrom,
-      replyTo: (orgSettings as any)?.reply_to_email || env.RESEND_REPLY_TO || fromEmail,
+      replyTo: replyToEmail,
       subject: params.subject.trim(),
       text: signedReply.text,
       html: signedReply.html,

@@ -10,6 +10,9 @@ import {
   applyOrgCorporateSignature,
   DEFAULT_EMAIL_SENDER_NAME,
   formatSenderFromHeader,
+  resolveAuthoritativeReplyTo,
+  resolveAuthoritativeSenderEmail,
+  resolveAuthoritativeSenderName,
 } from '@/services/email/corporate-signature';
 
 export async function POST(request: NextRequest) {
@@ -41,13 +44,14 @@ export async function POST(request: NextRequest) {
       .eq('organization_id', auth.organizationId)
       .maybeSingle();
 
-    const effectiveSenderName =
-      String((orgEmailSettings as any)?.sender_name || '').trim() || DEFAULT_EMAIL_SENDER_NAME;
-    const effectiveFromEmail =
-      String((orgEmailSettings as any)?.sender_email || env.RESEND_FROM_EMAIL || 'sales@rmrg.be').trim();
+    const effectiveSenderName = resolveAuthoritativeSenderName((orgEmailSettings as any)?.sender_name);
+    const effectiveFromEmail = resolveAuthoritativeSenderEmail(
+      (orgEmailSettings as any)?.sender_email || env.RESEND_FROM_EMAIL
+    );
     const effectiveFromHeader = formatSenderFromHeader(effectiveFromEmail, effectiveSenderName);
-    const effectiveReplyTo =
-      String((orgEmailSettings as any)?.reply_to_email || env.RESEND_REPLY_TO || 'sales@rmrg.be').trim();
+    const effectiveReplyTo = resolveAuthoritativeReplyTo(
+      (orgEmailSettings as any)?.reply_to_email || env.RESEND_REPLY_TO
+    );
 
     // --- TEST SEND WORKFLOW ---
     if (isTestSend) {

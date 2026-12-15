@@ -23,6 +23,9 @@ import {
   DEFAULT_EMAIL_SENDER_NAME,
   formatSenderFromHeader,
   getOrgCorporateSignatureConfig,
+  resolveAuthoritativeReplyTo,
+  resolveAuthoritativeSenderEmail,
+  resolveAuthoritativeSenderName,
 } from '@/services/email/corporate-signature';
 import {
   renderTemplateWithVariables,
@@ -160,9 +163,9 @@ export class EmailCampaignService {
 
     const row = (data as any) || {};
     return {
-      senderName: String(row.sender_name || DEFAULT_EMAIL_SENDER_NAME).trim() || DEFAULT_EMAIL_SENDER_NAME,
-      senderEmail: String(row.sender_email || env.RESEND_FROM_EMAIL || '').trim(),
-      replyTo: row.reply_to_email ? String(row.reply_to_email).trim() : (env.RESEND_REPLY_TO || null),
+      senderName: resolveAuthoritativeSenderName(row.sender_name),
+      senderEmail: resolveAuthoritativeSenderEmail(row.sender_email || env.RESEND_FROM_EMAIL),
+      replyTo: resolveAuthoritativeReplyTo(row.reply_to_email || env.RESEND_REPLY_TO),
       companySignature: String(row.company_signature || '').trim(),
       hourlySendLimit: Math.max(1, Number(row.hourly_send_limit ?? 1000)),
       paused: Boolean(row.paused),
@@ -695,7 +698,7 @@ export class EmailCampaignService {
     }
 
     const orgCfg = await this.getOrgEmailConfig(orgId);
-    const senderEmail = campaign.email_sender_address || orgCfg.senderEmail;
+    const senderEmail = resolveAuthoritativeSenderEmail(campaign.email_sender_address || orgCfg.senderEmail);
     if (!senderEmail || !isValidEmail(senderEmail)) {
       throw new Error('Verified Resend sender email is not configured. Please update Email Settings first.');
     }
@@ -834,9 +837,9 @@ export class EmailCampaignService {
       return result;
     }
 
-    const senderName = String(campaign.email_sender_name || orgCfg.senderName || DEFAULT_EMAIL_SENDER_NAME).trim();
-    const senderEmail = String(campaign.email_sender_address || orgCfg.senderEmail || '').trim();
-    const replyTo = campaign.email_reply_to || orgCfg.replyTo || null;
+    const senderName = resolveAuthoritativeSenderName(campaign.email_sender_name || orgCfg.senderName);
+    const senderEmail = resolveAuthoritativeSenderEmail(campaign.email_sender_address || orgCfg.senderEmail);
+    const replyTo = resolveAuthoritativeReplyTo(campaign.email_reply_to || orgCfg.replyTo);
     const { subjectTemplate, bodyTemplate, templateId, templateName, signature } = await this.resolveCampaignTemplate(campaign, orgId);
     const effectiveSignature = signature || orgCfg.companySignature || null;
     const preloadedCorpSigConfig = await getOrgCorporateSignatureConfig(orgId);
@@ -1426,9 +1429,9 @@ export class EmailCampaignService {
     }
 
     const orgCfg = await this.getOrgEmailConfig(orgId);
-    const senderName = (input.senderName || orgCfg.senderName || DEFAULT_EMAIL_SENDER_NAME).trim();
-    const senderEmail = (input.senderEmail || orgCfg.senderEmail || '').trim();
-    const replyTo = input.replyTo !== undefined ? input.replyTo : orgCfg.replyTo;
+    const senderName = resolveAuthoritativeSenderName(input.senderName || orgCfg.senderName);
+    const senderEmail = resolveAuthoritativeSenderEmail(input.senderEmail || orgCfg.senderEmail);
+    const replyTo = resolveAuthoritativeReplyTo(input.replyTo !== undefined ? input.replyTo : orgCfg.replyTo);
     const signature = input.signature !== undefined ? input.signature : orgCfg.companySignature;
 
     if (!senderEmail || !isValidEmail(senderEmail)) {

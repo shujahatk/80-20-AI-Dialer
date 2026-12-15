@@ -15,6 +15,8 @@ import {
 export {
   DEFAULT_CORPORATE_SIGNATURE_CONFIG,
   DEFAULT_EMAIL_SENDER_NAME,
+  DEFAULT_EMAIL_FROM_ADDRESS,
+  DEFAULT_EMAIL_REPLY_TO,
   DEFAULT_PRODUCTION_APP_URL,
   DEFAULT_SIGNATURE_BANNER_PATH,
   OFFICIAL_RM_LEGAL_DISCLAIMER,
@@ -22,6 +24,9 @@ export {
   applyCorporateSignature,
   extractEmailAddress,
   formatSenderFromHeader,
+  resolveAuthoritativeSenderName,
+  resolveAuthoritativeSenderEmail,
+  resolveAuthoritativeReplyTo,
   mergeCorporateSignatureConfig,
   renderCorporateSignatureHtml,
   renderCorporateSignatureText,

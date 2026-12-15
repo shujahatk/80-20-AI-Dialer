@@ -123,7 +123,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     'Dear {{contact_name}},\n\nThank you for speaking with our commercial desk today regarding {{material_interest}}.\n\nAs discussed on our call, we have noted your requirement for {{estimated_volume}} and prepared our technical specifications and commercial terms for {{company_name}}.\n\nPlease reply with your preferred delivery schedule so we can finalize your formal quotation.'
   );
   const [companySignature, setCompanySignature] = useState(
-    'RM Global Materials — Commercial Desk | sales@rmrg.be'
+    'RM Group — Raw Materials Recycling BVBA | ubaid@rmrg.be'
   );
   const [showEmailPreview, setShowEmailPreview] = useState(false);
 
@@ -237,9 +237,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
             }
           }
           if (settingsJson.success && settingsJson.data) {
-            setEmailSenderName(settingsJson.data.sender_name || 'RM GROUP');
-            setEmailSenderAddress(settingsJson.data.sender_email || '');
-            setEmailReplyTo(settingsJson.data.reply_to_email || '');
+            setEmailSenderName(settingsJson.data.sender_name || 'RM Group');
+            setEmailSenderAddress(settingsJson.data.sender_email || 'ubaid@rmrg.be');
+            setEmailReplyTo(settingsJson.data.reply_to_email || 'ubaid@rmrg.be');
             if (settingsJson.data.company_signature) {
               setCompanySignature(settingsJson.data.company_signature);
             }
@@ -1275,7 +1275,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                           type="email"
                           value={emailSenderAddress}
                           onChange={(e) => setEmailSenderAddress(e.target.value)}
-                          placeholder="sales@rmrg.be"
+                          placeholder="ubaid@rmrg.be"
                           className="h-8 rounded-md border border-border bg-surface px-2.5 text-[12px] text-on-surface focus:border-primary focus:outline-none"
                         />
                       </div>
