@@ -23,13 +23,14 @@ import { MaterialOpportunityScoringService, parseMetricTonsFromText } from '@/se
 import { createResendSender } from '@/services/email/resend';
 import { isResendError } from '@/services/email/engine';
 import {
-  applyOrgCorporateSignature,
   DEFAULT_EMAIL_SENDER_NAME,
   formatSenderFromHeader,
+  getOrgCorporateSignatureConfig,
   resolveAuthoritativeReplyTo,
   resolveAuthoritativeSenderEmail,
   resolveAuthoritativeSenderName,
 } from '@/services/email/corporate-signature';
+import { renderOutgoingEmail } from '@/services/email/email-renderer';
 import { isSafeUuidQueryValue } from '@/lib/validation/uuid';
 
 export const SUPPLIER_REPLY_CLASSIFICATIONS = [
@@ -989,15 +990,14 @@ export class SupplierReplyService {
 
     const sender = createResendSender();
     const idempotencyKey = `manual_reply:${params.replyId}:${Date.now()}`;
-    const htmlBody = params.textBody
-      .split(/\n{2,}/)
-      .map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br />')}</p>`)
-      .join('\n');
-
-    const signedReply = await applyOrgCorporateSignature({
-      organizationId: params.organizationId,
-      html: htmlBody,
-      text: params.textBody.trim(),
+    const appUrl = (env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
+    const corpSigConfig = await getOrgCorporateSignatureConfig(params.organizationId);
+    const signedReply = renderOutgoingEmail({
+      subject: params.subject,
+      markdownOrText: params.textBody.trim(),
+      corporateSignature: corpSigConfig,
+      appUrl,
+      wrapDocument: true,
     });
 
     const effectiveFrom = formatSenderFromHeader(fromEmail, senderDisplayName);

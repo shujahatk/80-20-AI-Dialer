@@ -3,14 +3,15 @@ import { getServerEnv } from '@/lib/env';
 import type { ResendSender, ResendSendInput, ResendSendResult } from './engine';
 import type { ResendDeliveryNotice } from './delivery';
 import {
-  applyOrgCorporateSignature,
   DEFAULT_EMAIL_SENDER_NAME,
   extractEmailAddress,
   formatSenderFromHeader,
+  getOrgCorporateSignatureConfig,
   resolveAuthoritativeReplyTo,
   resolveAuthoritativeSenderEmail,
   resolveAuthoritativeSenderName,
 } from './corporate-signature';
+import { EmailRenderError, renderOutgoingEmail } from './email-renderer';
 
 export function verifyResendWebhook(
   rawBody: string,
@@ -68,11 +69,26 @@ export function createResendSender(): ResendSender {
       if (!apiKey || apiKey.includes('mock') || apiKey.includes('your-')) {
         return { ok: false, retryable: true, error: 'Resend is not configured.' };
       }
-      const signed = await applyOrgCorporateSignature({
-        organizationId: input.organizationId,
-        html: input.html,
-        text: input.text,
-      });
+      const appUrl = (env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
+      const corpSigConfig = await getOrgCorporateSignatureConfig(input.organizationId);
+      let renderedPayload: { html: string; text: string };
+      try {
+        renderedPayload = renderOutgoingEmail({
+          subject: input.subject,
+          markdownOrText: input.text,
+          html: input.html,
+          corporateSignature: corpSigConfig,
+          appUrl,
+          wrapDocument: true,
+        });
+      } catch (renderErr) {
+        const msg =
+          renderErr instanceof EmailRenderError
+            ? `Email rendering blocked (${renderErr.code}): ${renderErr.message}`
+            : `Email rendering failed: ${renderErr instanceof Error ? renderErr.message : String(renderErr)}`;
+        console.error('[ResendSender] Refusing to send unrendered/malformed email:', msg);
+        return { ok: false, retryable: false, error: msg };
+      }
 
       const rawFromMatch = input.from.match(/^([^<]+)<[^>]+>$/);
       const rawDisplayName = rawFromMatch ? rawFromMatch[1].trim() : DEFAULT_EMAIL_SENDER_NAME;
@@ -100,8 +116,8 @@ export function createResendSender(): ResendSender {
             from: normalizedFrom,
             to: [input.to],
             subject: input.subject,
-            html: signed.html,
-            text: signed.text,
+            html: renderedPayload.html,
+            text: renderedPayload.text,
             reply_to: authoritativeReplyTo,
             attachments: input.attachments && input.attachments.length > 0 ? input.attachments : undefined,
             headers: {

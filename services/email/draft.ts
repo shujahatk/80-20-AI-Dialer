@@ -2,10 +2,13 @@ import { z } from 'zod';
 import type { EmailCategory, EmailDraft, FollowUpCall, QualificationResult } from './types';
 import { ClaudeResponseError, transcriptText, type ClaudeJsonClient } from './qualification';
 import {
-  applyCorporateSignature,
   DEFAULT_CORPORATE_SIGNATURE_CONFIG,
   type CorporateSignatureConfig,
 } from './corporate-signature-renderer';
+import {
+  markdownToEmailHtmlFragment,
+  renderOutgoingEmail,
+} from './email-renderer';
 
 const draftSchema = z.object({
   subject: z.string().min(8).max(120),
@@ -74,19 +77,10 @@ export function buildDraftUserMessage(
   });
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 export function textToHtml(text: string): string {
-  return text
-    .split(/\n{2,}/)
-    .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
-    .join('');
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return '';
+  return markdownToEmailHtmlFragment(trimmed);
 }
 
 export function appendFooter(
@@ -96,22 +90,17 @@ export function appendFooter(
   unsubscribeUrl: string,
   options?: { corporateSignature?: CorporateSignatureConfig | null; appUrl?: string | null }
 ): { textBody: string; htmlBody: string } {
-  const trimmedText = text.trim();
-  const alreadySigned = senderName && trimmedText.toLowerCase().endsWith(senderName.trim().toLowerCase());
-  const baseText = alreadySigned || !senderName ? trimmedText : `${trimmedText}\n\n${senderName}`;
-  const baseHtml = alreadySigned || !senderName ? html : `${html}<p>${escapeHtml(senderName)}</p>`;
-
   const sigConfig = options?.corporateSignature !== undefined ? options.corporateSignature : DEFAULT_CORPORATE_SIGNATURE_CONFIG;
-  const withCorpSig = applyCorporateSignature({
-    html: baseHtml,
-    text: baseText,
-    config: sigConfig,
+  const rendered = renderOutgoingEmail({
+    markdownOrText: text,
+    html,
+    senderName,
+    unsubscribeUrl,
+    corporateSignature: sigConfig,
     appUrl: options?.appUrl,
+    wrapDocument: true,
   });
-
-  const textBody = `${withCorpSig.text}\n\nIf you no longer want these emails, unsubscribe: ${unsubscribeUrl}`;
-  const htmlBody = `${withCorpSig.html}<p style="margin-top:12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#64748b;">If you no longer want these emails, <a href="${escapeHtml(unsubscribeUrl)}" style="color:#475569;">unsubscribe</a>.</p>`;
-  return { textBody, htmlBody };
+  return { textBody: rendered.text, htmlBody: rendered.html };
 }
 
 export type ValidateDraftSuccess = { ok: true; draft: EmailDraft };

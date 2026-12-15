@@ -1,3 +1,9 @@
+import {
+  escapeDynamicTemplateValue,
+  markdownToEmailHtmlFragment,
+  markdownToPlainText,
+} from './email-renderer';
+
 export type OutcomeTemplateKey = 'no_answer' | 'qualified' | 'rejected';
 
 export const RM_GROUP_FOLLOWUP_TEMPLATE_VERSION = 'rm-group-sourcing-v1';
@@ -277,42 +283,29 @@ export function validateRenderedEmail(subject: string, textBody: string): { vali
   return { valid: true };
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function formatInlineMarkdownToHtml(text: string): string {
-  return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-}
-
-function stripInlineMarkdown(text: string): string {
-  return text.replace(/\*\*(.+?)\*\*/g, '$1');
-}
-
 export function renderOutcomeEmailTemplate(
   template: OutcomeEmailTemplate,
   lead: TemplateLeadContext,
   fallbackSignature?: string | null
 ): { subject: string; textBody: string; htmlBody: string; templateVersion: string } {
   const resolvedFirstName = resolveLeadFirstName(lead);
-  const firstName = resolvedFirstName || 'Sir or Madam';
-  const lastName = (lead.lastName || '').trim() || (lead.fullName || '').trim().split(/\s+/).slice(1).join(' ') || '';
-  const contactName = resolvedFirstName
-    ? `${resolvedFirstName}${lastName ? ` ${lastName}` : ''}`.trim()
-    : 'Sir or Madam';
-  const companyName = (lead.companyName || '').trim() || 'your company';
-  const senderName = (fallbackSignature || 'RM GROUP').trim() || 'RM GROUP';
-  const city = (lead.city || '').trim();
-  const state = (lead.state || '').trim();
+  const firstName = escapeDynamicTemplateValue(resolvedFirstName || 'Sir or Madam');
+  const lastName = escapeDynamicTemplateValue(
+    (lead.lastName || '').trim() || (lead.fullName || '').trim().split(/\s+/).slice(1).join(' ') || ''
+  );
+  const contactName = escapeDynamicTemplateValue(
+    resolvedFirstName ? `${resolvedFirstName}${lastName ? ` ${lastName}` : ''}`.trim() : 'Sir or Madam'
+  );
+  const companyName = escapeDynamicTemplateValue((lead.companyName || '').trim() || 'your company');
+  const senderName = escapeDynamicTemplateValue((fallbackSignature || 'RM Group').trim() || 'RM Group');
+  const city = escapeDynamicTemplateValue((lead.city || '').trim());
+  const state = escapeDynamicTemplateValue((lead.state || '').trim());
   const location = [city, state].filter(Boolean).join(', ') || 'your area';
-  const material = (lead.materialInterest || '').trim() || 'our commercial solutions';
-  const volume = (lead.estimatedVolume || '').trim() || 'discussed requirements';
-  const nextSteps = (lead.nextSteps || '').trim() || 'sharing details and scheduling a follow-up';
+  const material = escapeDynamicTemplateValue((lead.materialInterest || '').trim() || 'our commercial solutions');
+  const volume = escapeDynamicTemplateValue((lead.estimatedVolume || '').trim() || 'discussed requirements');
+  const nextSteps = escapeDynamicTemplateValue(
+    (lead.nextSteps || '').trim() || 'sharing details and scheduling a follow-up'
+  );
 
   const replaceVars = (input: string) => {
     let out = input;
@@ -328,16 +321,16 @@ export function renderOutcomeEmailTemplate(
       .replace(/\{\{\s*last_name\s*\}\}/gi, lastName)
       .replace(/\{\{\s*contact_name\s*\}\}/gi, contactName)
       .replace(/\{\{\s*name\s*\}\}/gi, contactName)
-      .replace(/\{\{\s*title\s*\}\}/gi, (lead.title || '').trim())
-      .replace(/\{\{\s*job_title\s*\}\}/gi, (lead.title || '').trim())
+      .replace(/\{\{\s*title\s*\}\}/gi, escapeDynamicTemplateValue((lead.title || '').trim()))
+      .replace(/\{\{\s*job_title\s*\}\}/gi, escapeDynamicTemplateValue((lead.title || '').trim()))
       .replace(/\{\{\s*company_name\s*\}\}/gi, companyName)
       .replace(/\{\{\s*company\s*\}\}/gi, companyName)
       .replace(/\{\{\s*sender_name\s*\}\}/gi, senderName)
-      .replace(/\{\{\s*website\s*\}\}/gi, (lead.website || '').trim())
+      .replace(/\{\{\s*website\s*\}\}/gi, escapeDynamicTemplateValue((lead.website || '').trim()))
       .replace(/\{\{\s*city\s*\}\}/gi, city)
       .replace(/\{\{\s*state\s*\}\}/gi, state)
       .replace(/\{\{\s*location\s*\}\}/gi, location)
-      .replace(/\{\{\s*email\s*\}\}/gi, (lead.email || '').trim())
+      .replace(/\{\{\s*email\s*\}\}/gi, escapeDynamicTemplateValue((lead.email || '').trim()))
       .replace(/\{\{\s*material_interest\s*\}\}/gi, material)
       .replace(/\{\{\s*product_interest\s*\}\}/gi, material)
       .replace(/\{\{\s*estimated_volume\s*\}\}/gi, volume)
@@ -345,26 +338,13 @@ export function renderOutcomeEmailTemplate(
       .replace(/\{\{\s*next_steps\s*\}\}/gi, nextSteps);
   };
 
-  const subject = replaceVars(template.subject).trim();
+  const subject = replaceVars(template.subject).replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
   const bodyWithVars = replaceVars(template.body).trim();
   const sig = (template.signature ?? fallbackSignature ?? '').trim();
   const rawCombined = sig && !bodyWithVars.endsWith(sig) ? `${bodyWithVars}\n\n${replaceVars(sig)}` : bodyWithVars;
 
-  const textBody = stripInlineMarkdown(rawCombined);
-
-  const htmlBlocks = rawCombined.split(/\n{2,}/).map((block) => {
-    const lines = block.split('\n');
-    const isBulletList = lines.every((l) => l.trim().startsWith('- '));
-    if (isBulletList) {
-      const items = lines
-        .map((l) => `<li>${formatInlineMarkdownToHtml(l.trim().slice(2))}</li>`)
-        .join('');
-      return `<ul>${items}</ul>`;
-    }
-    return `<p>${lines.map((l) => formatInlineMarkdownToHtml(l)).join('<br />')}</p>`;
-  });
-
-  const htmlBody = htmlBlocks.join('\n');
+  const textBody = rawCombined ? markdownToPlainText(rawCombined) : '';
+  const htmlBody = rawCombined ? markdownToEmailHtmlFragment(rawCombined) : '';
 
   return {
     subject,

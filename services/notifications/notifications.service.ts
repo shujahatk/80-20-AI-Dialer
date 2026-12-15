@@ -14,12 +14,14 @@ import { formatLeadLocalTime } from '@/lib/telephony/timezone';
 import { getCanonicalOutcomeMeta, type CanonicalOutcomeCode } from '@/lib/telephony/canonical-outcomes';
 import { textToHtml } from '@/services/email/draft';
 import {
-  applyOrgCorporateSignature,
   DEFAULT_EMAIL_SENDER_NAME,
   formatSenderFromHeader,
+  getOrgCorporateSignatureConfig,
   resolveAuthoritativeReplyTo,
   resolveAuthoritativeSenderEmail,
 } from '@/services/email/corporate-signature';
+import { renderOutgoingEmail } from '@/services/email/email-renderer';
+import { createResendSender } from '@/services/email/resend';
 
 export interface NotificationRecord {
   id: string;
@@ -283,29 +285,37 @@ export class NotificationsService {
 
     try {
       const baseText = lines.join('\n');
-      const baseHtml = textToHtml(baseText);
-      const signedAlert = await applyOrgCorporateSignature({
-        organizationId: params.organizationId,
-        html: baseHtml,
-        text: baseText,
+      const corpSigConfig = await getOrgCorporateSignatureConfig(params.organizationId);
+      const renderedAlert = renderOutgoingEmail({
+        subject,
+        markdownOrText: baseText,
+        corporateSignature: corpSigConfig,
+        appUrl,
+        wrapDocument: true,
       });
 
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${env.RESEND_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: formatSenderFromHeader(resolveAuthoritativeSenderEmail(env.RESEND_FROM_EMAIL), DEFAULT_EMAIL_SENDER_NAME),
-          reply_to: resolveAuthoritativeReplyTo(env.RESEND_REPLY_TO),
-          to: recipients,
-          subject,
-          html: signedAlert.html,
-          text: signedAlert.text,
-        }),
-      });
-      return { emailed: res.ok, recipients };
+      const sender = createResendSender();
+      const fromHeader = formatSenderFromHeader(
+        resolveAuthoritativeSenderEmail(env.RESEND_FROM_EMAIL),
+        DEFAULT_EMAIL_SENDER_NAME
+      );
+      const replyTo = resolveAuthoritativeReplyTo(env.RESEND_REPLY_TO);
+      const sendResults = await Promise.all(
+        recipients.map((recipient, idx) =>
+          sender.send({
+            organizationId: params.organizationId,
+            to: recipient,
+            from: fromHeader,
+            replyTo,
+            subject,
+            html: renderedAlert.html,
+            text: renderedAlert.text,
+            idempotencyKey: `notif:${params.organizationId}:${params.callId}:${idx}`,
+            unsubscribeUrl: `${appUrl}/settings`,
+          })
+        )
+      );
+      return { emailed: sendResults.some((r) => r.ok), recipients };
     } catch {
       return { emailed: false, recipients };
     }

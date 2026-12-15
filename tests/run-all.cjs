@@ -42,6 +42,7 @@ const suites = [
   { name: 'Continuous Campaign Execution, Timezone, DST & Destination Compliance Suite', file: path.join(__dirname, 'test-continuous-execution-and-calling-hours.cjs') },
   { name: 'Complete Email Delivery, Campaign Reliability & Performance Suite (14 Scenarios)', file: path.join(__dirname, 'test-email-delivery-reliability-performance.cjs') },
   { name: 'Immediate Event-Driven Post-Call Follow-Up Email Suite (14 Scenarios)', file: path.join(__dirname, 'test-immediate-post-call-followup.cjs') },
+  { name: 'Global Email Formatting, Markdown Rendering & Sanitization Suite (13 Scenarios)', file: path.join(__dirname, 'test-email-formatting-and-rendering.cjs') },
 ];
 
 let allPassed = true;

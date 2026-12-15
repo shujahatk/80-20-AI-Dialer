@@ -7,13 +7,14 @@ import { createUnsubscribeToken } from '@/services/email/unsubscribe-token';
 import { validateRenderedEmail } from '@/services/email/outcome-templates';
 import { textToHtml } from '@/services/email/draft';
 import {
-  applyOrgCorporateSignature,
   DEFAULT_EMAIL_SENDER_NAME,
   formatSenderFromHeader,
+  getOrgCorporateSignatureConfig,
   resolveAuthoritativeReplyTo,
   resolveAuthoritativeSenderEmail,
   resolveAuthoritativeSenderName,
 } from '@/services/email/corporate-signature';
+import { EmailRenderError, renderOutgoingEmail } from '@/services/email/email-renderer';
 
 export async function POST(request: NextRequest) {
   const auth = await authenticateRequest(request, {
@@ -66,14 +67,25 @@ export async function POST(request: NextRequest) {
       const sampleEmail = Array.isArray(emails) && emails.length > 0 ? emails[0] : null;
       const testSubject = sampleEmail?.subject
         ? `[TEST] ${sampleEmail.subject}`
-        : `[TEST] Commercial Trading Preview from RM GROUP`;
+        : `[TEST] Commercial Trading Preview from RM Group`;
       const testText = sampleEmail?.textBody || 'This is a test preview from RM 80/20 AI Dialer Email Workspace.';
-      const testHtml = sampleEmail?.htmlBody || textToHtml(testText);
-      const signedTest = await applyOrgCorporateSignature({
-        organizationId: auth.organizationId,
-        html: testHtml,
-        text: testText,
-      });
+      const appUrl = (env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
+      const corpSigConfig = await getOrgCorporateSignatureConfig(auth.organizationId);
+      let signedTest: { html: string; text: string };
+      try {
+        signedTest = renderOutgoingEmail({
+          subject: testSubject,
+          markdownOrText: testText,
+          html: sampleEmail?.htmlBody || null,
+          corporateSignature: corpSigConfig,
+          appUrl,
+          wrapDocument: true,
+        });
+      } catch (renderErr) {
+        const msg = renderErr instanceof Error ? renderErr.message : String(renderErr);
+        console.error('[API /api/email/send] Test email rendering failed:', msg);
+        return NextResponse.json({ success: false, error: `Email rendering failed: ${msg}` }, { status: 400 });
+      }
 
       const sendResult = await sender.send({
         organizationId: auth.organizationId,
@@ -180,16 +192,34 @@ export async function POST(request: NextRequest) {
       );
       const unsubUrl = `${env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL}/api/email/unsubscribe?token=${unsubToken}`;
 
-      // Apply centralized global corporate signature + unsubscribe footer
+      // Render Markdown -> sanitized email HTML + clean plain-text alternative + corporate signature + unsubscribe footer
       const baseText = item.textBody.trim();
-      const baseHtml = item.htmlBody ? item.htmlBody : textToHtml(baseText);
-      const signedManual = await applyOrgCorporateSignature({
-        organizationId: auth.organizationId,
-        html: baseHtml,
-        text: baseText,
-      });
-      const textWithFooter = `${signedManual.text}\n\nIf you prefer not to receive commercial emails: ${unsubUrl}`;
-      const htmlWithFooter = `${signedManual.html}<p style="margin-top:12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#64748b;">To unsubscribe from future commercial emails, click <a href="${unsubUrl}" style="color:#475569;">here</a>.</p>`;
+      const appUrl = (env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
+      const corpSigConfig = await getOrgCorporateSignatureConfig(auth.organizationId);
+      let htmlWithFooter: string;
+      let textWithFooter: string;
+      try {
+        const renderedManual = renderOutgoingEmail({
+          subject: item.subject,
+          markdownOrText: baseText,
+          html: item.htmlBody || null,
+          unsubscribeUrl: unsubUrl,
+          corporateSignature: corpSigConfig,
+          appUrl,
+          wrapDocument: true,
+        });
+        htmlWithFooter = renderedManual.html;
+        textWithFooter = renderedManual.text;
+      } catch (renderErr) {
+        const errMsg =
+          renderErr instanceof EmailRenderError
+            ? `Email rendering blocked (${renderErr.code}): ${renderErr.message}`
+            : `Email rendering failed: ${renderErr instanceof Error ? renderErr.message : String(renderErr)}`;
+        console.error('[API /api/email/send] Refusing to send unrendered email:', errMsg);
+        failedCount++;
+        errors.push(`${recipient}: ${errMsg}`);
+        continue;
+      }
 
       const callId = callMap.get(item.leadId);
 

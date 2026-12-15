@@ -17,6 +17,7 @@ import { getServerEnv } from '@/lib/env';
 import { createResendSender } from '@/services/email/resend';
 import { isValidEmail, normalizeEmail } from '@/services/email/eligibility';
 import { appendFooter } from '@/services/email/draft';
+import { EmailRenderError, renderOutgoingEmail } from '@/services/email/email-renderer';
 import { createUnsubscribeToken } from '@/services/email/unsubscribe-token';
 import {
   applyCorporateSignature,
@@ -370,7 +371,7 @@ export class EmailCampaignService {
       return { status: 'failed', error: reason };
     }
 
-    // 7. Build unsubscribe URL, corporate signature & footer
+    // 7. Build unsubscribe URL, centralized Markdown-to-HTML rendering, corporate signature & footer
     const appUrl = (env.PUBLIC_URL || env.NEXT_PUBLIC_APP_URL || 'https://80-20-ai-dialer.vercel.app').replace(/\/$/, '');
     const unsubSecret = env.EMAIL_UNSUBSCRIBE_SECRET || env.SUPABASE_SERVICE_ROLE_KEY || 'rm-unsubscribe-secret';
     const token = createUnsubscribeToken(
@@ -380,10 +381,25 @@ export class EmailCampaignService {
     );
     const unsubscribeUrl = `${appUrl}/api/email/unsubscribe?token=${token}`;
     const corpSigConfig = input.corporateSignatureConfig ?? (await getOrgCorporateSignatureConfig(input.organizationId));
-    const finalBodies = appendFooter(rendered.textBody, rendered.htmlBody, input.senderName, unsubscribeUrl, {
-      corporateSignature: corpSigConfig,
-      appUrl,
-    });
+    let finalBodies: { textBody: string; htmlBody: string };
+    try {
+      finalBodies = appendFooter(rendered.textBody, rendered.htmlBody, input.senderName, unsubscribeUrl, {
+        corporateSignature: corpSigConfig,
+        appUrl,
+      });
+    } catch (renderErr) {
+      const renderReason =
+        renderErr instanceof EmailRenderError
+          ? `Blocked: Email rendering failed (${renderErr.code}): ${renderErr.message}`
+          : `Blocked: Email rendering failed: ${renderErr instanceof Error ? renderErr.message : String(renderErr)}`;
+      console.error('[EmailCampaignService] Refusing to send unrendered email:', renderReason);
+      await this.updateEnrollmentEmailState(input.enrollmentId, {
+        email_status: 'failed',
+        email_attempts: attempts,
+        email_last_error: renderReason,
+      });
+      return { status: 'failed', error: renderReason };
+    }
     const fromHeader = formatFromHeader(input.senderName, input.senderEmail);
 
     // 8. Mark enrollment as sending
@@ -1508,12 +1524,21 @@ export class EmailCampaignService {
     const fromHeader = formatFromHeader(senderName, senderEmail);
     const idempotencyKey = `test_email:${orgId}:${Date.now()}`;
     const corpSigConfig = await getOrgCorporateSignatureConfig(orgId);
-    const signedTest = applyCorporateSignature({
-      html: rendered.htmlBody,
-      text: rendered.textBody,
-      config: corpSigConfig,
-      appUrl,
-    });
+    let signedTest: { html: string; text: string };
+    try {
+      signedTest = renderOutgoingEmail({
+        subject: rendered.subject,
+        markdownOrText: rendered.textBody,
+        html: rendered.htmlBody,
+        corporateSignature: corpSigConfig,
+        appUrl,
+        wrapDocument: true,
+      });
+    } catch (renderErr) {
+      const errMsg = renderErr instanceof Error ? renderErr.message : String(renderErr);
+      console.error('[EmailCampaignService] Test email rendering failed:', errMsg);
+      return { ok: false, renderedSubject: rendered.subject, error: `Email rendering failed: ${errMsg}` };
+    }
     const res = await sender.send({
       organizationId: orgId,
       to: normalizedTo,

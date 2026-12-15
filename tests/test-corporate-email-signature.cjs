@@ -430,13 +430,14 @@ async function run() {
 
   await test('10. Centralized wiring covers every outgoing email pathway, API route, migration, and Settings UI', () => {
     const mustContain = [
-      ['services/email/resend.ts', 'applyOrgCorporateSignature'],
+      ['services/email/email-renderer.ts', 'applyCorporateSignature'],
+      ['services/email/resend.ts', 'renderOutgoingEmail'],
       ['services/email/engine.ts', 'getOrgCorporateSignatureConfig'],
-      ['services/email/draft.ts', 'applyCorporateSignature'],
-      ['services/email/email-campaign.service.ts', 'applyCorporateSignature'],
-      ['app/api/email/send/route.ts', 'applyOrgCorporateSignature'],
-      ['services/email/inbound-reply.service.ts', 'applyOrgCorporateSignature'],
-      ['services/notifications/notifications.service.ts', 'applyOrgCorporateSignature'],
+      ['services/email/draft.ts', 'renderOutgoingEmail'],
+      ['services/email/email-campaign.service.ts', 'renderOutgoingEmail'],
+      ['app/api/email/send/route.ts', 'renderOutgoingEmail'],
+      ['services/email/inbound-reply.service.ts', 'renderOutgoingEmail'],
+      ['services/notifications/notifications.service.ts', 'renderOutgoingEmail'],
       ['app/api/email/signature/route.ts', 'restore_default'],
       ['app/api/email/signature/route.ts', 'saveOrgCorporateSignatureConfig'],
       ['app/api/email/settings/route.ts', 'corporateSignature'],

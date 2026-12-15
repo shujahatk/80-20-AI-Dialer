@@ -585,7 +585,7 @@ async function main() {
     assert.ok(rendered.textBody.startsWith('Dear Hendrik,'));
     assert.strictEqual(rendered.textBody.includes('{{'), false);
     assert.ok(rendered.htmlBody.includes('<strong>Plastic film rolls:</strong>'));
-    assert.ok(rendered.htmlBody.includes('<ul>'));
+    assert.ok(/<ul\b/i.test(rendered.htmlBody));
     assert.ok(rendered.textBody.trim().endsWith('RM Group'));
     assert.strictEqual(rendered.textBody.trim().endsWith('Hendrik'), false);
   });

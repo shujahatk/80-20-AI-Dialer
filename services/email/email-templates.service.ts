@@ -8,7 +8,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/supabase/types';
-import { textToHtml } from '@/services/email/draft';
+import {
+  escapeDynamicTemplateValue,
+  markdownToEmailHtmlFragment,
+  markdownToPlainText,
+} from '@/services/email/email-renderer';
 import { RM_GROUP_FOLLOWUP_SUBJECT, RM_GROUP_FOLLOWUP_BODY } from '@/services/email/outcome-templates';
 
 export const SUPPORTED_TEMPLATE_VARIABLES = [
@@ -119,16 +123,16 @@ export function renderTemplateWithVariables(
   if (!safeCompany) warnings.push('Company name missing; using neutral phrasing.');
 
   const map: Record<string, string> = {
-    first_name: safeFirst,
-    lead_first_name: safeFirst,
-    last_name: safeLast,
-    full_name: safeFull,
-    contact_name: safeFull || safeFirst,
-    company_name: safeCompany,
-    company: safeCompany,
-    email: safeEmail,
-    phone: safePhone,
-    sender_name: safeSender,
+    first_name: escapeDynamicTemplateValue(safeFirst),
+    lead_first_name: escapeDynamicTemplateValue(safeFirst),
+    last_name: escapeDynamicTemplateValue(safeLast),
+    full_name: escapeDynamicTemplateValue(safeFull),
+    contact_name: escapeDynamicTemplateValue(safeFull || safeFirst),
+    company_name: escapeDynamicTemplateValue(safeCompany),
+    company: escapeDynamicTemplateValue(safeCompany),
+    email: escapeDynamicTemplateValue(safeEmail),
+    phone: escapeDynamicTemplateValue(safePhone),
+    sender_name: escapeDynamicTemplateValue(safeSender),
   };
 
   const replaceInString = (input: string): string => {
@@ -170,23 +174,26 @@ export function renderTemplateWithVariables(
     return out;
   };
 
-  const subject = replaceInString(subjectTemplate);
-  let textBody = replaceInString(bodyTemplate);
+  const subject = replaceInString(subjectTemplate).replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  let rawMarkdownBody = replaceInString(bodyTemplate);
   const sig = cleanValue(signature);
-  if (sig && !textBody.toLowerCase().includes(sig.toLowerCase().slice(0, 20))) {
-    textBody = `${textBody}\n\n${sig}`;
+  if (sig && !rawMarkdownBody.toLowerCase().includes(sig.toLowerCase().slice(0, 20))) {
+    rawMarkdownBody = `${rawMarkdownBody}\n\n${sig}`;
   }
 
   const unresolvedTags = [
     ...findUnresolvedPlaceholders(subject),
-    ...findUnresolvedPlaceholders(textBody),
+    ...findUnresolvedPlaceholders(rawMarkdownBody),
   ];
+
+  const htmlBody = rawMarkdownBody ? markdownToEmailHtmlFragment(rawMarkdownBody) : '';
+  const textBody = rawMarkdownBody ? markdownToPlainText(rawMarkdownBody) : '';
 
   return {
     subject,
     textBody,
-    htmlBody: textToHtml(textBody),
-    valid: unresolvedTags.length === 0 && subject.length > 0 && textBody.length > 0,
+    htmlBody,
+    valid: unresolvedTags.length === 0 && subject.length > 0 && textBody.length > 0 && htmlBody.length > 0,
     unresolvedTags: Array.from(new Set(unresolvedTags)),
     warnings,
   };
@@ -286,7 +293,7 @@ export class EmailTemplatesService {
         category: (input.category || 'general').trim(),
         subject,
         body_text: bodyText,
-        body_html: input.bodyHtml || textToHtml(bodyText),
+        body_html: input.bodyHtml || markdownToEmailHtmlFragment(bodyText),
         is_default: Boolean(input.isDefault),
         is_active: input.isActive !== false,
         created_by: input.createdBy || null,
@@ -329,7 +336,7 @@ export class EmailTemplatesService {
     if (patch.subject !== undefined) payload.subject = patch.subject.trim();
     if (patch.bodyText !== undefined) {
       payload.body_text = patch.bodyText.trim();
-      payload.body_html = patch.bodyHtml || textToHtml(patch.bodyText.trim());
+      payload.body_html = patch.bodyHtml || markdownToEmailHtmlFragment(patch.bodyText.trim());
     }
     if (patch.isDefault !== undefined) payload.is_default = patch.isDefault;
     if (patch.isActive !== undefined) payload.is_active = patch.isActive;
