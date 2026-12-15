@@ -922,15 +922,19 @@ export class CampaignsService {
       };
     }
 
-    // 1. Enforce 100-lead maximum campaign capacity limit
+    // 1. Support large-scale campaigns (up to 10,000 leads per campaign — progressive batched enrollment)
+    const MAX_CAMPAIGN_LEADS = 10_000;
     const currentEnrolledCount = await this.repo.getEnrolledCount(campaignId);
-    if (currentEnrolledCount >= 100) {
+    if (currentEnrolledCount >= MAX_CAMPAIGN_LEADS) {
       throw new Error(
-        `Cannot enroll leads: Campaign "${campaign.name}" has reached its maximum capacity of 100 leads (Current: ${currentEnrolledCount}).`
+        `Cannot enroll leads: Campaign "${campaign.name}" has reached its maximum capacity of ${MAX_CAMPAIGN_LEADS} leads (Current: ${currentEnrolledCount}).`
       );
     }
 
-    const availableSlots = Math.max(0, 100 - currentEnrolledCount);
+    const availableSlots = Math.max(0, MAX_CAMPAIGN_LEADS - currentEnrolledCount);
+    const campaignType = String((campaign as any).campaign_type || (campaign as any).campaignType || 'calling');
+    const isEmailOnlyCampaign = campaignType === 'email';
+    const isCombinedCampaign = campaignType === 'combined';
 
     let validLeadIdsToAdd: string[] = [];
     let skipped = 0;
@@ -954,7 +958,13 @@ export class CampaignsService {
           dncProtected++;
           continue;
         }
-        if (!lead.phone || lead.phone.trim().length < 7) {
+        const hasPhone = Boolean(lead.phone && lead.phone.trim().length >= 7);
+        const hasEmail = Boolean((lead as any).email && String((lead as any).email).includes('@'));
+        if (!isEmailOnlyCampaign && !isCombinedCampaign && !hasPhone) {
+          invalid++;
+          continue;
+        }
+        if (isCombinedCampaign && !hasPhone && !hasEmail) {
           invalid++;
           continue;
         }
@@ -965,65 +975,37 @@ export class CampaignsService {
         validLeadIdsToAdd.push(id);
       }
     } else {
-      // First attempt the atomic database RPC if available
-      try {
-        const { data: rpcData, error: rpcError } = await this.supabase.rpc('enroll_leads_in_campaign', {
-          p_campaign_id: campaignId,
-          p_lead_ids: leadIds,
-          p_actor_id: actorId || null,
-        } as any);
-
-        if (!rpcError && rpcData && typeof rpcData === 'object') {
-          const res = rpcData as Record<string, unknown>;
-          const added = Number(res.enrolled_count ?? 0);
-          const skippedDuplicate = Number(res.skipped_duplicate ?? 0);
-          const skippedDnc = Number(res.skipped_dnc ?? 0);
-          const skippedInvalid = Number(res.skipped_invalid ?? 0);
-          const skippedCapacity = Number(res.skipped_capacity ?? 0);
-
-          await this.logEvent(campaignId, orgId, 'campaign.leads_enrolled', {
-            added,
-            dncProtected: skippedDnc,
-            invalid: skippedInvalid,
-            alreadyAdded: skippedDuplicate,
-            skippedCapacity,
-          }, actorId);
-
-          await this.logAudit(orgId, actorId, 'campaign.leads_enrolled', 'campaign', campaignId, {
-            count: added,
-            dncProtected: skippedDnc,
-            skippedCapacity,
-          });
-
-          return {
-            added,
-            skipped: skippedDuplicate + skippedInvalid,
-            dncProtected: skippedDnc,
-            invalid: skippedInvalid,
-            alreadyAdded: skippedDuplicate,
-            skippedCapacity,
-            totalProcessed: leadIds.length,
-          };
-        }
-      } catch {
-        // Fall back to TypeScript query logic
+      // Chunked lookup (500 IDs/chunk) to scale cleanly to 5,000+ lead campaigns without URL limits
+      const uniqueLeadIds = Array.from(new Set(leadIds));
+      const leadsList: any[] = [];
+      const LOOKUP_CHUNK = 500;
+      for (let i = 0; i < uniqueLeadIds.length; i += LOOKUP_CHUNK) {
+        const chunk = uniqueLeadIds.slice(i, i + LOOKUP_CHUNK);
+        const { data: chunkRows } = await this.supabase
+          .from('leads')
+          .select('id, name, do_not_call, status, deleted_at, phone, email')
+          .eq('organization_id', orgId)
+          .in('id', chunk);
+        if (chunkRows) leadsList.push(...chunkRows);
       }
 
-      const { data: leads } = await this.supabase
-        .from('leads')
-        .select('id, name, do_not_call, status, deleted_at, phone')
-        .eq('organization_id', orgId)
-        .in('id', leadIds);
+      // Check existing memberships ONLY for THIS campaign (never exclude leads enrolled in other campaigns!)
+      const existingMemberships = new Set<string>();
+      for (let i = 0; i < uniqueLeadIds.length; i += LOOKUP_CHUNK) {
+        const chunk = uniqueLeadIds.slice(i, i + LOOKUP_CHUNK);
+        const { data: existingCl } = await this.supabase
+          .from('campaign_enrollments')
+          .select('lead_id')
+          .eq('campaign_id', campaignId)
+          .in('lead_id', chunk);
+        for (const cl of existingCl || []) {
+          existingMemberships.add(cl.lead_id);
+        }
+      }
 
-      const { data: existingCl } = await this.supabase
-        .from('campaign_enrollments')
-        .select('lead_id')
-        .eq('campaign_id', campaignId);
+      const leadMap = new Map(leadsList.map((l) => [l.id, l]));
 
-      const existingMemberships = new Set((existingCl || []).map((cl) => cl.lead_id));
-      const leadMap = new Map((leads || []).map((l) => [l.id, l]));
-
-      for (const id of leadIds) {
+      for (const id of uniqueLeadIds) {
         const lead = leadMap.get(id);
         if (!lead || lead.deleted_at) {
           invalid++;
@@ -1033,7 +1015,15 @@ export class CampaignsService {
           dncProtected++;
           continue;
         }
-        if (!lead.phone || lead.phone.trim().length < 7) {
+        const hasPhone = Boolean(lead.phone && String(lead.phone).trim().length >= 7);
+        const hasEmail = Boolean(lead.email && String(lead.email).trim().includes('@'));
+        // Calling campaigns require a valid phone; combined require phone or email;
+        // email campaigns accept all assigned leads (invalid emails are tracked cleanly as skipped in the email queue).
+        if (!isEmailOnlyCampaign && !isCombinedCampaign && !hasPhone) {
+          invalid++;
+          continue;
+        }
+        if (isCombinedCampaign && !hasPhone && !hasEmail) {
           invalid++;
           continue;
         }
@@ -1045,7 +1035,7 @@ export class CampaignsService {
       }
     }
 
-    // Apply 100-lead capacity slice
+    // Apply campaign capacity slice (up to MAX_CAMPAIGN_LEADS)
     const toEnroll = validLeadIdsToAdd.slice(0, availableSlots);
     const skippedCapacity = validLeadIdsToAdd.length - toEnroll.length;
 
@@ -1087,7 +1077,7 @@ export class CampaignsService {
 
   async getEnrolledLeads(
     campaignId: string,
-    options: { limit?: number; offset?: number; state?: string } = {}
+    options: { limit?: number; offset?: number; state?: string; emailStatus?: string; search?: string; orgId?: string } = {}
   ): Promise<{ memberships: CampaignLeadMembership[]; totalCount: number }> {
     return this.repo.getLeadMemberships(campaignId, options);
   }

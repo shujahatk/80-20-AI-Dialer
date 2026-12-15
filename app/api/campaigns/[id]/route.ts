@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
 import { CampaignsService } from '@/services/campaigns/campaigns.service';
+import { EmailCampaignService } from '@/services/email/email-campaign.service';
 import { sanitizeError } from '@/lib/errors';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { campaignUpdateSchema } from '@/lib/validation';
@@ -18,13 +19,23 @@ export async function GET(
     const { id } = await params;
     const supabase = await createServerClient();
     const service = new CampaignsService(supabase);
+    const emailService = new EmailCampaignService(supabase as any);
 
-    const campaign = await service.getCampaignById(id, auth.organizationId);
+    const [campaign, emailDeliveryStats] = await Promise.all([
+      service.getCampaignById(id, auth.organizationId),
+      emailService.getCampaignEmailDeliveryStats(id, auth.organizationId),
+    ]);
     if (!campaign) {
       return NextResponse.json({ success: false, error: 'Campaign not found' }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: campaign });
+    return NextResponse.json({
+      success: true,
+      data: {
+        ...campaign,
+        emailDeliveryStats,
+      },
+    });
   } catch (error: unknown) {
     const err = sanitizeError(error);
     return NextResponse.json({ success: false, error: err.message }, { status: err.statusCode });

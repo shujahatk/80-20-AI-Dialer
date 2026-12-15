@@ -1157,11 +1157,16 @@ export class CampaignsRepository {
       enrolled_by: actorId && isSafeUuidQueryValue(actorId, this.supabase) ? actorId : null,
     }));
 
-    const { error } = await this.supabase
-      .from('campaign_enrollments')
-      .upsert(records, { onConflict: 'campaign_id,lead_id', ignoreDuplicates: true });
+    // Chunked upsert (500 rows/chunk) so 1,000-5,000+ lead campaigns enroll reliably without payload limits
+    const INSERT_CHUNK = 500;
+    for (let i = 0; i < records.length; i += INSERT_CHUNK) {
+      const chunk = records.slice(i, i + INSERT_CHUNK);
+      const { error } = await this.supabase
+        .from('campaign_enrollments')
+        .upsert(chunk, { onConflict: 'campaign_id,lead_id', ignoreDuplicates: true });
+      if (error) throw error;
+    }
 
-    if (error) throw error;
     return validLeadIds.length;
   }
 
@@ -1223,22 +1228,69 @@ export class CampaignsRepository {
 
   async getLeadMemberships(
     campaignId: string,
-    options: { status?: string; limit?: number; offset?: number } = {}
+    options: { status?: string; state?: string; emailStatus?: string; search?: string; orgId?: string; limit?: number; offset?: number } = {}
   ): Promise<{ memberships: CampaignLeadMembership[]; totalCount: number }> {
     if (!isMockDevMode() && !isSafeUuidQueryValue(campaignId, this.supabase)) {
       return { memberships: [], totalCount: 0 };
     }
-    let query = this.supabase
+
+    // Optional server-side search by lead name/company/email/phone (scales across 5,000+ leads!)
+    let searchLeadIds: string[] | null = null;
+    if (options.search && options.search.trim().length > 0) {
+      const q = options.search.trim().replace(/[,%()]/g, '');
+      if (q.length > 0) {
+        let leadSearchQuery = this.supabase
+          .from('leads')
+          .select('id')
+          .or(`name.ilike.%${q}%,company.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`)
+          .limit(500);
+        if (options.orgId) {
+          leadSearchQuery = leadSearchQuery.eq('organization_id', options.orgId);
+        }
+        const { data: matchedLeads } = await leadSearchQuery;
+        searchLeadIds = (matchedLeads ?? []).map((l: any) => l.id);
+        if (searchLeadIds.length === 0) {
+          return { memberships: [], totalCount: 0 };
+        }
+      }
+    }
+
+    let query = (this.supabase as any)
       .from('campaign_enrollments')
       .select('*', {
         count: 'exact',
       })
       .eq('campaign_id', campaignId);
 
+    if (options.state && options.state !== 'all') {
+      query = query.eq('state', options.state);
+    }
+
+    if (options.emailStatus && options.emailStatus !== 'all') {
+      const es = options.emailStatus.toLowerCase();
+      if (es === 'queued') {
+        query = query.in('email_status', ['pending', 'queued']);
+      } else if (es === 'processing') {
+        query = query.in('email_status', ['sending', 'processing']);
+      } else if (es === 'retrying') {
+        query = query.in('email_status', ['retry', 'retrying']);
+      } else if (es === 'skipped') {
+        query = query.in('email_status', ['skipped', 'skipped_no_email', 'suppressed', 'cancelled']);
+      } else if (es === 'bounced') {
+        query = query.in('email_status', ['bounced', 'complained']);
+      } else {
+        query = query.eq('email_status', es);
+      }
+    }
+
+    if (searchLeadIds !== null) {
+      query = query.in('lead_id', searchLeadIds);
+    }
+
     query = query.order('created_at', { ascending: true });
 
-    const limit = options.limit ?? 50;
-    const offset = options.offset ?? 0;
+    const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+    const offset = Math.max(options.offset ?? 0, 0);
     query = query.range(offset, offset + limit - 1);
 
     const { data: rows, count, error } = await query;
@@ -1249,20 +1301,29 @@ export class CampaignsRepository {
 
     const enrollmentRows = rows as any[];
     const leadIds = enrollmentRows.map((r) => r.lead_id);
-    const { data: leadsData } = await this.supabase
-      .from('leads')
-      .select('id, name, phone, company, email, title, status')
-      .in('id', leadIds);
 
-    const leadMap = new Map((leadsData ?? []).map((l) => [l.id, l]));
+    // Fetch leads, calls, and durable campaign_email_jobs in parallel for this page only
+    const [leadsRes, callsRes, emailJobsRes] = await Promise.all([
+      this.supabase
+        .from('leads')
+        .select('id, name, phone, company, email, title, status')
+        .in('id', leadIds),
+      this.supabase
+        .from('call_sessions')
+        .select('id, lead_id, status, failure_reason, created_at')
+        .eq('campaign_id', campaignId)
+        .in('lead_id', leadIds)
+        .order('created_at', { ascending: false }),
+      (this.supabase as any)
+        .from('campaign_email_jobs')
+        .select('lead_id, status, attempts, last_error, resend_id, sent_at, delivered_at, opened_at, clicked_at, bounced_at, next_attempt_at, updated_at')
+        .eq('campaign_id', campaignId)
+        .in('lead_id', leadIds),
+    ]);
 
-    // Query calls in this campaign to determine state
-    const { data: callsData } = await this.supabase
-      .from('call_sessions')
-      .select('id, lead_id, status, failure_reason, created_at')
-      .eq('campaign_id', campaignId)
-      .in('lead_id', leadIds)
-      .order('created_at', { ascending: false });
+    const leadMap = new Map((leadsRes.data ?? []).map((l) => [l.id, l]));
+    const emailJobByLead = new Map<string, any>(((emailJobsRes.data as any[]) ?? []).map((j) => [j.lead_id, j]));
+    const callsData = callsRes.data;
 
     const callsByLead = new Map<string, number>();
     const latestCallStatus = new Map<string, string>();
@@ -1334,16 +1395,16 @@ export class CampaignsRepository {
         nextAttemptAt: r.next_attempt_at ?? null,
         lastAttemptAt: r.last_attempt_at ?? latestCallTime.get(r.lead_id) ?? null,
         lastError: r.last_error ?? latestCallFailure.get(r.lead_id) ?? null,
-        emailStatus: r.email_status ?? 'pending',
+        emailStatus: emailJobByLead.get(r.lead_id)?.status ?? r.email_status ?? 'pending',
         emailSubject: r.email_subject ?? null,
-        emailSentAt: r.email_sent_at ?? null,
-        emailDeliveredAt: r.email_delivered_at ?? null,
-        emailOpenedAt: r.email_opened_at ?? null,
-        emailClickedAt: r.email_clicked_at ?? null,
-        emailBouncedAt: r.email_bounced_at ?? null,
-        emailLastError: r.email_last_error ?? null,
-        emailAttempts: Number(r.email_attempts ?? 0),
-        emailResendId: r.email_resend_id ?? null,
+        emailSentAt: emailJobByLead.get(r.lead_id)?.sent_at ?? r.email_sent_at ?? null,
+        emailDeliveredAt: emailJobByLead.get(r.lead_id)?.delivered_at ?? r.email_delivered_at ?? null,
+        emailOpenedAt: emailJobByLead.get(r.lead_id)?.opened_at ?? r.email_opened_at ?? null,
+        emailClickedAt: emailJobByLead.get(r.lead_id)?.clicked_at ?? r.email_clicked_at ?? null,
+        emailBouncedAt: emailJobByLead.get(r.lead_id)?.bounced_at ?? r.email_bounced_at ?? null,
+        emailLastError: emailJobByLead.get(r.lead_id)?.last_error ?? r.email_last_error ?? null,
+        emailAttempts: Number(emailJobByLead.get(r.lead_id)?.attempts ?? r.email_attempts ?? 0),
+        emailResendId: emailJobByLead.get(r.lead_id)?.resend_id ?? r.email_resend_id ?? null,
         emailAutomationEventId: r.email_automation_event_id ?? null,
         lead: {
           id: r.lead_id,

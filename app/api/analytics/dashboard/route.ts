@@ -25,6 +25,7 @@ function getBrusselsDayStartIso(now: Date = new Date()): string {
 }
 
 export async function GET(request: NextRequest) {
+  const reqStarted = Date.now();
   try {
     const auth = await authenticateRequest(request);
     if (!isAuthContext(auth)) return auth;
@@ -62,20 +63,17 @@ export async function GET(request: NextRequest) {
     const supabase = await createServerClient(request);
     const orgId = auth.organizationId;
 
-    // Unified single-source-of-truth queries (Section 4 — fixes B10 & B11)
-    const [leadsRes, callsRes, liveCallsRes, callbacksRes, campaignsRes, enrollmentsRes, emailsRes] = await Promise.all([
-      supabase
-        .from('leads')
-        .select('id, name, company, phone, status, qualification, do_not_call, attempts_count, last_outcome')
-        .eq('organization_id', orgId)
-        .is('deleted_at', null),
+    // Fast SQL-aggregated queries (eliminates full-table leads transfer to Node.js!)
+    const [pipelineRpcRes, callsRes, liveCallsRes, callbacksRes, campaignsRes, enrollmentsRes, emailsRes] = await Promise.all([
+      (supabase as any).rpc('get_dashboard_lead_pipeline_counts', { p_organization_id: orgId }),
       supabase
         .from('call_sessions')
         .select('id, lead_id, campaign_id, status, canonical_outcome, answered_by_human, needs_review, started_at, connected_at, ended_at, duration_seconds, disconnection_reason, retell_call_id, to_number, summary, created_at')
         .eq('organization_id', orgId)
         .gte('started_at', startIso)
         .lte('started_at', endIso)
-        .order('started_at', { ascending: false }),
+        .order('started_at', { ascending: false })
+        .limit(2000),
       supabase
         .from('call_sessions')
         .select('id, lead_id, campaign_id, status, to_number, started_at, connected_at, created_at')
@@ -93,20 +91,22 @@ export async function GET(request: NextRequest) {
         .from('campaigns')
         .select('id, name, status')
         .eq('organization_id', orgId)
-        .is('deleted_at', null),
+        .is('deleted_at', null)
+        .limit(200),
       supabase
         .from('campaign_enrollments')
-        .select('campaign_id, lead_id, state')
-        .eq('organization_id', orgId),
+        .select('campaign_id, state')
+        .eq('organization_id', orgId)
+        .limit(10000),
       supabase
         .from('email_messages')
-        .select('id, status, created_at')
+        .select('status')
         .eq('organization_id', orgId)
         .gte('created_at', startIso)
-        .lte('created_at', endIso),
+        .lte('created_at', endIso)
+        .limit(5000),
     ]);
 
-    const leads = (leadsRes.data || []) as any[];
     const callSessions = (callsRes.data || []) as any[];
     const liveCallsRaw = (liveCallsRes.data || []) as any[];
     const callbacksCount = callbacksRes.count ?? 0;
@@ -114,27 +114,8 @@ export async function GET(request: NextRequest) {
     const enrollments = (enrollmentsRes.data || []) as any[];
     const emails = (emailsRes.data || []) as any[];
 
-    const leadById = new Map<string, any>();
-    for (const l of leads) leadById.set(l.id, l);
-
-    // Fetch latest call_outcomes for these sessions as fallback when canonical_outcome isn't set yet
-    const sessionIds = callSessions.map((c) => c.id);
-    const outcomeByCall = new Map<string, { disposition: string; notes: string | null }>();
-    if (sessionIds.length > 0) {
-      const { data: outcomesData } = await supabase
-        .from('call_outcomes')
-        .select('call_session_id, disposition, notes')
-        .in('call_session_id', sessionIds)
-        .order('created_at', { ascending: false });
-      for (const o of (outcomesData || []) as any[]) {
-        if (!outcomeByCall.has(o.call_session_id)) {
-          outcomeByCall.set(o.call_session_id, { disposition: o.disposition, notes: o.notes });
-        }
-      }
-    }
-
-    // 1. Lead Pipeline Counts (consistent across Leads page & Dashboard)
-    const totalLeads = leads.length;
+    // 1. Lead Pipeline Counts (O(1) SQL RPC with fallback if RPC unavailable)
+    let totalLeads = 0;
     let newLeads = 0;
     let contactedLeads = 0;
     let engagedLeads = 0;
@@ -142,18 +123,78 @@ export async function GET(request: NextRequest) {
     let commDiscussionLeads = 0;
     let dncLeads = 0;
 
-    for (const l of leads) {
-      if (l.do_not_call) {
-        dncLeads++;
-        continue;
+    if (!pipelineRpcRes.error && pipelineRpcRes.data && typeof pipelineRpcRes.data === 'object') {
+      const p = pipelineRpcRes.data as Record<string, unknown>;
+      totalLeads = Number(p.totalLeads ?? 0);
+      newLeads = Number(p.newLeads ?? 0);
+      contactedLeads = Number(p.contactedLeads ?? 0);
+      engagedLeads = Number(p.engagedLeads ?? 0);
+      techEvalLeads = Number(p.techEvalLeads ?? 0);
+      commDiscussionLeads = Number(p.commDiscussionLeads ?? 0);
+      dncLeads = Number(p.dncLeads ?? 0);
+    } else {
+      const { data: fallbackLeads } = await supabase
+        .from('leads')
+        .select('status, qualification, do_not_call, attempts_count')
+        .eq('organization_id', orgId)
+        .is('deleted_at', null);
+      const leadsArr = (fallbackLeads || []) as any[];
+      totalLeads = leadsArr.length;
+      for (const l of leadsArr) {
+        if (l.do_not_call) {
+          dncLeads++;
+          continue;
+        }
+        const st = String(l.status || 'NEW').toUpperCase();
+        if (st === 'COMMERCIAL_DISCUSSION') commDiscussionLeads++;
+        else if (st === 'TECHNICAL_EVALUATION' || l.qualification === 'qualified') techEvalLeads++;
+        else if (st === 'ENGAGED') engagedLeads++;
+        else if (st === 'CONTACTED' || Number(l.attempts_count || 0) > 0) contactedLeads++;
+        else newLeads++;
       }
-      const st = String(l.status || 'NEW').toUpperCase();
-      if (st === 'COMMERCIAL_DISCUSSION') commDiscussionLeads++;
-      else if (st === 'TECHNICAL_EVALUATION' || l.qualification === 'qualified') techEvalLeads++;
-      else if (st === 'ENGAGED') engagedLeads++;
-      else if (st === 'CONTACTED' || Number(l.attempts_count || 0) > 0) contactedLeads++;
-      else newLeads++;
     }
+
+    // Only fetch call_outcomes for sessions missing canonical_outcome (avoids giant IN lists & extra scans)
+    const sessionsMissingCanonical = callSessions
+      .filter((c) => !c.canonical_outcome)
+      .slice(0, 200)
+      .map((c) => c.id);
+
+    // Only fetch lead names/companies for live calls + candidate hot leads (<= 30 IDs instead of all leads!)
+    const candidateLeadIds = Array.from(
+      new Set([
+        ...liveCallsRaw.map((lc) => lc.lead_id).filter(Boolean),
+        ...callSessions
+          .filter((c) => c.lead_id && (c.canonical_outcome === 'interested' || c.canonical_outcome === 'callback' || !c.canonical_outcome))
+          .slice(0, 30)
+          .map((c) => c.lead_id),
+      ])
+    ) as string[];
+
+    const [outcomesRes, targetedLeadsRes] = await Promise.all([
+      sessionsMissingCanonical.length > 0
+        ? supabase
+            .from('call_outcomes')
+            .select('call_session_id, disposition, notes')
+            .in('call_session_id', sessionsMissingCanonical)
+            .order('created_at', { ascending: false })
+        : Promise.resolve({ data: [] as any[] }),
+      candidateLeadIds.length > 0
+        ? supabase
+            .from('leads')
+            .select('id, name, company, phone')
+            .eq('organization_id', orgId)
+            .in('id', candidateLeadIds)
+        : Promise.resolve({ data: [] as any[] }),
+    ]);
+
+    const outcomeByCall = new Map<string, { disposition: string; notes: string | null }>();
+    for (const o of ((outcomesRes.data || []) as any[])) {
+      if (!outcomeByCall.has(o.call_session_id)) {
+        outcomeByCall.set(o.call_session_id, { disposition: o.disposition, notes: o.notes });
+      }
+    }
+    const leadById = new Map<string, any>(((targetedLeadsRes.data || []) as any[]).map((l) => [l.id, l]));
 
     // 2. Call Metrics (strict Section 4 definitions)
     const canonicalCounts: Record<string, number> = {
@@ -369,7 +410,10 @@ export async function GET(request: NextRequest) {
         },
       },
       {
-        headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'X-Response-Time-Ms': String(Date.now() - reqStarted),
+        },
       }
     );
   } catch (err: unknown) {

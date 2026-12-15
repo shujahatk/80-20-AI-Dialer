@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { authenticateRequest, isAuthContext } from '@/lib/auth/server';
 import { sanitizeError } from '@/lib/errors';
 import { checkRateLimit, rateLimitExceededResponse } from '@/lib/security/rate-limit';
@@ -26,12 +26,14 @@ export async function POST(
     const body = await req.json();
     const action = String(body?.action || '').trim();
 
-    const supabase = await createServerClient(req);
-    const service = new EmailCampaignService(supabase);
+    // Use service-role admin client strictly scoped to verified auth.organizationId so atomic queue RPCs execute cleanly
+    const adminSupabase = createAdminClient();
+    const service = new EmailCampaignService(adminSupabase as any);
 
     if (action === 'launch') {
       const batch = await service.launchCampaign(id, auth.organizationId, auth.user.id, {
-        batchSize: typeof body.batchSize === 'number' ? body.batchSize : 25,
+        batchSize: typeof body.batchSize === 'number' ? body.batchSize : 50,
+        concurrency: typeof body.concurrency === 'number' ? body.concurrency : 8,
       });
       return NextResponse.json({
         success: true,
@@ -57,7 +59,8 @@ export async function POST(
 
     if (action === 'process') {
       const batch = await service.processBatch(id, auth.organizationId, {
-        batchSize: typeof body.batchSize === 'number' ? body.batchSize : 25,
+        batchSize: typeof body.batchSize === 'number' ? body.batchSize : 50,
+        concurrency: typeof body.concurrency === 'number' ? body.concurrency : 8,
       });
       return NextResponse.json({ success: true, action: 'process', data: batch });
     }

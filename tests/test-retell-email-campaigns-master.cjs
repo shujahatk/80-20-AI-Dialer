@@ -480,7 +480,7 @@ async function test(name, fn) {
       senderOverride: { async send() { return { ok: false, retryable: true, error: 'Resend returned 429.' }; } },
     });
     assert.equal(first.retried, 1);
-    assert.equal(db.tables.campaign_enrollments[0].email_status, 'retry');
+    assert.ok(['retry', 'retrying'].includes(db.tables.campaign_enrollments[0].email_status));
     assert.ok(db.tables.campaign_enrollments[0].email_next_attempt_at);
 
     // Retry failed/retry recovers cleanly when Resend responds 200

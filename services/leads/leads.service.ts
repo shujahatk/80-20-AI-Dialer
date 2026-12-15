@@ -1270,9 +1270,9 @@ export class LeadsService {
         );
       }
       const currentCapacity = await this.campaignsRepo.getEnrolledCount(targetCampaignId);
-      if (currentCapacity >= 100) {
+      if (currentCapacity >= 10_000) {
         throw new Error(
-          `Cannot import leads into campaign "${targetCampaign.name}": Campaign has reached its maximum capacity of 100 leads.`
+          `Cannot import leads into campaign "${targetCampaign.name}": Campaign has reached its maximum capacity of 10000 leads.`
         );
       }
     }

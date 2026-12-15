@@ -44,18 +44,102 @@ async function handleCronOrAuth(req: NextRequest) {
     }
 
     const supabase = isCronAuthorized ? createAdminClient() : await createServerClient(req);
-    const scheduler = new CampaignSchedulerService(supabase as any);
+    const adminSupabase = createAdminClient();
+    const workerId = `cron_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const callLeaseKey = organizationId ? `worker:calling:${organizationId}` : 'worker:calling:global';
+    const emailLeaseKey = organizationId ? `worker:email:${organizationId}` : 'worker:email:global';
 
-    const summary = await scheduler.runCycle({
-      organizationId,
-      operatorId,
-    });
+    // Run calling queue and email queue independently in parallel, each guarded by its own DB lease
+    const runCalling = async () => {
+      const started = Date.now();
+      let acquired = true;
+      try {
+        const { data } = await (adminSupabase as any).rpc('acquire_worker_lease', {
+          p_worker_key: callLeaseKey,
+          p_worker_id: workerId,
+          p_ttl_seconds: 120,
+        });
+        if (data === false) acquired = false;
+      } catch {
+        acquired = true;
+      }
+      if (!acquired) {
+        return { skipped: true, reason: 'calling_worker_lease_active' };
+      }
+      try {
+        const scheduler = new CampaignSchedulerService(supabase as any);
+        const summary = await scheduler.runCycle({ organizationId, operatorId });
+        await (adminSupabase as any).rpc('release_worker_lease', {
+          p_worker_key: callLeaseKey,
+          p_worker_id: workerId,
+          p_duration_ms: Date.now() - started,
+          p_processed: Number((summary as any)?.dispatchedCount ?? 0),
+          p_error: null,
+          p_rate_limits: 0,
+        }).catch(() => {});
+        return summary;
+      } catch (err: any) {
+        await (adminSupabase as any).rpc('release_worker_lease', {
+          p_worker_key: callLeaseKey,
+          p_worker_id: workerId,
+          p_duration_ms: Date.now() - started,
+          p_processed: 0,
+          p_error: err?.message || 'Calling cycle error',
+          p_rate_limits: 0,
+        }).catch(() => {});
+        throw err;
+      }
+    };
 
-    const emailCampaignService = new EmailCampaignService(supabase as any);
-    const emailCampaigns = await emailCampaignService.processAllRunningEmailCampaigns({
-      organizationId,
-      batchSize: 25,
-    });
+    const runEmail = async () => {
+      const started = Date.now();
+      let acquired = true;
+      try {
+        const { data } = await (adminSupabase as any).rpc('acquire_worker_lease', {
+          p_worker_key: emailLeaseKey,
+          p_worker_id: workerId,
+          p_ttl_seconds: 120,
+        });
+        if (data === false) acquired = false;
+      } catch {
+        acquired = true;
+      }
+      if (!acquired) {
+        return { skipped: true, reason: 'email_worker_lease_active', campaignsChecked: 0, totalProcessed: 0, totalSent: 0, totalFailed: 0, totalRetried: 0, totalRateLimited: 0, reclaimedStale: 0 };
+      }
+      try {
+        const emailCampaignService = new EmailCampaignService(adminSupabase as any);
+        const emailSummary = await emailCampaignService.processAllRunningEmailCampaigns({
+          organizationId,
+          batchSize: 100,
+          concurrency: 8,
+          workerId,
+        });
+        await (adminSupabase as any).rpc('release_worker_lease', {
+          p_worker_key: emailLeaseKey,
+          p_worker_id: workerId,
+          p_duration_ms: Date.now() - started,
+          p_processed: emailSummary.totalProcessed,
+          p_error: null,
+          p_rate_limits: emailSummary.totalRateLimited,
+        }).catch(() => {});
+        return emailSummary;
+      } catch (err: any) {
+        await (adminSupabase as any).rpc('release_worker_lease', {
+          p_worker_key: emailLeaseKey,
+          p_worker_id: workerId,
+          p_duration_ms: Date.now() - started,
+          p_processed: 0,
+          p_error: err?.message || 'Email cycle error',
+          p_rate_limits: 0,
+        }).catch(() => {});
+        throw err;
+      }
+    };
+
+    const [callingRes, emailRes] = await Promise.allSettled([runCalling(), runEmail()]);
+    const summary = callingRes.status === 'fulfilled' ? callingRes.value : { error: (callingRes.reason as any)?.message };
+    const emailCampaigns = emailRes.status === 'fulfilled' ? emailRes.value : { error: (emailRes.reason as any)?.message };
 
     return NextResponse.json({
       success: true,

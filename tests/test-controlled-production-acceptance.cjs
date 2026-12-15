@@ -335,8 +335,8 @@ async function runControlledProductionAcceptance() {
   await check('Step 3.1: CSV Import & Validation rejects invalid rows and detects ready leads', async () => {
     const csvContent = [
       'First Name,Last Name,Company,Title,Phone,Email,City',
-      'Alex,Turner,Turner Recycling Ltd,Operations Manager,+15550100001,alex.turner@acceptance-test.internal,Manchester',
-      'Bianca,Vance,Vance Polymers SA,Procurement Lead,+15550100002,bianca.vance@acceptance-test.internal,Lyon',
+      'Alex,Turner,Turner Recycling Ltd,Operations Manager,+441614960001,alex.turner@acceptance-test.internal,Manchester',
+      'Bianca,Vance,Vance Polymers SA,Procurement Lead,+3232960002,bianca.vance@acceptance-test.internal,Antwerp',
       'Broken,Phone,NoPhone Co,Manager,999,broken@phone.internal,London',
     ].join('\n');
 
@@ -362,7 +362,7 @@ async function runControlledProductionAcceptance() {
       lastName: 'Turner',
       companyName: 'Turner Recycling Ltd',
       jobTitle: 'Operations Manager',
-      phone: '+15550100001',
+      phone: '+441614960001',
       email: 'alex.turner@acceptance-test.internal',
       city: 'Manchester',
     }, orgId, actorId);
@@ -372,7 +372,7 @@ async function runControlledProductionAcceptance() {
       lastName: 'Vance',
       companyName: 'Vance Polymers SA',
       jobTitle: 'Procurement Lead',
-      phone: '+15550100002',
+      phone: '+3232960002',
       email: 'bianca.vance@acceptance-test.internal',
       city: 'Lyon',
     }, orgId, actorId);

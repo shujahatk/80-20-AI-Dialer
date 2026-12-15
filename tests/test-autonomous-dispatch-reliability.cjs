@@ -324,7 +324,7 @@ async function runAutonomousReliabilitySuite() {
       firstName: 'Alice',
       lastName: 'Smith',
       companyName: 'Smith Scrap Logistics',
-      phone: '+15551112222',
+      phone: '+3232961111',
       email: 'alice@company.com',
     }, orgId, actorId);
 
@@ -332,7 +332,7 @@ async function runAutonomousReliabilitySuite() {
       firstName: 'Bob',
       lastName: 'Jones',
       companyName: 'Jones Metals BV',
-      phone: '+15553334444',
+      phone: '+3232962222',
       email: 'bob@company.com',
     }, orgId, actorId);
 
@@ -475,7 +475,7 @@ async function runAutonomousReliabilitySuite() {
     db.tables.leads.push({
       id: 'lead_timeout_1',
       name: 'Durable Lead',
-      phone: '+15559990001',
+      phone: '+3232963333',
       status: 'NEW',
     });
 
@@ -527,7 +527,7 @@ async function runAutonomousReliabilitySuite() {
     db.tables.leads.push({
       id: 'lead_stalled_1',
       name: 'Stalled Lead',
-      phone: '+15559990002',
+      phone: '+3232964444',
       status: 'NEW',
     });
 
@@ -556,7 +556,7 @@ async function runAutonomousReliabilitySuite() {
     db.tables.leads.push({
       id: 'lead_concurrent_1',
       name: 'Single Slot Lead',
-      phone: '+15559990003',
+      phone: '+3232965555',
       status: 'NEW',
     });
 
@@ -603,7 +603,7 @@ async function runAutonomousReliabilitySuite() {
     db.tables.leads.push({
       id: 'lead_paused_1',
       name: 'Paused Lead',
-      phone: '+15559990004',
+      phone: '+3232966666',
       status: 'NEW',
     });
 

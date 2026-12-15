@@ -76,11 +76,15 @@ export async function getOrgCorporateSignatureConfig(
       signatureCache.set(cacheKey, { config, expiresAt: Date.now() + CACHE_TTL_MS });
       return config;
     }
+    const fallback = { ...DEFAULT_CORPORATE_SIGNATURE_CONFIG };
+    signatureCache.set(cacheKey, { config: fallback, expiresAt: Date.now() + CACHE_TTL_MS });
+    return fallback;
   } catch {
     // Graceful fallback to official defaults in offline/unit-test environments
+    const fallback = { ...DEFAULT_CORPORATE_SIGNATURE_CONFIG };
+    signatureCache.set(cacheKey, { config: fallback, expiresAt: Date.now() + CACHE_TTL_MS });
+    return fallback;
   }
-
-  return { ...DEFAULT_CORPORATE_SIGNATURE_CONFIG };
 }
 
 export async function saveOrgCorporateSignatureConfig(

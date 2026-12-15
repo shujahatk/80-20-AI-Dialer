@@ -116,11 +116,14 @@ const RINGING_STATUSES = new Set(['ringing']);
 const CONNECTED_STATUSES = new Set(['in_progress', 'answered', 'ai_active', 'connected']);
 const FAILED_STATUSES = new Set(['failed', 'no_answer', 'busy', 'cancelled', 'rejected']);
 
-const RETELL_CONCURRENCY_CACHE_MS = 10_000;
+const RETELL_CONCURRENCY_CACHE_MS = 15_000;
 let retellConcurrencyCache: { snapshot: RetellConcurrencySnapshot; expiresAt: number } | null = null;
+const capacitySnapshotCache = new Map<string, { snapshot: LiveCapacitySnapshot; expiresAt: number }>();
+const CAPACITY_SNAPSHOT_CACHE_MS = 4_000;
 
 export function clearRetellConcurrencyCache(): void {
   retellConcurrencyCache = null;
+  capacitySnapshotCache.clear();
 }
 
 /**
@@ -475,6 +478,12 @@ export async function getLiveCapacitySnapshot(
   }
 ): Promise<LiveCapacitySnapshot> {
   const now = new Date();
+  if (!options?.forceRefreshRetell && !options?.fetchImpl) {
+    const cached = capacitySnapshotCache.get(organizationId);
+    if (cached && cached.expiresAt > now.getTime()) {
+      return cached.snapshot;
+    }
+  }
   const startOfTodayIso = new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0)
   ).toISOString();
@@ -508,17 +517,18 @@ export async function getLiveCapacitySnapshot(
       .select('id, campaign_id, status, duration_seconds, created_at, ended_at')
       .eq('organization_id', organizationId)
       .order('created_at', { ascending: false })
-      .limit(1000),
+      .limit(500),
     supabase
       .from('campaigns')
       .select('id, name, status, campaign_type, retry_policy, deleted_at')
       .eq('organization_id', organizationId)
-      .is('deleted_at', null),
+      .is('deleted_at', null)
+      .limit(200),
     supabase
       .from('campaign_enrollments')
       .select('id, campaign_id, lead_id, state, attempts, max_attempts, outcome, last_outcome, last_error, next_attempt_at, resolved_timezone, eligibility_reason')
       .eq('organization_id', organizationId)
-      .limit(5000),
+      .limit(2000),
     supabase
       .from('leads')
       .select('id', { count: 'exact', head: true })
@@ -710,7 +720,7 @@ export async function getLiveCapacitySnapshot(
   const activeEnrollments = enrollments.filter((e) => activeCampaignIds.has(e.campaign_id));
   const leadIdsForEligibility = Array.from(
     new Set(activeEnrollments.map((e) => e.lead_id).filter(Boolean))
-  ).slice(0, 500) as string[];
+  ).slice(0, 100) as string[];
 
   const leadMap = new Map<string, any>();
   if (leadIdsForEligibility.length > 0) {
@@ -859,7 +869,7 @@ export async function getLiveCapacitySnapshot(
     }
   }
 
-  return {
+  const snapshot: LiveCapacitySnapshot = {
     timestamp: now.toISOString(),
     retell,
     maxConcurrentCalls,
@@ -890,4 +900,13 @@ export async function getLiveCapacitySnapshot(
       deferredOrBlockedLeads,
     },
   };
+
+  if (!options?.fetchImpl) {
+    capacitySnapshotCache.set(organizationId, {
+      snapshot,
+      expiresAt: Date.now() + CAPACITY_SNAPSHOT_CACHE_MS,
+    });
+  }
+
+  return snapshot;
 }

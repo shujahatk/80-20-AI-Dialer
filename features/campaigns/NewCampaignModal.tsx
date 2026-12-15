@@ -103,11 +103,15 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     ...DEFAULT_COMBINED_AUTOMATION_RULES,
   });
 
-  // --- Step 2: Leads Selection ---
+  // --- Step 2: Leads Selection (server-side paginated to scale to 5,000+ leads cleanly) ---
   const [availableLeads, setAvailableLeads] = useState<LeadSummary[]>([]);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [isLoadingLeads, setIsLoadingLeads] = useState(false);
   const [leadSearch, setLeadSearch] = useState('');
+  const [debouncedLeadSearch, setDebouncedLeadSearch] = useState('');
+  const [leadsPage, setLeadsPage] = useState(1);
+  const [leadsTotalCount, setLeadsTotalCount] = useState(0);
+  const [hasMoreLeads, setHasMoreLeads] = useState(false);
   const [leadEligibilityFilter, setLeadEligibilityFilter] = useState<'all' | 'callable' | 'unassigned'>('all');
 
   // --- Step 3: Email & Schedule ---
@@ -145,21 +149,70 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     error: string | null;
   } | null>(null);
 
-  // Load leads, agents, email templates, and email settings when modal opens
+  // Debounce server-side lead search in campaign modal (280ms)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedLeadSearch(leadSearch.trim());
+      setLeadsPage(1);
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [leadSearch]);
+
+  // Paginated server-side lead fetch (50/page) when modal is open or search/page changes
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    setIsLoadingLeads(true);
+    const qs = new URLSearchParams({ limit: '50', page: String(leadsPage) });
+    if (debouncedLeadSearch) qs.set('search', debouncedLeadSearch);
+    authenticatedFetch(`/api/leads?${qs.toString()}`)
+      .then((res) => res.json())
+      .catch(() => ({}))
+      .then((data) => {
+        if (cancelled) return;
+        if (data.success && Array.isArray(data.data)) {
+          const mapped: LeadSummary[] = data.data.map((l: any) => ({
+            id: l.id,
+            name: l.name || l.fullName || 'Unnamed prospect',
+            company: l.company || l.companyName || '—',
+            phone: l.phone || l.phone_e164 || '',
+            isDnc: Boolean(l.isDnc || l.is_dnc || l.status === 'dnc'),
+            status: l.status || 'new',
+            campaignId: l.campaignId || null,
+          }));
+          const total = Number(data.totalCount ?? data.total ?? mapped.length);
+          setLeadsTotalCount(total);
+          setAvailableLeads((prev) => {
+            if (leadsPage === 1) return mapped;
+            const seen = new Set(prev.map((x) => x.id));
+            return [...prev, ...mapped.filter((x) => !seen.has(x.id))];
+          });
+          setHasMoreLeads(leadsPage * 50 < total && mapped.length === 50);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingLeads(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, debouncedLeadSearch, leadsPage]);
+
+  // Load agents, email templates, email settings, and capacity when modal opens
   useEffect(() => {
     if (isOpen) {
       setCampaignType(defaultType);
       setStep(1);
       setErrorMessage(null);
-      setIsLoadingLeads(true);
+      setSelectedLeadIds([]);
+      setLeadsPage(1);
       Promise.all([
-        authenticatedFetch('/api/leads?limit=500').then((res) => res.json()).catch(() => ({})),
         authenticatedFetch('/api/agents').then((res) => res.json()).catch(() => ({})),
         authenticatedFetch('/api/email/templates').then((res) => res.json()).catch(() => ({})),
         authenticatedFetch('/api/email/settings').then((res) => res.json()).catch(() => ({})),
         authenticatedFetch('/api/capacity').then((res) => res.json()).catch(() => ({})),
       ])
-        .then(([data, agentsJson, templatesJson, settingsJson, capacityJson]) => {
+        .then(([agentsJson, templatesJson, settingsJson, capacityJson]) => {
           if (capacityJson?.success && capacityJson?.data) {
             const cap = capacityJson.data;
             const verifiedLimit = Number(cap.maxConcurrentCalls || 0);
@@ -173,19 +226,6 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
             if (verifiedLimit > 0) {
               setConcurrencyLimit((prev) => Math.max(1, Math.min(prev || 5, verifiedLimit)));
             }
-          }
-          if (data.success && Array.isArray(data.data)) {
-            const list: LeadSummary[] = data.data.map((l: any) => ({
-              id: l.id,
-              name: l.name || l.fullName || 'Unnamed prospect',
-              company: l.company || l.companyName || '—',
-              phone: l.phone || l.phone_e164 || '',
-              isDnc: Boolean(l.isDnc || l.is_dnc || l.status === 'dnc'),
-              status: l.status || 'new',
-              campaignId: l.campaignId || null,
-            }));
-            setAvailableLeads(list);
-            setSelectedLeadIds([]);
           }
           if (templatesJson.success && Array.isArray(templatesJson.data)) {
             setSavedTemplates(templatesJson.data);
@@ -773,7 +813,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     className={`h-7 px-2.5 rounded text-[11.5px] font-medium transition-colors ${leadEligibilityFilter === 'all' ? 'bg-primary text-white' : 'border border-border hover:bg-surface-secondary text-on-surface'
                       }`}
                   >
-                    All ({availableLeads.length})
+                    All ({leadsTotalCount || availableLeads.length})
                   </button>
                   <button
                     type="button"
@@ -813,7 +853,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                             onChange={(e) => {
                               if (e.target.checked) {
                                 const newIds = Array.from(new Set([...selectedLeadIds, ...displayedLeads.map((l) => l.id)]));
-                                setSelectedLeadIds(newIds.slice(0, 100));
+                                setSelectedLeadIds(newIds.slice(0, 10000));
                               } else {
                                 const displayedSet = new Set(displayedLeads.map((l) => l.id));
                                 setSelectedLeadIds(selectedLeadIds.filter((id) => !displayedSet.has(id)));
@@ -883,6 +923,21 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     </tbody>
                   </table>
                 </div>
+                {hasMoreLeads && (
+                  <div className="border-t border-border bg-surface-elevated/40 px-3.5 py-2 flex items-center justify-between text-[11.5px]">
+                    <span className="text-on-surface-muted">
+                      Loaded {availableLeads.length} of {leadsTotalCount} leads
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isLoadingLeads}
+                      onClick={() => setLeadsPage((p) => p + 1)}
+                      className="rounded-md border border-border bg-surface px-2.5 py-1 font-medium text-primary hover:bg-surface-secondary disabled:opacity-50"
+                    >
+                      {isLoadingLeads ? 'Loading...' : 'Load 50 More Leads'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Bottom Summary Bar */}
@@ -899,7 +954,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                   )}
                 </div>
                 <div className="text-[11px] text-on-surface-muted">
-                  Capacity limit: 100 leads per campaign batch
+                  Supports up to 10,000 leads per campaign (progressive batched queue)
                 </div>
               </div>
             </div>

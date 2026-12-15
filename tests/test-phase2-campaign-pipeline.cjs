@@ -353,17 +353,17 @@ test('CampaignsService enforces verified Retell concurrency limit & shared multi
   );
 });
 
-test('CampaignsService enrollLeads enforces 100-lead maximum capacity limit', () => {
+test('CampaignsService enrollLeads supports large-scale campaigns (up to 10,000 leads)', () => {
   assert(
     serviceContent.includes('getEnrolledCount(campaignId)'),
     'CampaignsService enrollLeads missing getEnrolledCount check'
   );
   assert(
-    serviceContent.includes('has reached its maximum capacity of 100 leads'),
-    'Missing clear 100-lead capacity error message'
+    serviceContent.includes('MAX_CAMPAIGN_LEADS = 10_000'),
+    'Missing 10,000-lead scalable campaign capacity constant'
   );
   assert(
-    serviceContent.includes('Math.max(0, 100 - currentEnrolledCount)'),
+    serviceContent.includes('Math.max(0, MAX_CAMPAIGN_LEADS - currentEnrolledCount)'),
     'Missing availableSlots calculation'
   );
 });

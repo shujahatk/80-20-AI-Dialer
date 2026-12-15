@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
@@ -35,41 +35,89 @@ function formatEstimatedTime(minutes: number | null): string {
   return m > 0 ? `~${h}h ${m}m` : `~${h}h`;
 }
 
+interface OperationalHealthSnapshot {
+  status: 'healthy' | 'degraded';
+  emailQueue: {
+    queueSize: number;
+    queued: number;
+    processing: number;
+    retryBacklog: number;
+    failedJobs: number;
+    processingRatePerHour: number;
+    avgDeliveryProcessingMs: number;
+    resendRateLimitHits24h: number;
+  };
+  workers: Array<{
+    workerKey: string;
+    state: 'active' | 'idle';
+    lastRunAt: string | null;
+    lastDurationMs: number;
+    lastProcessedCount: number;
+    rateLimitHits: number;
+    lastError: string | null;
+  }>;
+  performance: {
+    dbLatencyMs: number;
+    endpointResponseMs: number;
+  };
+}
+
 export function CampaignCapacitySection() {
   const [snapshot, setSnapshot] = useState<LiveCapacitySnapshot | null>(null);
+  const [opHealth, setOpHealth] = useState<OperationalHealthSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [reclaiming, setReclaiming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
 
   const loadCapacity = useCallback(async (forceRefresh = false) => {
+    if (inFlightRef.current && !forceRefresh) return;
+    inFlightRef.current = true;
     try {
-      const res = await authenticatedFetch(
-        forceRefresh ? '/api/capacity?refresh=1' : '/api/capacity',
-        { cache: 'no-store' }
-      );
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success || !json.data) {
+      const [capRes, healthRes] = await Promise.all([
+        authenticatedFetch(forceRefresh ? '/api/capacity?refresh=1' : '/api/capacity', { cache: 'no-store' }),
+        authenticatedFetch('/api/monitoring/health', { cache: 'no-store' }).catch(() => null),
+      ]);
+      const json = await capRes.json().catch(() => ({}));
+      if (!capRes.ok || !json.success || !json.data) {
         setError(json.error || 'Could not load live call capacity.');
         return;
       }
       setSnapshot(json.data as LiveCapacitySnapshot);
       setError(null);
+
+      if (healthRes && healthRes.ok) {
+        const hJson = await healthRes.json().catch(() => ({}));
+        if (hJson.success && hJson.data) {
+          setOpHealth(hJson.data as OperationalHealthSnapshot);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch live call capacity.');
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   }, []);
 
+  // Adaptive polling: 5s when calls are active or email queue is draining, 20s when idle
+  const hasActiveWorkload = Boolean(
+    (snapshot?.activeCalls ?? 0) > 0 || (opHealth?.emailQueue.queueSize ?? 0) > 0
+  );
+
   useEffect(() => {
     void loadCapacity(false);
+  }, [loadCapacity]);
+
+  useEffect(() => {
+    const pollMs = hasActiveWorkload ? 5000 : 20000;
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void loadCapacity(false);
       }
-    }, 5000);
+    }, pollMs);
     return () => window.clearInterval(interval);
-  }, [loadCapacity]);
+  }, [loadCapacity, hasActiveWorkload]);
 
   const handleReclaimStale = async () => {
     setReclaiming(true);
@@ -117,7 +165,7 @@ export function CampaignCapacitySection() {
           </div>
           <p className="mt-1 text-[11.5px] text-on-surface-variant">
             {snapshot?.retell.phoneNumberRestrictionNote ||
-              'Shared database-backed account concurrency pool across all active campaigns · Auto-updates every 5s'}
+              'Shared database-backed account concurrency pool across all active campaigns · Adaptive live refresh (5s active / 20s idle)'}
             {snapshot?.timestamp
               ? ` · Live as of ${new Date(snapshot.timestamp).toLocaleTimeString([], {
                   hour: '2-digit',
@@ -455,6 +503,71 @@ export function CampaignCapacitySection() {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Operational Email Queue & Performance Monitor */}
+      {opHealth && (
+        <div className="rounded-lg border border-border bg-surface-elevated/60 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-on-surface">
+              <Activity className="h-3.5 w-3.5 text-primary" />
+              <span>Operational Email Queue &amp; Worker Health</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                  opHealth.status === 'healthy'
+                    ? 'bg-success-surface text-success'
+                    : 'bg-warning-surface text-warning'
+                }`}
+              >
+                {opHealth.status}
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-on-surface-muted">
+              DB Latency: {opHealth.performance.dbLatencyMs}ms · API: {opHealth.performance.endpointResponseMs}ms
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+            <div className="rounded-md border border-border bg-surface px-2.5 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Email Queue Size</div>
+              <div className="mt-0.5 font-mono text-[14px] font-bold text-primary">
+                {opHealth.emailQueue.queueSize.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-surface px-2.5 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Rate (Last Hour)</div>
+              <div className="mt-0.5 font-mono text-[14px] font-bold text-on-surface">
+                {opHealth.emailQueue.processingRatePerHour.toLocaleString()}/hr
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-surface px-2.5 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Avg Send Time</div>
+              <div className="mt-0.5 font-mono text-[14px] font-bold text-on-surface">
+                {opHealth.emailQueue.avgDeliveryProcessingMs > 0
+                  ? `${opHealth.emailQueue.avgDeliveryProcessingMs}ms`
+                  : '—'}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-surface px-2.5 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Retry Backlog</div>
+              <div className="mt-0.5 font-mono text-[14px] font-bold text-warning">
+                {opHealth.emailQueue.retryBacklog.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-surface px-2.5 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Failed Jobs</div>
+              <div className="mt-0.5 font-mono text-[14px] font-bold text-error">
+                {opHealth.emailQueue.failedJobs.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-surface px-2.5 py-2">
+              <div className="text-[10.5px] text-on-surface-muted">Resend 429 Hits (24h)</div>
+              <div className="mt-0.5 font-mono text-[14px] font-bold text-on-surface">
+                {opHealth.emailQueue.resendRateLimitHits24h.toLocaleString()}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

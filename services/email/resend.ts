@@ -100,11 +100,25 @@ export function createResendSender(): ResendSender {
           }),
         });
         const body = (await response.json().catch(() => ({}))) as { id?: string; message?: string };
+        const retryAfterRaw = response.headers.get('retry-after');
+        const retryAfterParsed = retryAfterRaw ? Number(retryAfterRaw) : NaN;
+        const retryAfterSeconds = Number.isFinite(retryAfterParsed) && retryAfterParsed > 0 ? retryAfterParsed : undefined;
         if (response.status === 429 || response.status >= 500) {
-          return { ok: false, retryable: true, error: body.message || `Resend returned ${response.status}.` };
+          return {
+            ok: false,
+            retryable: true,
+            statusCode: response.status,
+            retryAfterSeconds,
+            error: body.message || `Resend returned ${response.status}.`,
+          };
         }
         if (!response.ok || !body.id) {
-          return { ok: false, retryable: false, error: body.message || `Resend rejected the email (${response.status}).` };
+          return {
+            ok: false,
+            retryable: false,
+            statusCode: response.status,
+            error: body.message || `Resend rejected the email (${response.status}).`,
+          };
         }
         return { ok: true, id: body.id };
       } catch (error) {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { CampaignsService } from '@/services/campaigns/campaigns.service';
 import { EmailCampaignService } from '@/services/email/email-campaign.service';
 import { campaignActionSchema } from '@/lib/validation';
@@ -22,19 +23,21 @@ export async function POST(
 
     const { id } = await params;
     const supabase = await createServerClient();
+    const adminSupabase = createAdminClient();
     const service = new CampaignsService(supabase);
+    const emailService = new EmailCampaignService(adminSupabase as any);
 
     const body = await req.json();
     const { action, scheduledAt } = campaignActionSchema.parse(body);
 
     const existingCampaign = await service.getCampaignById(id, auth.organizationId);
     const isStandaloneEmail = existingCampaign?.campaignType === 'email';
+    const isCombined = existingCampaign?.campaignType === 'combined';
 
     if (isStandaloneEmail && ['start', 'pause', 'resume', 'cancel'].includes(action)) {
-      const emailService = new EmailCampaignService(supabase);
       let emailBatch = null;
       if (action === 'start') {
-        emailBatch = await emailService.launchCampaign(id, auth.organizationId, auth.user.id);
+        emailBatch = await emailService.launchCampaign(id, auth.organizationId, auth.user.id, { batchSize: 50, concurrency: 8 });
       } else if (action === 'pause') {
         await emailService.pauseCampaign(id, auth.organizationId, auth.user.id);
       } else if (action === 'resume') {
@@ -52,27 +55,40 @@ export async function POST(
       });
     }
 
+    // Helper: determines if a combined campaign should run an independent upfront email workflow alongside calling
+    const shouldRunCombinedEmailWorkflow = Boolean(
+      isCombined &&
+      (existingCampaign?.emailTemplateId ||
+        (existingCampaign as any)?.emailInstructions ||
+        (existingCampaign?.automationRules as any)?.sendImmediateEmail)
+    );
+
     let updated;
     let dispatchResult = null;
+    let emailBatch = null;
     switch (action) {
-      case 'start':
+      case 'start': {
         updated = await service.startCampaign(id, auth.organizationId, auth.user.id);
-        try {
-          dispatchResult = await service.dispatchCampaignBatch(
-            id,
-            `start_${auth.user.id}`,
-            auth.organizationId,
-            auth.user.id
-          );
-        } catch (dispatchErr: any) {
-          dispatchResult = {
-            dispatchedCount: 0,
-            blockedReason: null,
-            lastError: dispatchErr?.message || 'Initial dispatch failed',
-            results: [],
-          };
+        const [callRes, emailRes] = await Promise.allSettled([
+          service.dispatchCampaignBatch(id, `start_${auth.user.id}`, auth.organizationId, auth.user.id),
+          shouldRunCombinedEmailWorkflow
+            ? emailService.launchCampaign(id, auth.organizationId, auth.user.id, { batchSize: 50, concurrency: 8 })
+            : Promise.resolve(null),
+        ]);
+        dispatchResult =
+          callRes.status === 'fulfilled'
+            ? callRes.value
+            : {
+                dispatchedCount: 0,
+                blockedReason: null,
+                lastError: (callRes.reason as any)?.message || 'Initial dispatch failed',
+                results: [],
+              };
+        if (emailRes.status === 'fulfilled') {
+          emailBatch = emailRes.value;
         }
         break;
+      }
       case 'schedule':
         if (!scheduledAt) {
           return NextResponse.json(
@@ -84,30 +100,40 @@ export async function POST(
         break;
       case 'pause':
         updated = await service.pauseCampaign(id, auth.organizationId, auth.user.id);
-        break;
-      case 'resume':
-        updated = await service.resumeCampaign(id, auth.organizationId, auth.user.id);
-        try {
-          dispatchResult = await service.dispatchCampaignBatch(
-            id,
-            `resume_${auth.user.id}`,
-            auth.organizationId,
-            auth.user.id
-          );
-        } catch (dispatchErr: any) {
-          dispatchResult = {
-            dispatchedCount: 0,
-            blockedReason: null,
-            lastError: dispatchErr?.message || 'Resume dispatch failed',
-            results: [],
-          };
+        if (isCombined) {
+          await emailService.pauseCampaign(id, auth.organizationId, auth.user.id).catch(() => {});
         }
         break;
+      case 'resume': {
+        updated = await service.resumeCampaign(id, auth.organizationId, auth.user.id);
+        const [callRes, emailRes] = await Promise.allSettled([
+          service.dispatchCampaignBatch(id, `resume_${auth.user.id}`, auth.organizationId, auth.user.id),
+          shouldRunCombinedEmailWorkflow
+            ? emailService.resumeCampaign(id, auth.organizationId, auth.user.id)
+            : Promise.resolve(null),
+        ]);
+        dispatchResult =
+          callRes.status === 'fulfilled'
+            ? callRes.value
+            : {
+                dispatchedCount: 0,
+                blockedReason: null,
+                lastError: (callRes.reason as any)?.message || 'Resume dispatch failed',
+                results: [],
+              };
+        if (emailRes.status === 'fulfilled') {
+          emailBatch = emailRes.value;
+        }
+        break;
+      }
       case 'complete':
         updated = await service.completeCampaign(id, auth.organizationId, auth.user.id);
         break;
       case 'cancel':
         updated = await service.cancelCampaign(id, auth.organizationId, auth.user.id);
+        if (isCombined) {
+          await emailService.cancelCampaign(id, auth.organizationId, auth.user.id).catch(() => {});
+        }
         break;
       case 'archive':
         updated = await service.archiveCampaign(id, auth.organizationId, auth.user.id);
@@ -122,7 +148,8 @@ export async function POST(
       message: `Campaign successfully transitioned to ${action}ed state`,
       data: updated,
       dispatch: dispatchResult,
-      warning: (dispatchResult as any)?.lastError || (dispatchResult as any)?.blockedReason || null,
+      emailBatch,
+      warning: (dispatchResult as any)?.lastError || (dispatchResult as any)?.blockedReason || (emailBatch as any)?.errors?.[0] || null,
     });
   } catch (error: unknown) {
     const err = sanitizeError(error);

@@ -385,11 +385,83 @@ export class SupabaseEmailStore {
       return;
     }
 
+    const jobPatchRow: Record<string, unknown> = { updated_at: occurredAt };
+    if (eventType === 'email.sent') {
+      jobPatchRow.status = 'sent';
+      jobPatchRow.sent_at = occurredAt;
+    } else if (eventType === 'email.delivered') {
+      jobPatchRow.status = 'delivered';
+      jobPatchRow.delivered_at = occurredAt;
+      jobPatchRow.last_error = null;
+    } else if (eventType === 'email.opened') {
+      jobPatchRow.status = 'opened';
+      jobPatchRow.opened_at = occurredAt;
+      jobPatchRow.delivered_at = occurredAt;
+    } else if (eventType === 'email.clicked') {
+      jobPatchRow.status = 'clicked';
+      jobPatchRow.clicked_at = occurredAt;
+      jobPatchRow.opened_at = occurredAt;
+      jobPatchRow.delivered_at = occurredAt;
+    } else if (eventType === 'email.bounced') {
+      jobPatchRow.status = 'bounced';
+      jobPatchRow.bounced_at = occurredAt;
+      jobPatchRow.last_error = errorMessage || 'Email bounced by recipient server';
+    } else if (eventType === 'email.complained') {
+      jobPatchRow.status = 'complained';
+      jobPatchRow.bounced_at = occurredAt;
+      jobPatchRow.last_error = errorMessage || 'Recipient marked email as spam/complaint';
+    } else if (eventType === 'email.failed') {
+      jobPatchRow.status = 'failed';
+      jobPatchRow.last_error = errorMessage || 'Resend delivery failed';
+    } else if (eventType === 'email.delivery_delayed') {
+      jobPatchRow.last_error = errorMessage || 'Delivery delayed by recipient mail server';
+    }
+
     try {
       await db()
         .from('campaign_enrollments')
         .update(patch)
         .eq('email_resend_id', resendId);
+    } catch {
+      // Best-effort sync; do not fail webhook delivery acknowledgment
+    }
+
+    // Also sync campaign_email_jobs with monotonic non-downgrade progression
+    try {
+      const existingJobRes = await db()
+        .from('campaign_email_jobs')
+        .select('id, status, delivered_at, opened_at, clicked_at')
+        .eq('resend_id', resendId)
+        .maybeSingle();
+      const existingJob = existingJobRes.data as Record<string, any> | null;
+      if (existingJob) {
+        const currentStatus = String(existingJob.status || '');
+        const isTerminalBad = ['bounced', 'complained', 'failed'].includes(currentStatus);
+        if (!isTerminalBad) {
+          const rank: Record<string, number> = {
+            queued: 0,
+            retrying: 0,
+            processing: 1,
+            sent: 2,
+            delivered: 3,
+            opened: 4,
+            clicked: 5,
+            bounced: 10,
+            complained: 10,
+            failed: 10,
+          };
+          const nextStatus = String(jobPatchRow.status || currentStatus);
+          if ((rank[nextStatus] ?? 0) >= (rank[currentStatus] ?? 0)) {
+            const safePatch: Record<string, unknown> = {
+              ...jobPatchRow,
+              delivered_at: existingJob.delivered_at || jobPatchRow.delivered_at || null,
+              opened_at: existingJob.opened_at || jobPatchRow.opened_at || null,
+              clicked_at: existingJob.clicked_at || jobPatchRow.clicked_at || null,
+            };
+            await db().from('campaign_email_jobs').update(safePatch).eq('id', existingJob.id);
+          }
+        }
+      }
     } catch {
       // Best-effort sync; do not fail webhook delivery acknowledgment
     }

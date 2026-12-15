@@ -49,11 +49,11 @@ export interface ResendSendInput {
 
 export type ResendSendResult =
   | { ok: true; id: string }
-  | { ok: false; retryable: boolean; error: string };
+  | { ok: false; retryable: boolean; error: string; statusCode?: number; retryAfterSeconds?: number };
 
 export function isResendError(
   result: ResendSendResult
-): result is { ok: false; retryable: boolean; error: string } {
+): result is { ok: false; retryable: boolean; error: string; statusCode?: number; retryAfterSeconds?: number } {
   return !result.ok;
 }
 

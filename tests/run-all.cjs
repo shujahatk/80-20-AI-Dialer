@@ -40,6 +40,7 @@ const suites = [
   { name: 'Global Corporate Email Signature & Outgoing Pathways Suite', file: path.join(__dirname, 'test-corporate-email-signature.cjs') },
   { name: 'Live Campaign Capacity & Multi-Campaign Call Concurrency Suite', file: path.join(__dirname, 'test-live-campaign-capacity-concurrency.cjs') },
   { name: 'Continuous Campaign Execution, Timezone, DST & Destination Compliance Suite', file: path.join(__dirname, 'test-continuous-execution-and-calling-hours.cjs') },
+  { name: 'Complete Email Delivery, Campaign Reliability & Performance Suite (14 Scenarios)', file: path.join(__dirname, 'test-email-delivery-reliability-performance.cjs') },
 ];
 
 let allPassed = true;
